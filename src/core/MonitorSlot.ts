@@ -1,0 +1,196 @@
+import { WallRenderer } from '../renderer/WallRenderer';
+import { TransportWorkerClient } from './TransportWorkerClient';
+import { DecoderWorkerClient } from './DecoderWorkerClient';
+import type { SourceOptions } from '@shared/protocol';
+import type { VideoConfig, VideoPacket } from '@shared/media';
+import type { SlotStats } from '@shared/stats';
+
+export type SlotStatus = SlotStats['status'];
+
+export interface SlotOptions {
+  slotId: string;
+  canvas: HTMLCanvasElement;
+  source: SourceOptions;
+  /** Optional width/height for canvas (defaults to canvas client size) */
+  size?: { w: number; h: number };
+}
+
+type Listener<T> = (data: T) => void;
+
+interface SlotEvents {
+  status: SlotStatus;
+  stats: SlotStats;
+  error: Error;
+}
+
+/**
+ * A single video slot: transport (worker) → decoder (worker) → renderer.
+ * This is the building block of the multi-channel wall.
+ */
+export class MonitorSlot {
+  readonly slotId: string;
+  readonly canvas: HTMLCanvasElement;
+  readonly renderer: WallRenderer;
+
+  private transport: TransportWorkerClient;
+  private decoder: DecoderWorkerClient;
+
+  private source: SourceOptions;
+  private status: SlotStatus = 'idle';
+
+  private stats: SlotStats = {
+    slotId: '',
+    lastFramePts: 0,
+    lastFrameAt: 0,
+    status: 'idle',
+    health: 'healthy',
+  };
+
+  private listeners = new Map<keyof SlotEvents, Set<Listener<unknown>>>();
+
+  constructor(opts: SlotOptions) {
+    this.slotId = opts.slotId;
+    this.canvas = opts.canvas;
+    this.source = opts.source;
+    this.stats.slotId = opts.slotId;
+
+    this.renderer = new WallRenderer(this.canvas);
+    if (opts.size) {
+      this.renderer.resize(opts.size);
+    } else {
+      const r = this.canvas.getBoundingClientRect();
+      this.renderer.resize({ w: Math.max(r.width, 1), h: Math.max(r.height, 1) });
+    }
+    this.renderer.renderPlaceholder('idle');
+
+    this.transport = new TransportWorkerClient({
+      onOpen: () => this.setStatus('connecting'),
+      onClose: () => this.setStatus('error'),
+      onVideoConfig: (config) => this.onVideoConfig(config),
+      onVideoPacket: (packet) => this.onVideoPacket(packet),
+      onStats: (s) => {
+        this.stats.transport = s;
+        this.emit('stats', this.stats);
+      },
+      onError: (err) => this.emit('error', err),
+    });
+
+    this.decoder = new DecoderWorkerClient(this.slotId, {
+      onConfigured: () => this.setStatus('buffering'),
+      onFrame: (frame, pts, dur) => this.onDecodedFrame(frame, pts, dur),
+      onStats: (info) => {
+        if (!this.stats.decoder) {
+          this.stats.decoder = {
+            backend: 'webcodecs-hw',
+            hwAccelerated: true,
+            fps: info.fps,
+            dropped: info.dropped,
+            decodeLatencyMs: info.decodeLatencyMs,
+            queueDepth: 0,
+          };
+        } else {
+          this.stats.decoder.fps = info.fps;
+          this.stats.decoder.dropped = info.dropped;
+          this.stats.decoder.decodeLatencyMs = info.decodeLatencyMs;
+        }
+        this.emit('stats', this.stats);
+      },
+      onError: (err) => this.emit('error', new Error(`[decoder ${err.code}] ${err.message}`)),
+    });
+
+    this.transport.start(this.source);
+  }
+
+  // ---------- public API ----------
+  resize(size: { w: number; h: number }): void {
+    this.renderer.resize(size);
+  }
+
+  pause(): void {
+    // stop sending packets (cheap)
+    this.transport.close();
+    this.setStatus('paused');
+  }
+
+  resume(): void {
+    this.transport.start(this.source);
+  }
+
+  destroy(): void {
+    this.transport.terminate();
+    this.decoder.terminate();
+    this.renderer.dispose();
+  }
+
+  on<E extends keyof SlotEvents>(event: E, listener: Listener<SlotEvents[E]>): () => void {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event)!.add(listener as Listener<unknown>);
+    return () => this.listeners.get(event)?.delete(listener as Listener<unknown>);
+  }
+
+  getStats(): SlotStats {
+    return { ...this.stats };
+  }
+
+  // ---------- internals ----------
+  private setStatus(status: SlotStatus): void {
+    if (this.status === status) return;
+    this.status = status;
+    this.stats.status = status;
+    this.updateHealth();
+    this.emit('status', status);
+    this.emit('stats', this.stats);
+    if (status === 'error' || status === 'paused') {
+      this.renderer.renderPlaceholder(status);
+    }
+  }
+
+  private updateHealth(): void {
+    const now = performance.now();
+    const sinceLastFrame = now - this.stats.lastFrameAt;
+    if (this.status === 'playing' && sinceLastFrame > 5000) {
+      this.stats.health = 'critical';
+      this.setStatus('no-signal');
+      return;
+    }
+    if (this.stats.decoder && this.stats.decoder.fps < 5 && this.status === 'playing') {
+      this.stats.health = 'warning';
+    } else {
+      this.stats.health = 'healthy';
+    }
+  }
+
+  private onVideoConfig(config: VideoConfig): void {
+    console.log(`[slot ${this.slotId}] onVideoConfig:`, config);
+    this.renderer.setVideoSize(config.codedWidth, config.codedHeight);
+    this.decoder.configure(config);
+  }
+
+  private onVideoPacket(packet: VideoPacket): void {
+    if (!this.decoder) {
+      console.warn(`[slot ${this.slotId}] received packet but decoder not ready`);
+      return;
+    }
+    this.decoder.decode(packet);
+  }
+
+  private onDecodedFrame(frame: VideoFrame, pts: number, _dur: number): void {
+    console.log(`[slot ${this.slotId}] decoded frame: pts=${pts}, size=${frame.codedWidth}x${frame.codedHeight}`);
+    this.stats.lastFramePts = pts;
+    this.stats.lastFrameAt = performance.now();
+    if (this.status !== 'playing') this.setStatus('playing');
+    this.renderer.render(frame);
+  }
+
+  private emit<E extends keyof SlotEvents>(event: E, data: SlotEvents[E]): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const l of set) {
+      try {
+        (l as Listener<SlotEvents[E]>)(data);
+      } catch (err) {
+        console.error(`[slot ${this.slotId}] listener for ${String(event)} threw`, err);
+      }
+    }
+  }
+}

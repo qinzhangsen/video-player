@@ -1,0 +1,53 @@
+import type { VideoConfig, VideoPacket } from '@shared/media';
+import type { DecoderStats } from '@shared/stats';
+
+export type DecoderBackend = 'webcodecs-hw' | 'webcodecs-sw';
+
+export interface DecoderEvents {
+  configured: { backend: DecoderBackend };
+  frame: VideoFrame;
+  stats: DecoderStats;
+  error: { code: string; fatal: boolean; message: string };
+}
+
+type Listener<T> = (data: T) => void;
+
+export interface IDecoder {
+  readonly backend: DecoderBackend;
+  readonly hwAccelerated: boolean;
+
+  configure(config: VideoConfig): Promise<void>;
+  decode(packet: VideoPacket): void;
+  flush(): Promise<void>;
+  reset(): void;
+  close(): void;
+
+  on<E extends keyof DecoderEvents>(event: E, listener: Listener<DecoderEvents[E]>): () => void;
+  getStats(): DecoderStats;
+}
+
+export class DecoderEmitter {
+  private listeners = new Map<keyof DecoderEvents, Set<Listener<unknown>>>();
+
+  on<E extends keyof DecoderEvents>(event: E, listener: Listener<DecoderEvents[E]>): () => void {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event)!.add(listener as Listener<unknown>);
+    return () => this.listeners.get(event)?.delete(listener as Listener<unknown>);
+  }
+
+  protected emit<E extends keyof DecoderEvents>(event: E, data: DecoderEvents[E]): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const l of set) {
+      try {
+        (l as Listener<DecoderEvents[E]>)(data);
+      } catch (err) {
+        console.error(`[decoder] listener for ${String(event)} threw`, err);
+      }
+    }
+  }
+
+  removeAllListeners(): void {
+    this.listeners.clear();
+  }
+}

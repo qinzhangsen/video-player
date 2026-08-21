@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "WebWorker"],
+    "strict": true,
+    "noImplicitAny": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "composite": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@core/*": ["src/core/*"],
+      "@transport/*": ["src/transport/*"],
+      "@demuxer/*": ["src/demuxer/*"],
+      "@decoder/*": ["src/decoder/*"],
+      "@codec/*": ["src/codec/*"],
+      "@shared/*": ["src/shared/*"]
+    }
+  },
+  "include": [
+    "src/workers/**/*",
+    "src/transport/**/*",
+    "src/demuxer/**/*",
+    "src/decoder/**/*",
+    "src/codec/**/*",
+    "src/shared/**/*"
+  ],
+  "exclude": ["node_modules", "dist"]
+}
