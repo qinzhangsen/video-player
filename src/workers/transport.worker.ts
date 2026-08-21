@@ -48,18 +48,13 @@ self.onmessage = async (e: MessageEvent<TransportWorkerInbound>) => {
 };
 
 async function init(opts: Parameters<typeof TransportFactory.create>[0]): Promise<void> {
-  console.log('[transport worker] init with opts:', opts);
   transport = TransportFactory.create(opts);
   demuxer = createDemuxer(opts.protocol);
-  console.log('[transport worker] demuxer created:', demuxer?.type, 'instance:', demuxer);
-
   transport.on('open', () => {
-    console.log('[transport worker] connection opened');
     post({ type: 'open' });
   });
 
   transport.on('data', (bytes) => {
-    console.log(`[transport worker] received data: ${bytes.byteLength} bytes, demuxer exists: ${!!demuxer}`);
     try {
       if (!demuxer) {
         console.error('[transport worker] demuxer is null!');
@@ -88,7 +83,6 @@ async function init(opts: Parameters<typeof TransportFactory.create>[0]): Promis
   transport.on('close', (c) => post({ type: 'close', reason: c.reason }));
 
   demuxer.on('videoConfig', (config) => {
-    console.log('[transport worker] videoConfig:', config);
     post({ type: 'videoConfig', config });
   });
 
@@ -97,7 +91,6 @@ async function init(opts: Parameters<typeof TransportFactory.create>[0]): Promis
   });
 
   demuxer.on('videoPacket', (packet: VideoPacket) => {
-    console.log(`[transport worker] videoPacket: pts=${packet.pts}, size=${packet.data.byteLength}, keyframe=${packet.isKeyFrame}`);
     post(
       { type: 'videoPacket', packet },
       [packet.data],

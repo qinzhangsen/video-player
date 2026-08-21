@@ -161,7 +161,6 @@ export class MonitorSlot {
   }
 
   private onVideoConfig(config: VideoConfig): void {
-    console.log(`[slot ${this.slotId}] onVideoConfig:`, config);
     this.renderer.setVideoSize(config.codedWidth, config.codedHeight);
     this.decoder.configure(config);
   }
@@ -175,7 +174,6 @@ export class MonitorSlot {
   }
 
   private onDecodedFrame(frame: VideoFrame, pts: number, _dur: number): void {
-    console.log(`[slot ${this.slotId}] decoded frame: pts=${pts}, size=${frame.codedWidth}x${frame.codedHeight}`);
     this.stats.lastFramePts = pts;
     this.stats.lastFrameAt = performance.now();
     if (this.status !== 'playing') this.setStatus('playing');

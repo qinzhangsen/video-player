@@ -24,7 +24,8 @@ app.innerHTML = `
     <aside class="panel">
       <div class="row">
         <label for="url">ws-flv URL</label>
-        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H264" />
+        <!--        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H264" />-->
+        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H265" />
       </div>
       <div class="row">
         <label for="codec">codec hint</label>

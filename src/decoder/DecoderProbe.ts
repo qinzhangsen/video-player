@@ -31,7 +31,6 @@ export async function probeConfigSupport(config: VideoConfig): Promise<{
   try {
     const r = await VideoDecoder.isConfigSupported(base);
     hw = r.supported === true;
-    console.log(`[DecoderProbe] HW probe: codec=${config.codec} ${config.codedWidth}x${config.codedHeight} supported=${r.supported}`, r.config);
   } catch (e) {
     console.warn('[DecoderProbe] HW probe threw:', e);
     hw = false;
@@ -39,7 +38,6 @@ export async function probeConfigSupport(config: VideoConfig): Promise<{
   try {
     const r = await VideoDecoder.isConfigSupported(swConfig);
     sw = r.supported === true;
-    console.log(`[DecoderProbe] SW probe: codec=${config.codec} ${config.codedWidth}x${config.codedHeight} supported=${r.supported}`, r.config);
   } catch (e) {
     console.warn('[DecoderProbe] SW probe threw:', e);
     sw = false;

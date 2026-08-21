@@ -89,7 +89,6 @@ export function parseSps(sps: Uint8Array): SpsInfo {
     top = br.readUE();
     bottom = br.readUE();
   }
-  console.log(`[parseSps] profile=${profileIdc} constraints=0x${constraintFlags.toString(16).padStart(2,'0')} level=${levelIdc} picOrderCntType=${picOrderCntType} picW=${picWidthInMbsMinus1} picH=${picHeightInMapUnitsMinus1} frameMbsOnly=${frameMbsOnlyFlag} crop=${frameCroppingFlag} (L=${left},R=${right},T=${top},B=${bottom})`);
   let fps = 0;
   if (br.available() >= 1) {
     const vuiPresent = br.readU1();

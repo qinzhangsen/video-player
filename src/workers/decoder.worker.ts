@@ -67,7 +67,6 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
 };
 
 async function configure(slotId: string, config: VideoConfig): Promise<void> {
-  console.log(`[decoder worker ${slotId}] configuring:`, config);
   configuring.add(slotId);
   let dec = decoders.get(slotId);
   if (!dec) {
@@ -77,7 +76,6 @@ async function configure(slotId: string, config: VideoConfig): Promise<void> {
   }
   try {
     await dec.configure(config);
-    console.log(`[decoder worker ${slotId}] configured, backend: ${dec.backend}`);
     post({ type: 'configured', slotId, backend: dec.backend });
   } finally {
     configuring.delete(slotId);

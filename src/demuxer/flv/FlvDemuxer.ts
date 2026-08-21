@@ -99,8 +99,6 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
   feed(bytes: Uint8Array): void {
     // 1) append to internal buffer
     this.buffer = concat(this.buffer, bytes);
-    console.log(`[demuxer] feed +${bytes.byteLength} bytes; buffer=${this.buffer.byteLength}`);
-
     // 2) FLV header (9 bytes) on first call
     if (!this.state.hasHeader) {
       if (this.buffer.length < 9) return;
@@ -112,7 +110,6 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       }
       // skip data offset (after 9 header bytes there is PreviousTagSize0 = 4 bytes)
       const dataOffset = readU32BE(this.buffer, 5);
-      console.log(`[demuxer] FLV header ok, dataOffset=${dataOffset}`);
       // Keep header bytes for parser
       this.state.hasHeader = true;
       // Trim to after dataOffset (which points just past header). FLV body begins at dataOffset.
@@ -124,7 +121,6 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
     }
 
     // 3) loop tags: PreviousTagSize0(4) + Tag(11-byte header + DataSize body)
-    let tagIterCount = 0;
     while (this.buffer.length >= 11 + 4) {
       // previous tag size
       const prevTagSize = readU32BE(this.buffer, 0);
@@ -148,14 +144,8 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
 
       const tagBodyOffset = 4 + 11; // 4 (PrevTagSize) + 11 (TagHeader) = byte offset of body in this.buffer
       const tagTotalLen = tagBodyOffset + dataSize + 4; // body + next PrevTagSize
-      if (tagIterCount < 8) {
-        console.log(`[demuxer] tag #${tagIterCount}: type=0x${tagType.toString(16)} dataSize=${dataSize} ts=${fullTs} buffered=${this.buffer.length}`);
-      }
       if (this.buffer.length < tagTotalLen - 4) {
         // not enough data; need more bytes (subtract 4 because we won't consume the next PrevTagSize yet)
-        if (tagIterCount < 8) {
-          console.log(`[demuxer] need more bytes: have ${this.buffer.length}, want ${tagTotalLen - 4}`);
-        }
         break;
       }
 
@@ -178,7 +168,6 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
 
       // advance to next PrevTagSize
       this.buffer = this.buffer.subarray(tagBodyOffset + dataSize);
-      tagIterCount++;
     }
   }
 
@@ -189,8 +178,6 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
     const frameType = (b0 >>> 4) & 0x0f;
     const codecId = b0 & 0x0f;
     const isKey = frameType === FRAME_TYPE_KEYFRAME || frameType === 4 /* generated keyframe */ || frameType === 5;
-    console.log(`[demuxer] videoTag: frameType=${frameType} codecId=${codecId} bodyLen=${body.length} ts=${ts}`);
-
     if (codecId === CODEC_ID_AVC) {
       if (body.length < 5) return;
       const avcPacketType = body[1]!;
@@ -200,10 +187,8 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
 
       if (avcPacketType === AVC_SEQ_HEADER) {
         // payload is AVCDecoderConfigurationRecord (length-prefixed SPS/PPS)
-        console.log('[demuxer] AVC sequence header, payload len =', payload.length);
         const seq = this.parseAvcSeqHeader(payload);
         this.state.avcSeq = seq;
-        console.log('[demuxer] videoConfig:', seq.config.codec, seq.config.codedWidth + 'x' + seq.config.codedHeight);
         this.emit('videoConfig', seq.config);
         return;
       }
@@ -351,9 +336,6 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
     const spsInfo = parseSps(sps);
     const codec = buildAvcCodecString(spsInfo);
     const description = buildAvcDescription(sps, pps);
-    console.log(`[demuxer] AVC SPS: len=${sps.length} firstBytes=${Array.from(sps.slice(0, 12)).map(b => b.toString(16).padStart(2,'0')).join(' ')}`);
-    console.log(`[demuxer] AVC PPS: len=${pps.length} firstBytes=${Array.from(pps.slice(0, 12)).map(b => b.toString(16).padStart(2,'0')).join(' ')}`);
-    console.log(`[demuxer] AVC description: ${description.byteLength} bytes, header=${Array.from(new Uint8Array(description).slice(0, 16)).map(b => b.toString(16).padStart(2,'0')).join(' ')}`);
     const config: VideoConfig = {
       codec,
       description,
