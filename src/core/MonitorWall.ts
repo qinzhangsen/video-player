@@ -4,7 +4,6 @@ import type { SlotStats } from '@shared/stats';
 
 export interface MonitorWallOptions {
   capacity?: number;
-  debug?: boolean;
 }
 
 type Listener<T> = (data: T) => void;
@@ -20,14 +19,12 @@ interface WallEvents {
  */
 export class MonitorWall {
   readonly capacity: number;
-  private debug: boolean;
   private slot: MonitorSlot | null = null;
 
   private listeners = new Map<keyof WallEvents, Set<Listener<unknown>>>();
 
   constructor(opts: MonitorWallOptions = {}) {
     this.capacity = opts.capacity ?? 32;
-    this.debug = opts.debug ?? false;
   }
 
   /** Mount a single-channel slot onto the given canvas. */
@@ -46,7 +43,6 @@ export class MonitorWall {
     slot.on('stats', (stats) => this.emit('slotStats', stats));
     slot.on('error', (err) => this.emit('slotError', { slotId, error: err }));
     this.slot = slot;
-    if (this.debug) console.info(`[wall] bound slot ${slotId} -> ${source.url}`);
     return slot;
   }
 

@@ -25,7 +25,7 @@ app.innerHTML = `
       <div class="row">
         <label for="url">ws-flv URL</label>
         <!--        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H264" />-->
-        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H265" />
+        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H264" />
       </div>
       <div class="row">
         <label for="codec">codec hint</label>
@@ -54,7 +54,7 @@ const statsDiv = document.getElementById('stats') as HTMLDivElement;
 const overlay = document.getElementById('overlay') as HTMLDivElement;
 const logDiv = document.getElementById('log') as HTMLDivElement;
 
-const wall = new MonitorWall({ capacity: 1, debug: true });
+const wall = new MonitorWall({ capacity: 1 });
 
 let bound = false;
 

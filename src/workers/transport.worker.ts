@@ -56,13 +56,9 @@ async function init(opts: Parameters<typeof TransportFactory.create>[0]): Promis
 
   transport.on('data', (bytes) => {
     try {
-      if (!demuxer) {
-        console.error('[transport worker] demuxer is null!');
-        return;
-      }
+      if (!demuxer) return;
       demuxer.feed(bytes);
     } catch (err) {
-      console.error('[transport worker] demuxer feed error:', err);
       post({
         type: 'error',
         code: 'DEMUXER_FEED',
@@ -105,7 +101,6 @@ async function init(opts: Parameters<typeof TransportFactory.create>[0]): Promis
   });
 
   demuxer.on('error', (err) => {
-    console.error('[transport worker] demuxer error event:', err.message);
     post({ type: 'error', code: 'DEMUXER_ERROR', message: err.message });
   });
 

@@ -26,6 +26,7 @@ import { H264NalUnitType, H265NalUnitType, parseAvcNaluHeader, parseHevcNaluHead
 import { parseSps, buildAvcCodecString, buildAvcDescription } from '../../codec/avcConfig';
 import { parseHevcSps, buildHevcCodecString, buildHevcDescription } from '../../codec/hevcConfig';
 import { parseAdtsHeader, buildAudioSpecificConfig, stripAdtsHeader } from '../../codec/adts';
+import { isAnnexB, splitAnnexB } from '../../codec/annexB';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '@shared/media';
 
 // FLV tag types
@@ -347,23 +348,28 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
   }
 
   private parseHevcSeqHeader(buf: Uint8Array): SequenceHeaderAvc {
-    // HEVCDecoderConfigurationRecord: 22 bytes header + [array]*
-    // numOfArrays at byte 22
+    // Some RTSP-to-FLV gateways put Annex-B VPS/SPS/PPS directly in the sequence tag.
+    const annexBNalus = splitAnnexB(buf);
+    if (isAnnexB(buf) && annexBNalus.length > 0) {
+      return this.buildHevcSequence(annexBNalus, 3);
+    }
+
+    // HEVCDecoderConfigurationRecord: 22 bytes header + [array]*.
     if (buf.length < 23) throw new Error('HEVC seq header too short');
     const lengthSizeMinusOne = buf[21]! & 0x03;
     const numArrays = buf[22]!;
     let offset = 23;
     let vps: Uint8Array | null = null, sps: Uint8Array | null = null, pps: Uint8Array | null = null;
     for (let i = 0; i < numArrays; i++) {
-      if (offset + 3 > buf.length) break;
-      const nalType = buf[offset]!;
-      const numNalus = buf[offset + 2]!;
+      if (offset + 3 > buf.length) throw new Error('HEVC seq header malformed: truncated array header');
+      const nalType = buf[offset]! & 0x3f;
+      const numNalus = (buf[offset + 1]! << 8) | buf[offset + 2]!;
       offset += 3;
       for (let j = 0; j < numNalus; j++) {
-        if (offset + 2 > buf.length) break;
+        if (offset + 2 > buf.length) throw new Error('HEVC seq header malformed: truncated NALU length');
         const len = (buf[offset]! << 8) | buf[offset + 1]!;
         offset += 2;
-        if (offset + len > buf.length) break;
+        if (offset + len > buf.length) throw new Error('HEVC seq header malformed: truncated NALU');
         const nalu = buf.subarray(offset, offset + len);
         if (nalType === 32 && !vps) vps = nalu;
         else if (nalType === 33 && !sps) sps = nalu;
@@ -371,10 +377,27 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
         offset += len;
       }
     }
+    return this.buildHevcSequence([vps, sps, pps], lengthSizeMinusOne);
+  }
+
+  private buildHevcSequence(
+    nalus: Array<Uint8Array | null>,
+    lengthSizeMinusOne: number,
+  ): SequenceHeaderAvc {
+    let vps: Uint8Array | null = null;
+    let sps: Uint8Array | null = null;
+    let pps: Uint8Array | null = null;
+    for (const nalu of nalus) {
+      if (!nalu || nalu.length < 2) continue;
+      const nalType = (nalu[0]! >>> 1) & 0x3f;
+      if (nalType === 32 && !vps) vps = nalu;
+      else if (nalType === 33 && !sps) sps = nalu;
+      else if (nalType === 34 && !pps) pps = nalu;
+    }
     if (!vps || !sps || !pps) throw new Error('HEVC seq header malformed: missing VPS/SPS/PPS');
     const spsInfo = parseHevcSps(sps);
     const codec = buildHevcCodecString(spsInfo);
-    const description = buildHevcDescription(vps, sps, pps);
+    const description = buildHevcDescription(vps, sps, pps, spsInfo, lengthSizeMinusOne);
     const config: VideoConfig = {
       codec,
       description,

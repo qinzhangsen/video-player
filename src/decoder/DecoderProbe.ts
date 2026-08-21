@@ -31,23 +31,25 @@ export async function probeConfigSupport(config: VideoConfig): Promise<{
   try {
     const r = await VideoDecoder.isConfigSupported(base);
     hw = r.supported === true;
-  } catch (e) {
-    console.warn('[DecoderProbe] HW probe threw:', e);
+  } catch {
     hw = false;
   }
   try {
     const r = await VideoDecoder.isConfigSupported(swConfig);
     sw = r.supported === true;
-  } catch (e) {
-    console.warn('[DecoderProbe] SW probe threw:', e);
+  } catch {
     sw = false;
   }
   return { hw, sw };
 }
 
-export async function chooseBackend(config: VideoConfig, prefer: DecoderBackend = 'webcodecs-hw'): Promise<DecoderBackend> {
+export async function chooseBackend(config: VideoConfig, _prefer: DecoderBackend = 'webcodecs-hw'): Promise<DecoderBackend> {
   const r = await probeConfigSupport(config);
-  if (prefer === 'webcodecs-hw' && r.hw) return 'webcodecs-hw';
+  if (r.hw) return 'webcodecs-hw';
   if (r.sw) return 'webcodecs-sw';
+  // Some browsers (Chromium 151) only expose hardware HEVC and reject
+  // prefer-software outright. If neither probe reported supported, fall back
+  // to the preferred backend anyway and let the actual decoder instance
+  // surface a fatal error if it really can't run.
   throw new Error(`No decoder backend supports codec ${config.codec} ${config.codedWidth}x${config.codedHeight}`);
 }

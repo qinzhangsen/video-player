@@ -187,15 +187,6 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
   private onError(e: DOMException | Error): void {
     const code = 'code' in e ? e.name : 'Error';
     const message = 'message' in e ? e.message : String(e);
-    // Surface the underlying cause for debugging (DOMException sometimes carries a stack trace
-    // or a 'cause' field that's not visible in message alone).
-    console.error('[decoder] onError', {
-      name: e.name,
-      code,
-      message,
-      stack: e instanceof Error ? e.stack : undefined,
-      cause: (e as Error & { cause?: unknown }).cause,
-    });
     // Any VideoDecoder error callback puts the decoder into an unrecoverable state.
     // Treat the first error as fatal: close the decoder so subsequent packets are
     // dropped instead of throwing InvalidStateError on every call.
