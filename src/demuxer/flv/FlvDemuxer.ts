@@ -208,13 +208,13 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
         });
         return;
       }
-      const firstNal = nalus[0]!;
-      const hdr = parseAvcNaluHeader(firstNal[0]!, firstNal[1] ?? 0);
-      const isSliceIdr = hdr.nalUnitType === H264NalUnitType.SliceIdr;
+      const hasIdr = nalus.some((nalu) =>
+        nalu.length > 0 && parseAvcNaluHeader(nalu[0]!, nalu[1] ?? 0).nalUnitType === H264NalUnitType.SliceIdr,
+      );
       const packet: VideoPacket = {
         type: 'video',
         codec: 'avc',
-        isKeyFrame: isKey || isSliceIdr,
+        isKeyFrame: isKey || hasIdr,
         pts: ts + ctsSigned,
         dts: ts,
         duration: 0,

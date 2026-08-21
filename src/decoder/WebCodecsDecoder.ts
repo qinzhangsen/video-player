@@ -14,6 +14,7 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
   private hwAcceleratedFlag = false;
   private currentConfig: VideoConfig | null = null;
   private configured = false;
+  private waitingForKeyFrame = true;
 
   // stats
   private framesDecoded = 0;
@@ -76,6 +77,7 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
     decoder.configure(decoderConfig);
     this.decoder = decoder;
     this.configured = true;
+    this.waitingForKeyFrame = true;
     this.emit('configured', { backend });
   }
 
@@ -83,6 +85,13 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
     if (!this.decoder || !this.configured) {
       this.framesDropped++;
       return;
+    }
+    if (this.waitingForKeyFrame) {
+      if (!packet.isKeyFrame) {
+        this.framesDropped++;
+        return;
+      }
+      this.waitingForKeyFrame = false;
     }
 
     // On keyframe, reset decoder if behind significantly
@@ -105,6 +114,12 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
       }
       fresh.configure(cfg);
       this.decoder = fresh;
+      this.waitingForKeyFrame = true;
+      if (!packet.isKeyFrame) {
+        this.framesDropped++;
+        return;
+      }
+      this.waitingForKeyFrame = false;
     }
 
     try {
@@ -145,12 +160,14 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
     this.fpsCount = 0;
     this.fpsStartTime = 0;
     this.configured = false;
+    this.waitingForKeyFrame = true;
   }
 
   close(): void {
     this.release();
     this.removeAllListeners();
     this.configured = false;
+    this.waitingForKeyFrame = true;
   }
 
   getStats(): DecoderStats {
