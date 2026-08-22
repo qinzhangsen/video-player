@@ -43,7 +43,9 @@
     "src/renderer/**/*",
     "src/codec/**/*",
     "src/shared/**/*",
-    "src/app/**/*"
+    "src/app/**/*",
+    "src/main.ts",
+    "src/env.d.ts"
   ],
   "exclude": ["node_modules", "dist"]
 }

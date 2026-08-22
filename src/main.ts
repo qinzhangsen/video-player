@@ -102,7 +102,6 @@ disconnectBtn.addEventListener('click', () => {
 
 window.addEventListener('resize', () => {
   if (!bound) return;
-  const r = canvas.getBoundingClientRect();
   // we don't have direct access to the slot here; rebuild bind on resize for MVP
   // (later, wall should expose slots and re-emit resize)
 });

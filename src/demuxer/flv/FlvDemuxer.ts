@@ -77,7 +77,7 @@ interface InternalState {
 }
 
 export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
-  readonly type = 'flv' as 'flv';
+  readonly type = 'flv' as const;
 
   private state: InternalState = {
     pending: new Uint8Array(new ArrayBuffer(0)),
@@ -463,14 +463,11 @@ function readU24BE(buf: Uint8Array, offset: number): number {
 function isCompleteLengthPrefixed(buf: Uint8Array, lengthSize: 1 | 2 | 4): boolean {
   let offset = 0;
   while (offset + lengthSize <= buf.length) {
-    let len = 0;
-    if (lengthSize === 4) {
-      len = ((buf[offset]! << 24) | (buf[offset + 1]! << 16) | (buf[offset + 2]! << 8) | buf[offset + 3]!) >>> 0;
-    } else if (lengthSize === 2) {
-      len = (buf[offset]! << 8) | buf[offset + 1]!;
-    } else {
-      len = buf[offset]!;
-    }
+    const len = lengthSize === 4
+      ? ((buf[offset]! << 24) | (buf[offset + 1]! << 16) | (buf[offset + 2]! << 8) | buf[offset + 3]!) >>> 0
+      : lengthSize === 2
+        ? (buf[offset]! << 8) | buf[offset + 1]!
+        : buf[offset]!;
     offset += lengthSize;
     if (len <= 0 || offset + len > buf.length) return false;
     offset += len;
@@ -482,14 +479,11 @@ function splitLengthPrefixed(buf: Uint8Array, lengthSize: 1 | 2 | 4): Uint8Array
   const nalus: Uint8Array[] = [];
   let i = 0;
   while (i + lengthSize <= buf.length) {
-    let len = 0;
-    if (lengthSize === 4) {
-      len = ((buf[i]! << 24) | (buf[i + 1]! << 16) | (buf[i + 2]! << 8) | buf[i + 3]!) >>> 0;
-    } else if (lengthSize === 2) {
-      len = ((buf[i]! << 8) | buf[i + 1]!) >>> 0;
-    } else {
-      len = buf[i]!;
-    }
+    const len = lengthSize === 4
+      ? ((buf[i]! << 24) | (buf[i + 1]! << 16) | (buf[i + 2]! << 8) | buf[i + 3]!) >>> 0
+      : lengthSize === 2
+        ? ((buf[i]! << 8) | buf[i + 1]!) >>> 0
+        : buf[i]!;
     i += lengthSize;
     if (len <= 0 || i + len > buf.length) break;
     nalus.push(buf.subarray(i, i + len));

@@ -20,26 +20,17 @@ export async function probeConfigSupport(config: VideoConfig): Promise<{
     hardwareAcceleration: 'prefer-software',
   };
 
-  let hw = false;
-  let sw = false;
-
   if (config.description) {
     (base as VideoDecoderConfig & { description?: ArrayBuffer }).description = config.description;
     (swConfig as VideoDecoderConfig & { description?: ArrayBuffer }).description = config.description;
   }
 
-  try {
-    const r = await VideoDecoder.isConfigSupported(base);
-    hw = r.supported === true;
-  } catch {
-    hw = false;
-  }
-  try {
-    const r = await VideoDecoder.isConfigSupported(swConfig);
-    sw = r.supported === true;
-  } catch {
-    sw = false;
-  }
+  const hw = await VideoDecoder.isConfigSupported(base)
+    .then((r) => r.supported === true)
+    .catch(() => false);
+  const sw = await VideoDecoder.isConfigSupported(swConfig)
+    .then((r) => r.supported === true)
+    .catch(() => false);
   return { hw, sw };
 }
 
