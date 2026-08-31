@@ -1,7 +1,9 @@
 /// <reference lib="webworker" />
 
 import { WebCodecsDecoder } from '../decoder/WebCodecsDecoder';
+import { WasmDecoder } from '../decoder/WasmDecoder';
 import type { IDecoder } from '../decoder/IDecoder';
+import type { DecoderMode } from '../decoder/IDecoder';
 import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/messages';
 import type { VideoConfig, VideoPacket } from '../shared/media';
 
@@ -20,7 +22,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
   try {
     switch (msg.type) {
       case 'configure': {
-        await configure(msg.slotId, msg.config);
+        await configure(msg.slotId, msg.config, msg.mode);
         break;
       }
       case 'decode': {
@@ -66,11 +68,11 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
   }
 };
 
-async function configure(slotId: string, config: VideoConfig): Promise<void> {
+async function configure(slotId: string, config: VideoConfig, mode: DecoderMode): Promise<void> {
   configuring.add(slotId);
   let dec = decoders.get(slotId);
   if (!dec) {
-    dec = new WebCodecsDecoder();
+    dec = await createDecoder(config, mode);
     wireDecoder(slotId, dec);
     decoders.set(slotId, dec);
   }
@@ -85,6 +87,35 @@ async function configure(slotId: string, config: VideoConfig): Promise<void> {
   pendingPackets.delete(slotId);
   if (queued) {
     for (const packet of queued) decode(slotId, packet);
+  }
+}
+
+async function createDecoder(config: VideoConfig, mode: DecoderMode): Promise<IDecoder> {
+  if (mode === 'software') {
+    const decoder = new WasmDecoder();
+    await decoder.configure(config);
+    return decoder;
+  }
+
+  const decoder = new WebCodecsDecoder();
+  try {
+    await decoder.configure(config);
+    if (decoder.backend !== 'webcodecs-hw') {
+      decoder.close();
+      if (mode === 'hardware') {
+        throw new Error(`Hardware WebCodecs is not supported for ${config.codec}`);
+      }
+      const fallback = new WasmDecoder();
+      await fallback.configure(config);
+      return fallback;
+    }
+    return decoder;
+  } catch (error) {
+    decoder.close();
+    if (mode === 'hardware') throw error;
+    const fallback = new WasmDecoder();
+    await fallback.configure(config);
+    return fallback;
   }
 }
 

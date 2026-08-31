@@ -6,6 +6,7 @@
 
 import { MonitorWall } from '@core/MonitorWall';
 import type { SourceOptions } from '@shared/protocol';
+import type { DecoderMode } from '@decoder/IDecoder';
 import './ui/styles/wall.css';
 
 const app = document.getElementById('app');
@@ -23,9 +24,17 @@ app.innerHTML = `
     </div>
     <aside class="panel">
       <div class="row">
+        <label for="decoder-mode">decoder</label>
+        <select id="decoder-mode">
+          <option value="auto">auto (hardware then software)</option>
+          <option value="hardware">hardware (WebCodecs)</option>
+          <option value="software">software (FFmpeg WASM)</option>
+        </select>
+      </div>
+      <div class="row">
         <label for="url">ws-flv URL</label>
         <!--        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H264" />-->
-        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H265" />
+        <input id="url" type="text" value="ws://172.168.254.175:10002/haikang/device_2094233992288067584.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264" />
       </div>
       <div class="row">
         <label for="codec">codec hint</label>
@@ -48,13 +57,18 @@ app.innerHTML = `
 const canvas = document.getElementById('wall-canvas') as HTMLCanvasElement;
 const urlInput = document.getElementById('url') as HTMLInputElement;
 const codecSel = document.getElementById('codec') as HTMLSelectElement;
+const decoderModeSel = document.getElementById('decoder-mode') as HTMLSelectElement;
 const connectBtn = document.getElementById('connect') as HTMLButtonElement;
 const disconnectBtn = document.getElementById('disconnect') as HTMLButtonElement;
 const statsDiv = document.getElementById('stats') as HTMLDivElement;
 const overlay = document.getElementById('overlay') as HTMLDivElement;
 const logDiv = document.getElementById('log') as HTMLDivElement;
 
-const wall = new MonitorWall({ capacity: 1 });
+// Temporary debug switch: force FFmpeg-WASM until the software path is verified.
+const DEBUG_DECODER_MODE: DecoderMode = 'software';
+const wall = new MonitorWall({ capacity: 1, decoderMode: DEBUG_DECODER_MODE });
+decoderModeSel.value = DEBUG_DECODER_MODE;
+decoderModeSel.disabled = true;
 
 let bound = false;
 
@@ -71,7 +85,7 @@ connectBtn.addEventListener('click', () => {
   // dispose previous
   wall.destroy();
   bound = true;
-  const slot = wall.bindChannel('ch1', canvas, source);
+  const slot = wall.bindChannel('ch1', canvas, source, DEBUG_DECODER_MODE);
   wall.on('slotStats', (s) => {
     const dec = s.decoder
       ? `<div>decoder: ${s.decoder.backend} · fps ${s.decoder.fps.toFixed(1)} · drop ${s.decoder.dropped} · q ${s.decoder.queueDepth} · ${s.decoder.decodeLatencyMs.toFixed(1)} ms</div>`

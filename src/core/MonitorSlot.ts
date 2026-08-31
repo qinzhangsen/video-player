@@ -4,6 +4,7 @@ import { DecoderWorkerClient } from './DecoderWorkerClient';
 import type { SourceOptions } from '@shared/protocol';
 import type { VideoConfig, VideoPacket } from '@shared/media';
 import type { SlotStats } from '@shared/stats';
+import type { DecoderMode } from '@decoder/IDecoder';
 
 export type SlotStatus = SlotStats['status'];
 
@@ -13,6 +14,7 @@ export interface SlotOptions {
   source: SourceOptions;
   /** Optional width/height for canvas (defaults to canvas client size) */
   size?: { w: number; h: number };
+  decoderMode?: DecoderMode;
 }
 
 type Listener<T> = (data: T) => void;
@@ -36,6 +38,7 @@ export class MonitorSlot {
   private decoder: DecoderWorkerClient;
 
   private source: SourceOptions;
+  private decoderMode: DecoderMode;
   private status: SlotStatus = 'idle';
 
   private stats: SlotStats = {
@@ -52,6 +55,7 @@ export class MonitorSlot {
     this.slotId = opts.slotId;
     this.canvas = opts.canvas;
     this.source = opts.source;
+    this.decoderMode = opts.decoderMode ?? 'auto';
     this.stats.slotId = opts.slotId;
 
     this.renderer = new WallRenderer(this.canvas);
@@ -76,7 +80,18 @@ export class MonitorSlot {
     });
 
     this.decoder = new DecoderWorkerClient(this.slotId, {
-      onConfigured: () => this.setStatus('buffering'),
+      onConfigured: (backend) => {
+        this.stats.decoder = {
+          backend,
+          hwAccelerated: backend === 'webcodecs-hw',
+          fps: this.stats.decoder?.fps ?? 0,
+          dropped: this.stats.decoder?.dropped ?? 0,
+          decodeLatencyMs: this.stats.decoder?.decodeLatencyMs ?? 0,
+          queueDepth: this.stats.decoder?.queueDepth ?? 0,
+        };
+        this.emit('stats', this.stats);
+        this.setStatus('buffering');
+      },
       onFrame: (frame, pts, dur) => this.onDecodedFrame(frame, pts, dur),
       onStats: (info) => {
         if (!this.stats.decoder) {
@@ -162,7 +177,7 @@ export class MonitorSlot {
 
   private onVideoConfig(config: VideoConfig): void {
     this.renderer.setVideoSize(config.codedWidth, config.codedHeight);
-    this.decoder.configure(config);
+    this.decoder.configure(config, this.decoderMode);
   }
 
   private onVideoPacket(packet: VideoPacket): void {

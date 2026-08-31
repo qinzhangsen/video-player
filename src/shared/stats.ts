@@ -12,7 +12,7 @@ export interface TransportStats {
 }
 
 export interface DecoderStats {
-  backend: 'webcodecs-hw' | 'webcodecs-sw';
+  backend: 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg';
   hwAccelerated: boolean;
   fps: number;
   dropped: number;

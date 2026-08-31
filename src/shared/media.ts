@@ -1,7 +1,7 @@
 /**
  * Media types: video / audio configs and packets.
- * Protocol-agnostic. AVC/HEVC NALU data is length-prefixed when a decoder
- * configuration record is present, matching WebCodecs' AVC/HEVC chunk format.
+ * Protocol-agnostic. AVC/HEVC NALU data is length-prefixed, matching the
+ * AVC/HVCC payload emitted by the FLV demuxer and accepted by WebCodecs/FFmpeg.
  */
 
 export type VideoCodecString =

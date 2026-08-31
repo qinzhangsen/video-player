@@ -9,9 +9,10 @@ import type {
   DecoderWorkerOutbound,
 } from '@shared/messages';
 import type { VideoConfig, VideoPacket } from '@shared/media';
+import type { DecoderMode } from '@decoder/IDecoder';
 
 export interface DecoderWorkerHandlers {
-  onConfigured?: (backend: 'webcodecs-hw' | 'webcodecs-sw') => void;
+  onConfigured?: (backend: 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg') => void;
   onFrame?: (frame: VideoFrame, pts: number, dur: number) => void;
   onStats?: (info: { fps: number; dropped: number; decodeLatencyMs: number }) => void;
   onError?: (err: { code: string; fatal: boolean; message: string }) => void;
@@ -61,8 +62,8 @@ export class DecoderWorkerClient {
     };
   }
 
-  configure(config: VideoConfig): void {
-    this.send({ type: 'configure', slotId: this.slotId, config });
+  configure(config: VideoConfig, mode: DecoderMode = 'auto'): void {
+    this.send({ type: 'configure', slotId: this.slotId, config, mode });
   }
 
   decode(packet: VideoPacket): void {

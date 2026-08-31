@@ -6,6 +6,7 @@
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from './media';
 import type { TransportStats } from './stats';
 import type { SourceOptions } from './protocol';
+import type { DecoderMode } from '@decoder/IDecoder';
 
 // ---------- Transport Worker (transport.worker.ts) ----------
 export type TransportWorkerInbound =
@@ -25,14 +26,14 @@ export type TransportWorkerOutbound =
 
 // ---------- Decoder Worker (decoder.worker.ts) ----------
 export type DecoderWorkerInbound =
-  | { type: 'configure'; config: VideoConfig; slotId: string }
+  | { type: 'configure'; config: VideoConfig; slotId: string; mode: DecoderMode }
   | { type: 'decode'; packet: VideoPacket; slotId: string }
   | { type: 'flush'; slotId: string }
   | { type: 'reset'; slotId: string }
   | { type: 'close'; slotId: string };
 
 export type DecoderWorkerOutbound =
-  | { type: 'configured'; slotId: string; backend: 'webcodecs-hw' | 'webcodecs-sw' }
+  | { type: 'configured'; slotId: string; backend: 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg' }
   | { type: 'frame'; slotId: string; frame: VideoFrame; pts: number; dur: number }
   | { type: 'stats'; slotId: string; fps: number; dropped: number; decodeLatencyMs: number }
   | { type: 'error'; slotId: string; code: string; fatal: boolean; message: string };

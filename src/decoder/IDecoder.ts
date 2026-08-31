@@ -1,7 +1,9 @@
 import type { VideoConfig, VideoPacket } from '@shared/media';
 import type { DecoderStats } from '@shared/stats';
 
-export type DecoderBackend = 'webcodecs-hw' | 'webcodecs-sw';
+export type DecoderBackend = 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg';
+
+export type DecoderMode = 'auto' | 'hardware' | 'software';
 
 export interface DecoderEvents {
   configured: { backend: DecoderBackend };

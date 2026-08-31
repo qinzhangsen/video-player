@@ -1,9 +1,11 @@
 import { MonitorSlot } from './MonitorSlot';
 import type { SourceOptions } from '@shared/protocol';
 import type { SlotStats } from '@shared/stats';
+import type { DecoderMode } from '@decoder/IDecoder';
 
 export interface MonitorWallOptions {
   capacity?: number;
+  decoderMode?: DecoderMode;
 }
 
 type Listener<T> = (data: T) => void;
@@ -19,16 +21,18 @@ interface WallEvents {
  */
 export class MonitorWall {
   readonly capacity: number;
+  readonly decoderMode: DecoderMode;
   private slot: MonitorSlot | null = null;
 
   private listeners = new Map<keyof WallEvents, Set<Listener<unknown>>>();
 
   constructor(opts: MonitorWallOptions = {}) {
     this.capacity = opts.capacity ?? 32;
+    this.decoderMode = opts.decoderMode ?? 'auto';
   }
 
   /** Mount a single-channel slot onto the given canvas. */
-  bindChannel(slotId: string, canvas: HTMLCanvasElement, source: SourceOptions): MonitorSlot {
+  bindChannel(slotId: string, canvas: HTMLCanvasElement, source: SourceOptions, decoderMode = this.decoderMode): MonitorSlot {
     if (this.slot) {
       this.slot.destroy();
       this.slot = null;
@@ -38,6 +42,7 @@ export class MonitorWall {
       slotId,
       canvas,
       source,
+      decoderMode,
       size: { w: Math.max(r.width, 1), h: Math.max(r.height, 1) },
     });
     slot.on('stats', (stats) => this.emit('slotStats', stats));
