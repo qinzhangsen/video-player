@@ -6,6 +6,7 @@
  * called out in the architecture — we will migrate to instanced rendering once
  * the single-channel path is validated end-to-end.
  */
+// 当前每个通道独立维护 WebGL2 上下文，后续多路优化可改为共享画布和实例化绘制。
 
 import { VERTEX_SHADER, FRAGMENT_SHADER } from './YuvShader';
 
@@ -81,6 +82,7 @@ export class WallRenderer {
    * Caller must NOT close the frame — renderer takes ownership for this draw cycle.
    */
   render(frame: VideoFrame): void {
+    // VideoFrame 是一次性资源：上传纹理后立即关闭，防止多路播放造成 GPU/解码帧堆积。
     const gl = this.gl;
     if (this.disposed) {
       frame.close();

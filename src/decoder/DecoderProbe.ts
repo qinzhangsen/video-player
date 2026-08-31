@@ -1,3 +1,4 @@
+// 使用 VideoDecoder.isConfigSupported 探测当前浏览器的编解码能力。
 import type { VideoConfig } from '@shared/media';
 import type { DecoderBackend } from './IDecoder';
 
@@ -9,6 +10,7 @@ export async function probeConfigSupport(config: VideoConfig): Promise<{
   hw: boolean;
   sw: boolean;
 }> {
+  // 硬件和软件分别探测，不能仅凭 VideoDecoder 存在就判断具体编码格式可用。
   const base: VideoDecoderConfig = {
     codec: config.codec,
     codedWidth: config.codedWidth,

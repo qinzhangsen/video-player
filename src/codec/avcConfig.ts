@@ -4,6 +4,7 @@
  *
  * Reference: ISO/IEC 14496-10 Section 7.3.3.1
  */
+// 从 H264 SPS/PPS 生成 WebCodecs 所需的 codec 字符串和 configuration record。
 
 import { BitReader } from './bitReader';
 

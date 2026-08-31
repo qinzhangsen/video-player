@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 
+/** 传输 Worker：负责网络接收、FLV 解复用，并将媒体包转发给主线程。 */
+
 import { TransportFactory } from '../transport/TransportFactory';
 import { createDemuxer } from '../demuxer/DemuxerFactory';
 import type { TransportWorkerInbound, TransportWorkerOutbound } from '../shared/messages';

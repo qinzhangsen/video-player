@@ -4,6 +4,7 @@
  *
  * ADTS header is 7 bytes (no CRC) or 9 bytes (with CRC).
  */
+// ADTS 解析结果用于剥离 AAC 头部，并补充采样率、声道数和帧时长信息。
 
 export interface AacAdtsFrame {
   sampleRate: number;

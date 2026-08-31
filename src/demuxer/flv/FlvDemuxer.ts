@@ -98,6 +98,7 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
   }
 
   feed(bytes: Uint8Array): void {
+    // 网络分片不保证与 FLV tag 边界一致，因此先追加到缓冲区，再循环解析完整 tag。
     // 1) append to internal buffer
     this.buffer = concat(this.buffer, bytes);
     // 2) FLV header (9 bytes) on first call

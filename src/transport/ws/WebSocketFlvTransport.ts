@@ -1,3 +1,4 @@
+// WS-FLV 传输实现：处理连接、二进制数据接收、重连和传输统计。
 import type { SourceOptions } from '@shared/protocol';
 import type { ITransport, ITransportEvents } from '../ITransport';
 import { TypedEmitter } from '../ITransport';
@@ -6,6 +7,8 @@ import type { TransportStats } from '@shared/stats';
 export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implements ITransport {
   readonly type = 'ws-flv' as const;
   readonly latencyHint = 'ultra-low' as const;
+
+  // WebSocket 使用 arraybuffer 接收，避免 Blob 转换带来的额外延迟和内存拷贝。
   readonly url: string;
 
   private ws: WebSocket | null = null;

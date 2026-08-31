@@ -1,6 +1,7 @@
 /**
  * Stats / telemetry types.
  */
+// 统计对象只描述运行状态，不参与播放控制，便于 UI 和监控系统独立消费。
 
 export interface TransportStats {
   bytesReceived: number;

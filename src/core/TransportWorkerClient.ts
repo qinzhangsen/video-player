@@ -86,6 +86,7 @@ export class TransportWorkerClient {
   }
 
   private send(msg: TransportWorkerInbound, transfer?: Transferable[]): void {
+    // ArrayBuffer 通过 Transferable 转移所有权，减少主线程与 Worker 间的复制开销。
     this.worker.postMessage(msg, transfer ?? []);
   }
 }

@@ -6,6 +6,7 @@
  *
  * WebCodecs VideoDecoder accepts Annex-B (description contains SPS/PPS in length-prefixed).
  */
+// 该工具覆盖 Annex-B 与长度前缀两种 NALU 表示，供边界转换和格式校验使用。
 
 import { ANNEX_B_START_CODE_3, ANNEX_B_START_CODE_4 } from './nalu';
 

@@ -42,6 +42,7 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
   }
 
   async configure(config: VideoConfig): Promise<void> {
+    // 只有编码格式或分辨率变化时才重建 VideoDecoder，避免重复 sequence header 导致解码器抖动。
     // Already configured with same codec + size — only reset codec change
     if (this.decoder && this.currentConfig &&
         this.currentConfig.codec === config.codec &&
@@ -82,6 +83,7 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
   }
 
   decode(packet: VideoPacket): void {
+    // WebCodecs 只接受已经配置完成的编码器，并要求配置后的第一帧是关键帧。
     if (!this.decoder || !this.configured) {
       this.framesDropped++;
       return;
@@ -202,6 +204,7 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
   }
 
   private onError(e: DOMException | Error): void {
+    // VideoDecoder 出错后通常不可恢复，关闭实例并交给上层决定是否切换 WASM。
     const code = 'code' in e ? e.name : 'Error';
     const message = 'message' in e ? e.message : String(e);
     // Any VideoDecoder error callback puts the decoder into an unrecoverable state.

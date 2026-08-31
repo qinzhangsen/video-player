@@ -4,6 +4,7 @@
    - H264: ISO/IEC 14496-10 / ITU-T H.264, Section 7.3.1
    - H265: ISO/IEC 23008-2 / ITU-T H.265, Section 7.3.1.2
  */
+// NALU 头用于识别关键帧、VPS/SPS/PPS 以及判断 FLV 包是否需要丢弃。
 
 const ANNEX_B_START_CODE_3 = new Uint8Array([0x00, 0x00, 0x01]);
 const ANNEX_B_START_CODE_4 = new Uint8Array([0x00, 0x00, 0x00, 0x01]);

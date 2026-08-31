@@ -1,6 +1,7 @@
 /**
  * Source protocol definitions.
  */
+// 协议类型是传输工厂的唯一输入，新增协议时需要同步实现 Transport 和 Demuxer。
 
 export type SourceProtocol =
   | 'ws-flv'

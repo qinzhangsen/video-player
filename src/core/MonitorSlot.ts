@@ -1,3 +1,4 @@
+// 单通道编排器：连接传输、解复用、解码和渲染四个阶段。
 import { WallRenderer } from '../renderer/WallRenderer';
 import { TransportWorkerClient } from './TransportWorkerClient';
 import { DecoderWorkerClient } from './DecoderWorkerClient';
@@ -14,6 +15,7 @@ export interface SlotOptions {
   source: SourceOptions;
   /** Optional width/height for canvas (defaults to canvas client size) */
   size?: { w: number; h: number };
+  /** 当前通道的解码策略；默认 auto（硬解优先，失败降级软解）。 */
   decoderMode?: DecoderMode;
 }
 
@@ -81,6 +83,7 @@ export class MonitorSlot {
 
     this.decoder = new DecoderWorkerClient(this.slotId, {
       onConfigured: (backend) => {
+        // 以 Worker 返回的真实后端更新状态，避免初始默认值覆盖 wasm-ffmpeg。
         this.stats.decoder = {
           backend,
           hwAccelerated: backend === 'webcodecs-hw',

@@ -7,6 +7,7 @@
  *   u_videoSize: source video size (for aspect ratio)
  *   u_canvasSize: full canvas size
  */
+// 着色器将视频纹理映射到画布矩形，尺寸参数用于保持视频的显示比例。
 
 export const VERTEX_SHADER = /* glsl */ `#version 300 es
 in vec2 a_pos;

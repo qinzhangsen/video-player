@@ -1,3 +1,4 @@
+// 监控墙管理通道生命周期，并向外转发各通道状态和统计信息。
 import { MonitorSlot } from './MonitorSlot';
 import type { SourceOptions } from '@shared/protocol';
 import type { SlotStats } from '@shared/stats';
@@ -5,6 +6,7 @@ import type { DecoderMode } from '@decoder/IDecoder';
 
 export interface MonitorWallOptions {
   capacity?: number;
+  /** 全局默认解码策略，可在 bindChannel 的第四个参数中覆盖。 */
   decoderMode?: DecoderMode;
 }
 

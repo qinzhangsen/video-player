@@ -83,6 +83,7 @@ export class DecoderWorkerClient {
   }
 
   private send(msg: DecoderWorkerInbound, transfer?: Transferable[]): void {
+    // 解码包和 VideoFrame 都应走 Transferable，避免高码率流复制整帧数据。
     this.worker.postMessage(msg, transfer ?? []);
   }
 }

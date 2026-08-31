@@ -14,7 +14,7 @@ export interface VideoConfig {
   codedWidth: number;
   codedHeight: number;
   displayAspectRatio?: number;
-  /** Number of extraData bytes for length-prefixed NALUs (4 for Annex-B-compatible; actual demuxer output is Annex-B) */
+  /** 长度前缀字节数减一；FLV AVC/HEVC 通常为 3，即每个 NALU 前有 4 字节长度。 */
   lengthSizeMinusOne?: number;
 }
 
@@ -25,7 +25,8 @@ export interface VideoPacket {
   pts: number;   // ms
   dts: number;   // ms
   duration: number; // ms (optional)
-  data: ArrayBuffer; // Annex-B format (already has 0x00000001 start codes)
+  /** FLV 视频 tag 中的长度前缀 NALU 数据，保持 demuxer 原始格式。 */
+  data: ArrayBuffer;
 }
 
 export interface AudioConfig {

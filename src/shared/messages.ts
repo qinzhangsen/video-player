@@ -2,6 +2,7 @@
  * Cross-thread message protocol.
  * All postMessage data passed between main thread and Workers MUST be typed here.
  */
+// 所有跨线程字段集中定义，避免两端字段变化产生静默协议不兼容。
 
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from './media';
 import type { TransportStats } from './stats';

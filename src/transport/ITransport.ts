@@ -1,3 +1,4 @@
+// 传输层统一接口，屏蔽 WebSocket、HTTP 等来源的差异。
 import type { TransportStats } from '@shared/stats';
 import type { EncodedPacket } from '@shared/media';
 import type { SourceProtocol } from '@shared/protocol';

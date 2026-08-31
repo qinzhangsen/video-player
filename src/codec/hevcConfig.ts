@@ -2,6 +2,7 @@
  * H265 (HEVC) SPS parsing and codec string construction.
  * Reference: ISO/IEC 23008-2 Section 7.3.2.2 (SPS) + ISO/IEC 14496-15 for codec string format.
  */
+// HEVC 除 SPS 外还需要 VPS/PPS；这里同时构造 hvc1 字符串和 HVCC 描述块。
 
 import { BitReader } from './bitReader';
 

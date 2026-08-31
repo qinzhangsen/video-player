@@ -2,6 +2,7 @@
  * Bit reader for codec-specific data parsing (SPS, etc.).
  * Big-endian, MSB first.
  */
+// SPS 是按位编码的，使用 MSB 顺序读取可以避免手工移位造成边界错误。
 
 export class BitReader {
   private view: DataView;

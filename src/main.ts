@@ -3,6 +3,7 @@
  * Boots a single-channel MonitorWall on the root canvas.
  * Future iterations replace this with multi-slot rendering.
  */
+// 页面入口只负责组装 UI 和播放器实例，媒体处理全部由核心类及 Worker 完成。
 
 import { MonitorWall } from '@core/MonitorWall';
 import type { SourceOptions } from '@shared/protocol';
@@ -64,7 +65,7 @@ const statsDiv = document.getElementById('stats') as HTMLDivElement;
 const overlay = document.getElementById('overlay') as HTMLDivElement;
 const logDiv = document.getElementById('log') as HTMLDivElement;
 
-// Temporary debug switch: force FFmpeg-WASM until the software path is verified.
+// 调试开关：软解链路验证完成后，将此值改为 auto 即可恢复硬解优先策略。
 const DEBUG_DECODER_MODE: DecoderMode = 'software';
 const wall = new MonitorWall({ capacity: 1, decoderMode: DEBUG_DECODER_MODE });
 decoderModeSel.value = DEBUG_DECODER_MODE;
