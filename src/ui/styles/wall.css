@@ -44,7 +44,8 @@ body { overflow: hidden; }
   overflow: hidden;
 }
 
-#wall-canvas {
+#wall-canvas,
+.wall-video {
   width: 100%;
   height: 100%;
   display: block;
@@ -165,3 +166,4 @@ button:hover {
 .log div.info {
   color: #4ad6ff;
 }
+

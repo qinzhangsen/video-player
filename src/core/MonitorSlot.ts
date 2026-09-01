@@ -1,5 +1,7 @@
 // 单通道编排器：连接传输、解复用、解码和渲染四个阶段。
 import { WallRenderer } from '../renderer/WallRenderer';
+import { VideoElementRenderer } from '../renderer/VideoElementRenderer';
+import type { VideoRenderer } from '../renderer/VideoRenderer';
 import { TransportWorkerClient } from './TransportWorkerClient';
 import { DecoderWorkerClient } from './DecoderWorkerClient';
 import type { SourceOptions } from '@shared/protocol';
@@ -11,7 +13,10 @@ export type SlotStatus = SlotStats['status'];
 
 export interface SlotOptions {
   slotId: string;
-  canvas: HTMLCanvasElement;
+  /** Existing canvas target, kept for backwards compatibility. */
+  canvas?: HTMLCanvasElement;
+  /** Jessibuca-compatible WCS target. */
+  video?: HTMLVideoElement;
   source: SourceOptions;
   /** Optional width/height for canvas (defaults to canvas client size) */
   size?: { w: number; h: number };
@@ -33,8 +38,9 @@ interface SlotEvents {
  */
 export class MonitorSlot {
   readonly slotId: string;
-  readonly canvas: HTMLCanvasElement;
-  readonly renderer: WallRenderer;
+  readonly canvas: HTMLCanvasElement | null;
+  readonly video: HTMLVideoElement | null;
+  readonly renderer: VideoRenderer;
 
   private transport: TransportWorkerClient;
   private decoder: DecoderWorkerClient;
@@ -55,16 +61,26 @@ export class MonitorSlot {
 
   constructor(opts: SlotOptions) {
     this.slotId = opts.slotId;
-    this.canvas = opts.canvas;
+    if (!opts.canvas && !opts.video) {
+      throw new Error('MonitorSlot requires either a canvas or a video target');
+    }
+    if (opts.canvas && opts.video) {
+      throw new Error('MonitorSlot accepts only one render target');
+    }
+    this.canvas = opts.canvas ?? null;
+    this.video = opts.video ?? null;
     this.source = opts.source;
     this.decoderMode = opts.decoderMode ?? 'auto';
     this.stats.slotId = opts.slotId;
 
-    this.renderer = new WallRenderer(this.canvas);
+    this.renderer = this.canvas
+      ? new WallRenderer(this.canvas)
+      : new VideoElementRenderer(this.video!);
     if (opts.size) {
       this.renderer.resize(opts.size);
     } else {
-      const r = this.canvas.getBoundingClientRect();
+      const target = this.canvas ?? this.video!;
+      const r = target.getBoundingClientRect();
       this.renderer.resize({ w: Math.max(r.width, 1), h: Math.max(r.height, 1) });
     }
     this.renderer.renderPlaceholder('idle');
@@ -210,3 +226,5 @@ export class MonitorSlot {
     }
   }
 }
+
+

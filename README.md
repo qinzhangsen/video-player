@@ -39,6 +39,34 @@ MonitorWall ─┬─ MonitorSlot ─┬── TransportWorkerClient ── tran
 - [ ] Frame ring buffer / texture pool / priority scheduler
 - [ ] WebGL instanced rendering for 32 slots
 
+
+## Jessibuca-compatible `<video>` rendering
+
+The decoder worker outputs `VideoFrame` objects. A `VideoFrame` cannot be assigned directly to a `<video>` element, so the compatible bridge is:
+
+```text
+VideoFrame → MediaStreamTrackGenerator → MediaStream → video.srcObject
+```
+
+The project now exposes both rendering paths:
+
+```ts
+const video = document.querySelector('video')!;
+const wall = new MonitorWall({ decoderMode: 'auto' });
+wall.bindVideoChannel('ch1', video, {
+  protocol: 'ws-flv',
+  url: 'ws://127.0.0.1:8080/live/stream01.flv',
+});
+```
+
+This is the same essential approach as Jessibuca's `useWCS + wcsUseVideoRender` path. It requires a browser that exposes `MediaStreamTrackGenerator` (currently mainly Chromium/WebCodecs). Keep the existing canvas/WebGL target as the fallback for browsers without this API.
+
+The demo page has a **render target** selector:
+
+- `canvas / WebGL`: existing WebGL renderer;
+- `video / Jessibuca WCS`: generated-track renderer backed by an HTML `<video>` element.
+
+The video renderer keeps only the newest pending frame to avoid accumulating latency, sets `muted`, `autoplay`, and `playsInline`, and closes consumed `VideoFrame` objects.
 ## Run
 
 ```bash

@@ -9,13 +9,14 @@
 // 当前每个通道独立维护 WebGL2 上下文，后续多路优化可改为共享画布和实例化绘制。
 
 import { VERTEX_SHADER, FRAGMENT_SHADER } from './YuvShader';
+import type { VideoRenderer } from './VideoRenderer';
 
 export interface RenderSlotState {
   size: { w: number; h: number };
   videoSize: { w: number; h: number } | null;
 }
 
-export class WallRenderer {
+export class WallRenderer implements VideoRenderer {
   private canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private program: WebGLProgram;
@@ -249,3 +250,4 @@ function reqUniform(gl: WebGL2RenderingContext, program: WebGLProgram, name: str
   if (!loc) throw new Error(`Uniform not found: ${name}`);
   return loc;
 }
+

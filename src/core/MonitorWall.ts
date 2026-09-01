@@ -33,16 +33,24 @@ export class MonitorWall {
     this.decoderMode = opts.decoderMode ?? 'auto';
   }
 
-  /** Mount a single-channel slot onto the given canvas. */
-  bindChannel(slotId: string, canvas: HTMLCanvasElement, source: SourceOptions, decoderMode = this.decoderMode): MonitorSlot {
+  /** Mount a single-channel slot onto a canvas or a Jessibuca-compatible video element. */
+  bindChannel(
+    slotId: string,
+    target: HTMLCanvasElement | HTMLVideoElement,
+    source: SourceOptions,
+    decoderMode = this.decoderMode,
+  ): MonitorSlot {
     if (this.slot) {
       this.slot.destroy();
       this.slot = null;
     }
-    const r = canvas.getBoundingClientRect();
+    const r = target.getBoundingClientRect();
+    const renderTarget = target instanceof HTMLVideoElement
+      ? { video: target }
+      : { canvas: target };
     const slot = new MonitorSlot({
       slotId,
-      canvas,
+      ...renderTarget,
       source,
       decoderMode,
       size: { w: Math.max(r.width, 1), h: Math.max(r.height, 1) },
@@ -51,6 +59,11 @@ export class MonitorWall {
     slot.on('error', (err) => this.emit('slotError', { slotId, error: err }));
     this.slot = slot;
     return slot;
+  }
+
+  /** Explicit alias for callers that want to document the video-tag path. */
+  bindVideoChannel(slotId: string, video: HTMLVideoElement, source: SourceOptions, decoderMode = this.decoderMode): MonitorSlot {
+    return this.bindChannel(slotId, video, source, decoderMode);
   }
 
   destroy(): void {
@@ -76,3 +89,5 @@ export class MonitorWall {
     }
   }
 }
+
+

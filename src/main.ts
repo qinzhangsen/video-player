@@ -1,9 +1,8 @@
 /**
  * Browser entry point.
- * Boots a single-channel MonitorWall on the root canvas.
- * Future iterations replace this with multi-slot rendering.
+ * Boots a single-channel MonitorWall and demonstrates both rendering paths:
+ * WebGL canvas and the Jessibuca-compatible HTMLVideoElement bridge.
  */
-// 页面入口只负责组装 UI 和播放器实例，媒体处理全部由核心类及 Worker 完成。
 
 import { MonitorWall } from '@core/MonitorWall';
 import type { SourceOptions } from '@shared/protocol';
@@ -21,9 +20,17 @@ app.innerHTML = `
   <main class="stage">
     <div class="viewport">
       <canvas id="wall-canvas" width="1280" height="720"></canvas>
+      <video id="wall-video" class="wall-video" playsinline muted autoplay></video>
       <div id="overlay" class="overlay"></div>
     </div>
     <aside class="panel">
+      <div class="row">
+        <label for="render-mode">render target</label>
+        <select id="render-mode">
+          <option value="canvas">canvas / WebGL</option>
+          <option value="video">video / Jessibuca WCS</option>
+        </select>
+      </div>
       <div class="row">
         <label for="decoder-mode">decoder</label>
         <select id="decoder-mode">
@@ -34,7 +41,6 @@ app.innerHTML = `
       </div>
       <div class="row">
         <label for="url">ws-flv URL</label>
-        <!--        <input id="url" type="text" value="ws://172.168.254.175:10002/rtsp/device_2090738268643229696.live.flv?originTypeStr=pull&videoCodec=H264" />-->
         <input id="url" type="text" value="ws://172.168.254.175:10002/haikang/device_2094233992288067584.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264" />
       </div>
       <div class="row">
@@ -56,8 +62,10 @@ app.innerHTML = `
 `;
 
 const canvas = document.getElementById('wall-canvas') as HTMLCanvasElement;
+const video = document.getElementById('wall-video') as HTMLVideoElement;
 const urlInput = document.getElementById('url') as HTMLInputElement;
 const codecSel = document.getElementById('codec') as HTMLSelectElement;
+const renderModeSel = document.getElementById('render-mode') as HTMLSelectElement;
 const decoderModeSel = document.getElementById('decoder-mode') as HTMLSelectElement;
 const connectBtn = document.getElementById('connect') as HTMLButtonElement;
 const disconnectBtn = document.getElementById('disconnect') as HTMLButtonElement;
@@ -65,11 +73,15 @@ const statsDiv = document.getElementById('stats') as HTMLDivElement;
 const overlay = document.getElementById('overlay') as HTMLDivElement;
 const logDiv = document.getElementById('log') as HTMLDivElement;
 
-// 调试开关：软解链路验证完成后，将此值改为 auto 即可恢复硬解优先策略。
-const DEBUG_DECODER_MODE: DecoderMode = 'software';
+const DEBUG_DECODER_MODE: DecoderMode = 'auto';
 const wall = new MonitorWall({ capacity: 1, decoderMode: DEBUG_DECODER_MODE });
 decoderModeSel.value = DEBUG_DECODER_MODE;
-decoderModeSel.disabled = true;
+
+const supportsVideoTagRenderer = 'MediaStreamTrackGenerator' in globalThis;
+if (!supportsVideoTagRenderer) {
+  renderModeSel.querySelector('option[value="video"]')?.remove();
+  log('info', '当前浏览器不支持 MediaStreamTrackGenerator，已隐藏 Jessibuca video 渲染选项');
+}
 
 let bound = false;
 
@@ -83,10 +95,14 @@ connectBtn.addEventListener('click', () => {
     maxReconnectAttempts: 5,
     reconnectDelayMs: 2000,
   };
-  // dispose previous
+
   wall.destroy();
   bound = true;
-  const slot = wall.bindChannel('ch1', canvas, source, DEBUG_DECODER_MODE);
+  const useVideoTag = renderModeSel.value === 'video';
+  const decoderMode = decoderModeSel.value as DecoderMode;
+  canvas.style.display = useVideoTag ? 'none' : 'block';
+  video.style.display = useVideoTag ? 'block' : 'none';
+  const slot = wall.bindChannel('ch1', useVideoTag ? video : canvas, source, decoderMode);
   wall.on('slotStats', (s) => {
     const dec = s.decoder
       ? `<div>decoder: ${s.decoder.backend} · fps ${s.decoder.fps.toFixed(1)} · drop ${s.decoder.dropped} · q ${s.decoder.queueDepth} · ${s.decoder.decodeLatencyMs.toFixed(1)} ms</div>`
@@ -105,7 +121,6 @@ connectBtn.addEventListener('click', () => {
   wall.on('slotError', ({ error }) => {
     log('error', error.message);
   });
-  // void to suppress no-unused
   void slot;
 });
 
@@ -117,11 +132,12 @@ disconnectBtn.addEventListener('click', () => {
 
 window.addEventListener('resize', () => {
   if (!bound) return;
-  // we don't have direct access to the slot here; rebuild bind on resize for MVP
-  // (later, wall should expose slots and re-emit resize)
+  // Rebinding is still the MVP resize strategy; multi-slot layout will expose
+  // a shared resize API later.
 });
 
-// initial bind so canvas shows placeholder
+canvas.style.display = 'block';
+video.style.display = 'none';
 wall.bindChannel('ch1', canvas, { protocol: 'ws-flv', url: '' });
 
 function log(level: 'info' | 'error', msg: string): void {
@@ -135,3 +151,4 @@ function log(level: 'info' | 'error', msg: string): void {
 
 (window as unknown as { MonitorWall: typeof MonitorWall }).MonitorWall = MonitorWall;
 void codecSel;
+

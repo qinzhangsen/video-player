@@ -1,6 +1,22 @@
 /// <reference types="vite/client" />
-// 全局类型声明：为 Vite 资源和对外暴露的播放器实例提供 TypeScript 支持。
+
+// MediaStreamTrackGenerator is currently exposed by Chromium/WebCodecs but is
+// not included in every TypeScript DOM lib version used by this project.
 declare global {
+  interface MediaStreamTrackGeneratorInit {
+    kind: 'audio' | 'video';
+  }
+
+  interface MediaStreamTrackGenerator extends MediaStreamTrack {
+    readonly writable: WritableStream<VideoFrame>;
+    stop(): void;
+  }
+
+  var MediaStreamTrackGenerator: {
+    prototype: MediaStreamTrackGenerator;
+    new (init: MediaStreamTrackGeneratorInit): MediaStreamTrackGenerator;
+  };
+
   interface Window {
     MonitorWall: typeof import('./core/MonitorWall').MonitorWall;
   }
