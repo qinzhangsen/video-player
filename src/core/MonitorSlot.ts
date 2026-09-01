@@ -1,7 +1,7 @@
 // 单通道编排器：连接传输、解复用、解码和渲染四个阶段。
-import { WallRenderer } from '../renderer/WallRenderer';
-import { VideoElementRenderer } from '../renderer/VideoElementRenderer';
-import type { VideoRenderer } from '../renderer/VideoRenderer';
+import { WallRenderer } from '@renderer/WallRenderer';
+import { VideoElementRenderer } from '@renderer/VideoElementRenderer';
+import type { VideoRenderer } from '@renderer/VideoRenderer';
 import { TransportWorkerClient } from './TransportWorkerClient';
 import { DecoderWorkerClient } from './DecoderWorkerClient';
 import type { SourceOptions } from '@shared/protocol';
