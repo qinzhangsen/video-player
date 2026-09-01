@@ -10,20 +10,22 @@ import type { SourceOptions } from './protocol';
 import type { DecoderMode } from '@decoder/IDecoder';
 
 // ---------- Transport Worker (transport.worker.ts) ----------
+// 共享 Worker 下每条消息都带 slotId，Worker 内部按 slotId 维护多路 transport/demuxer，
+// 主线程 Hub 据此把回传消息路由到对应通道。
 export type TransportWorkerInbound =
-  | { type: 'init'; opts: SourceOptions }
-  | { type: 'reset' }
-  | { type: 'close' };
+  | { type: 'init'; slotId: string; opts: SourceOptions }
+  | { type: 'reset'; slotId: string }
+  | { type: 'close'; slotId: string };
 
 export type TransportWorkerOutbound =
-  | { type: 'open' }
-  | { type: 'videoConfig'; config: VideoConfig }
-  | { type: 'videoPacket'; packet: VideoPacket }
-  | { type: 'audioConfig'; config: AudioConfig }
-  | { type: 'audioPacket'; packet: AudioPacket }
-  | { type: 'stats'; stats: TransportStats }
-  | { type: 'error'; code: string; message: string }
-  | { type: 'close'; reason: string };
+  | { type: 'open'; slotId: string }
+  | { type: 'videoConfig'; slotId: string; config: VideoConfig }
+  | { type: 'videoPacket'; slotId: string; packet: VideoPacket }
+  | { type: 'audioConfig'; slotId: string; config: AudioConfig }
+  | { type: 'audioPacket'; slotId: string; packet: AudioPacket }
+  | { type: 'stats'; slotId: string; stats: TransportStats }
+  | { type: 'error'; slotId: string; code: string; message: string }
+  | { type: 'close'; slotId: string; reason: string };
 
 // ---------- Decoder Worker (decoder.worker.ts) ----------
 export type DecoderWorkerInbound =

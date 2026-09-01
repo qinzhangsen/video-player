@@ -1,13 +1,10 @@
 /**
  * Main-thread side of the transport Worker.
- * One TransportWorkerClient per slot.
+ *
+ * 32 路视频墙下不再"每路一个 Worker"。TransportWorkerClient 退化为一个"句柄"，
+ * 只向共享的 TransportWorkerHub 注册/注销自身 slotId，实际的 Worker 由 Hub 统一持有。
  */
 
-import TransportWorker from '../workers/transport.worker?worker';
-import type {
-  TransportWorkerInbound,
-  TransportWorkerOutbound,
-} from '@shared/messages';
 import type { SourceOptions } from '@shared/protocol';
 import type {
   AudioConfig,
@@ -16,6 +13,7 @@ import type {
   VideoPacket,
 } from '@shared/media';
 import type { TransportStats } from '@shared/stats';
+import { TransportWorkerHub } from './TransportWorkerHub';
 
 export interface TransportWorkerHandlers {
   onOpen?: () => void;
@@ -29,64 +27,33 @@ export interface TransportWorkerHandlers {
 }
 
 export class TransportWorkerClient {
-  private worker: Worker;
-  private handlers: TransportWorkerHandlers;
+  private slotId: string;
+  private hub: TransportWorkerHub;
 
-  constructor(handlers: TransportWorkerHandlers) {
-    this.handlers = handlers;
-    this.worker = new TransportWorker();
-    this.worker.onmessage = (e: MessageEvent<TransportWorkerOutbound>) => {
-      const msg = e.data;
-      switch (msg.type) {
-        case 'open':
-          this.handlers.onOpen?.();
-          break;
-        case 'close':
-          this.handlers.onClose?.(msg.reason);
-          break;
-        case 'videoConfig':
-          this.handlers.onVideoConfig?.(msg.config);
-          break;
-        case 'audioConfig':
-          this.handlers.onAudioConfig?.(msg.config);
-          break;
-        case 'videoPacket':
-          this.handlers.onVideoPacket?.(msg.packet);
-          break;
-        case 'audioPacket':
-          this.handlers.onAudioPacket?.(msg.packet);
-          break;
-        case 'stats':
-          this.handlers.onStats?.(msg.stats);
-          break;
-        case 'error':
-          this.handlers.onError?.(new Error(`[${msg.code}] ${msg.message}`));
-          break;
-      }
-    };
-    this.worker.onerror = (e) => {
-      this.handlers.onError?.(new Error(e.message || 'worker error'));
-    };
+  constructor(slotId: string, handlers: TransportWorkerHandlers) {
+    this.slotId = slotId;
+    this.hub = TransportWorkerHub.instance();
+    this.hub.register(slotId, handlers);
   }
 
   start(opts: SourceOptions): void {
-    this.send({ type: 'init', opts });
+    this.hub.send({ type: 'init', slotId: this.slotId, opts });
   }
 
   reset(): void {
-    this.send({ type: 'reset' });
+    this.hub.send({ type: 'reset', slotId: this.slotId });
   }
 
   close(): void {
-    this.send({ type: 'close' });
+    this.hub.send({ type: 'close', slotId: this.slotId });
   }
 
+  /**
+   * 共享 Worker 语义下，terminate 只销毁本 slot 在 Worker 内的资源并注销回调，
+   * 绝不能终止整个 Worker（会拖垮其他通道）。
+   */
   terminate(): void {
-    this.worker.terminate();
-  }
-
-  private send(msg: TransportWorkerInbound, transfer?: Transferable[]): void {
-    // ArrayBuffer 通过 Transferable 转移所有权，减少主线程与 Worker 间的复制开销。
-    this.worker.postMessage(msg, transfer ?? []);
+    this.hub.send({ type: 'close', slotId: this.slotId });
+    this.hub.unregister(this.slotId);
   }
 }

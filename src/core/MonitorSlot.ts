@@ -85,7 +85,7 @@ export class MonitorSlot {
     }
     this.renderer.renderPlaceholder('idle');
 
-    this.transport = new TransportWorkerClient({
+    this.transport = new TransportWorkerClient(this.slotId, {
       onOpen: () => this.setStatus('connecting'),
       onClose: () => this.setStatus('error'),
       onVideoConfig: (config) => this.onVideoConfig(config),

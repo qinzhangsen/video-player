@@ -37,9 +37,8 @@ export class VideoElementRenderer implements VideoRenderer {
     this.stream = new MediaStream([this.track]);
     this.writer = this.track.writable.getWriter();
     this.video.srcObject = this.stream;
-    this.video.style.position = 'absolute';
-    this.video.style.top = '0';
-    this.video.style.left = '0';
+    // 定位交给外部布局（单路 absolute 叠加 / 多路 grid 平铺）决定，渲染器不写死 position，
+    // 否则多路时每个 video 都会 absolute 到 (0,0) 而互相重叠。
     this.video.style.display = 'block';
     this.video.style.backgroundColor = '#05080c';
   }

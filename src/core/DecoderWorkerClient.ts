@@ -1,89 +1,54 @@
 /**
  * Main-thread side of the decoder Worker.
- * For MVP we keep one decoder instance per client; later we can multiplex slots in one worker.
+ *
+ * 32 路视频墙下不再"每路一个 Worker"。DecoderWorkerClient 退化为一个"句柄"，
+ * 只向共享的 DecoderWorkerHub 注册/注销自身 slotId，实际的 Worker 由 Hub 统一持有。
+ * 这样上层（MonitorSlot）无需感知底层是共享 Worker。
  */
 
-import DecoderWorker from '../workers/decoder.worker?worker';
-import type {
-  DecoderWorkerInbound,
-  DecoderWorkerOutbound,
-} from '@shared/messages';
 import type { VideoConfig, VideoPacket } from '@shared/media';
-import type { DecoderMode } from '@decoder/IDecoder';
+import type { DecoderMode, DecoderBackend } from '@decoder/IDecoder';
+import { DecoderWorkerHub } from './DecoderWorkerHub';
 
 export interface DecoderWorkerHandlers {
-  onConfigured?: (backend: 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg') => void;
+  onConfigured?: (backend: DecoderBackend) => void;
   onFrame?: (frame: VideoFrame, pts: number, dur: number) => void;
   onStats?: (info: { fps: number; dropped: number; decodeLatencyMs: number }) => void;
   onError?: (err: { code: string; fatal: boolean; message: string }) => void;
 }
 
 export class DecoderWorkerClient {
-  private worker: Worker;
   private slotId: string;
-  private handlers: DecoderWorkerHandlers;
+  private hub: DecoderWorkerHub;
 
   constructor(slotId: string, handlers: DecoderWorkerHandlers) {
     this.slotId = slotId;
-    this.handlers = handlers;
-    this.worker = new DecoderWorker();
-    this.worker.onmessage = (e: MessageEvent<DecoderWorkerOutbound>) => {
-      const msg = e.data;
-      if (msg.slotId !== this.slotId) return;
-      switch (msg.type) {
-        case 'configured':
-          this.handlers.onConfigured?.(msg.backend);
-          break;
-        case 'frame':
-          this.handlers.onFrame?.(msg.frame, msg.pts, msg.dur);
-          break;
-        case 'stats':
-          this.handlers.onStats?.({
-            fps: msg.fps,
-            dropped: msg.dropped,
-            decodeLatencyMs: msg.decodeLatencyMs,
-          });
-          break;
-        case 'error':
-          this.handlers.onError?.({
-            code: msg.code,
-            fatal: msg.fatal,
-            message: msg.message,
-          });
-          break;
-      }
-    };
-    this.worker.onerror = (e) => {
-      this.handlers.onError?.({
-        code: 'WORKER',
-        fatal: true,
-        message: e.message || 'worker error',
-      });
-    };
+    this.hub = DecoderWorkerHub.instance();
+    this.hub.register(slotId, handlers);
   }
 
   configure(config: VideoConfig, mode: DecoderMode = 'auto'): void {
-    this.send({ type: 'configure', slotId: this.slotId, config, mode });
+    this.hub.send({ type: 'configure', slotId: this.slotId, config, mode });
   }
 
   decode(packet: VideoPacket): void {
-    this.send({ type: 'decode', slotId: this.slotId, packet }, [packet.data]);
+    this.hub.send({ type: 'decode', slotId: this.slotId, packet }, [packet.data]);
   }
 
   async flush(): Promise<void> {
-    this.send({ type: 'flush', slotId: this.slotId });
+    this.hub.send({ type: 'flush', slotId: this.slotId });
   }
 
   reset(): void {
-    this.send({ type: 'reset', slotId: this.slotId });
+    this.hub.send({ type: 'reset', slotId: this.slotId });
   }
 
+  /**
+   * 共享 Worker 语义下，terminate 只销毁本 slot 在 Worker 内的资源并注销回调，
+   * 绝不能终止整个 Worker（会拖垮其他通道）。
+   */
   terminate(): void {
-    this.worker.terminate();
-  }
-
-  private send(msg: DecoderWorkerInbound, transfer?: Transferable[]): void {
-    // 解码包和 VideoFrame 都应走 Transferable，避免高码率流复制整帧数据。
-    this.worker.postMessage(msg, transfer ?? []);
+    this.hub.send({ type: 'close', slotId: this.slotId });
+    this.hub.unregister(this.slotId);
   }
 }
