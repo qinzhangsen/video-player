@@ -7,6 +7,7 @@
  * canvas/WebGL renderer as a fallback for browsers without it.
  */
 import type { VideoRenderer } from './VideoRenderer';
+import type { VideoFitMode } from '../core/wall-types';
 
 export class VideoElementRenderer implements VideoRenderer {
   private readonly video: HTMLVideoElement;
@@ -18,8 +19,10 @@ export class VideoElementRenderer implements VideoRenderer {
   private writing = false;
   private disposed = false;
   private size = { w: 0, h: 0 };
+  private fitMode: VideoFitMode;
 
-  constructor(video: HTMLVideoElement) {
+  constructor(video: HTMLVideoElement, fitMode: VideoFitMode = 'contain') {
+    this.fitMode = fitMode;
     const Generator = globalThis.MediaStreamTrackGenerator;
     if (!Generator) {
       throw new Error('HTMLVideoElement rendering requires MediaStreamTrackGenerator (Chromium/WCS)');
@@ -51,7 +54,12 @@ export class VideoElementRenderer implements VideoRenderer {
     this.video.height = Math.floor(this.size.h);
     this.video.style.width = `${this.size.w}px`;
     this.video.style.height = `${this.size.h}px`;
-    this.video.style.objectFit = 'contain';
+    this.setFitMode(this.fitMode);
+  }
+
+  setFitMode(mode: VideoFitMode): void {
+    this.fitMode = mode;
+    this.video.style.objectFit = mode === 'stretch' ? 'fill' : 'contain';
   }
 
   setVideoSize(w: number, h: number): void {
@@ -130,6 +138,4 @@ export class VideoElementRenderer implements VideoRenderer {
     );
   }
 }
-
-
 

@@ -5,7 +5,7 @@ import { OverlayManager } from '../ui/OverlayManager';
 import type { SourceOptions } from '../shared/protocol';
 import type { SlotStats } from '../shared/stats';
 import type { DecoderMode } from '../decoder/IDecoder';
-import type { SlotAlarm, SlotId, SlotOverlayState, SlotRect, WallChannel, WallLayoutOptions } from './wall-types';
+import type { SlotAlarm, SlotId, SlotOverlayState, SlotRect, VideoFitMode, WallChannel, WallLayoutOptions } from './wall-types';
 import type { DecoderAssetOptions } from '../shared/protocol';
 import { mergeWallOptions, resolveElement } from './defaults';
 import { TransportWorkerHub } from './TransportWorkerHub';
@@ -17,6 +17,8 @@ export interface MonitorWallOptions {
   capacity?: number;
   decoderMode?: DecoderMode;
   autoStart?: boolean;
+  /** Video fitting mode. Defaults to preserving the source aspect ratio. */
+  fitMode?: VideoFitMode;
   decoder?: DecoderAssetOptions;
   canvas?: HTMLCanvasElement;
   overlay?: HTMLElement;
@@ -32,6 +34,7 @@ export interface WallEvents { slotStats: SlotStats; slotError: { slotId: string;
 export class MonitorWall {
   readonly capacity: number;
   readonly decoderMode: DecoderMode;
+  private fitMode: VideoFitMode;
   private readonly slots = new Map<SlotId, MonitorSlot>();
   private readonly states = new Map<SlotId, SlotOverlayState>();
   private readonly layoutEngine = new WallLayoutEngine();
@@ -59,6 +62,7 @@ export class MonitorWall {
     const normalized = mergeWallOptions(opts);
     this.capacity = normalized.capacity;
     this.decoderMode = normalized.decoderMode;
+    this.fitMode = normalized.fitMode;
     this.autoStart = normalized.autoStart;
     this.decoderAssets = normalized.decoder;
     this.gap = normalized.gap;
@@ -70,7 +74,7 @@ export class MonitorWall {
     this.canvas = opts.canvas ?? (this.container ? this.createCanvas(this.container) : null);
     if (this.container && !opts.overlay) this.overlayElement = this.createOverlay(this.container);
     else this.overlayElement = opts.overlay ?? null;
-    this.renderer = this.canvas ? new MultiSlotRenderer(this.canvas) : null;
+    this.renderer = this.canvas ? new MultiSlotRenderer(this.canvas, this.fitMode) : null;
     this.transportHub = new TransportWorkerHub();
     this.decoderHub = new DecoderWorkerHub();
     this.overlays = this.overlayElement ? new OverlayManager(this.overlayElement, (slotId) => {
@@ -110,7 +114,7 @@ export class MonitorWall {
           continue;
         }
       }
-      const slot = new MonitorSlot({ slotId: channel.slotId, source: channel.source, decoderMode: channel.decoderMode ?? this.decoderMode, autoStart: this.autoStart, decoderAssets: this.decoderAssets, transportHub: this.transportHub, decoderHub: this.decoderHub });
+      const slot = new MonitorSlot({ slotId: channel.slotId, source: channel.source, decoderMode: channel.decoderMode ?? this.decoderMode, fitMode: this.fitMode, autoStart: this.autoStart, decoderAssets: this.decoderAssets, transportHub: this.transportHub, decoderHub: this.decoderHub });
       this.attachSlot(slot, channel.title ?? channel.slotId);
       this.slots.set(channel.slotId, slot);
       this.overlays?.ensure(channel.slotId);
@@ -122,7 +126,7 @@ export class MonitorWall {
     if (this.destroyed) throw new Error('MonitorWall is destroyed');
     this.unbind(slotId);
     const rect = target.getBoundingClientRect();
-    const slot = new MonitorSlot({ slotId, ...(target instanceof HTMLVideoElement ? { video: target } : { canvas: target }), source, decoderMode, autoStart: this.autoStart, decoderAssets: this.decoderAssets, transportHub: this.transportHub, decoderHub: this.decoderHub, size: { w: Math.max(rect.width, 1), h: Math.max(rect.height, 1) } });
+    const slot = new MonitorSlot({ slotId, ...(target instanceof HTMLVideoElement ? { video: target } : { canvas: target }), source, decoderMode, fitMode: this.fitMode, autoStart: this.autoStart, decoderAssets: this.decoderAssets, transportHub: this.transportHub, decoderHub: this.decoderHub, size: { w: Math.max(rect.width, 1), h: Math.max(rect.height, 1) } });
     this.attachSlot(slot, slotId);
     this.slots.set(slotId, slot);
     return slot;
@@ -157,6 +161,13 @@ export class MonitorWall {
     if (options.gap !== undefined) this.gap = Math.max(0, options.gap);
     this.borderRadius = Math.max(0, options.borderRadius ?? this.borderRadius);
     this.resize();
+  }
+
+  /** Switch between source-aspect-ratio rendering and slot-filling stretch. */
+  setFitMode(mode: VideoFitMode): void {
+    this.fitMode = mode;
+    this.renderer?.setFitMode(mode);
+    for (const slot of this.slots.values()) slot.setFitMode(mode);
   }
 
   async requestFullscreen(): Promise<void> {

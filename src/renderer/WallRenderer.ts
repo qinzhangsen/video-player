@@ -10,6 +10,7 @@
 
 import { VERTEX_SHADER, FRAGMENT_SHADER } from './YuvShader';
 import type { VideoRenderer } from './VideoRenderer';
+import type { VideoFitMode } from '../core/wall-types';
 
 export interface RenderSlotState {
   size: { w: number; h: number };
@@ -37,9 +38,11 @@ export class WallRenderer implements VideoRenderer {
   };
 
   private disposed = false;
+  private fitMode: VideoFitMode;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, fitMode: VideoFitMode = 'contain') {
     this.canvas = canvas;
+    this.fitMode = fitMode;
     const gl = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
@@ -72,10 +75,16 @@ export class WallRenderer implements VideoRenderer {
     this.canvas.style.width = `${size.w}px`;
     this.canvas.style.height = `${size.h}px`;
     this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    if (this.state.videoSize) this.drawCurrentFrame();
   }
 
   setVideoSize(w: number, h: number): void {
     this.state.videoSize = { w, h };
+  }
+
+  setFitMode(mode: VideoFitMode): void {
+    this.fitMode = mode;
+    if (this.state.videoSize) this.drawCurrentFrame();
   }
 
   /**
@@ -89,11 +98,6 @@ export class WallRenderer implements VideoRenderer {
       frame.close();
       return;
     }
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
-    gl.viewport(0, 0, cw, ch);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
     // Let the browser convert the decoded VideoFrame to RGB during upload.
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.videoTex);
@@ -103,13 +107,29 @@ export class WallRenderer implements VideoRenderer {
       gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, frame,
     );
 
-    gl.uniform2f(this.uniforms.offset, 0, 0);
-    gl.uniform2f(this.uniforms.size, cw, ch);
-    gl.uniform2f(this.uniforms.canvasSize, cw, ch);
-    gl.uniform2f(this.uniforms.videoSize, frame.codedWidth, frame.codedHeight);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.state.videoSize = { w: frame.codedWidth, h: frame.codedHeight };
+    this.drawCurrentFrame();
 
     frame.close();
+  }
+
+  private drawCurrentFrame(): void {
+    if (this.disposed || !this.state.videoSize) return;
+    const gl = this.gl;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    const target = fitRect(cw, ch, this.state.videoSize.w, this.state.videoSize.h, this.fitMode);
+    gl.viewport(0, 0, cw, ch);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.program);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.videoTex);
+    gl.uniform2f(this.uniforms.offset, target.x, target.y);
+    gl.uniform2f(this.uniforms.size, target.width, target.height);
+    gl.uniform2f(this.uniforms.canvasSize, cw, ch);
+    gl.uniform2f(this.uniforms.videoSize, this.state.videoSize.w, this.state.videoSize.h);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   /** Render a placeholder (e.g. waiting / no-signal). */
@@ -230,6 +250,14 @@ export class WallRenderer implements VideoRenderer {
     gl.useProgram(this.program);
     gl.uniform1i(this.uniforms.sampler, 0);
   }
+}
+
+function fitRect(canvasWidth: number, canvasHeight: number, videoWidth: number, videoHeight: number, mode: VideoFitMode): { x: number; y: number; width: number; height: number } {
+  if (mode === 'stretch') return { x: 0, y: 0, width: canvasWidth, height: canvasHeight };
+  const scale = Math.min(canvasWidth / videoWidth, canvasHeight / videoHeight);
+  const width = videoWidth * scale;
+  const height = videoHeight * scale;
+  return { x: (canvasWidth - width) / 2, y: (canvasHeight - height) / 2, width, height };
 }
 
 function compileShader(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {

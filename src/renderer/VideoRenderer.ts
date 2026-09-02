@@ -1,3 +1,5 @@
+import type { VideoFitMode } from '../core/wall-types';
+
 /**
  * Common rendering contract for a decoded VideoFrame.
  *
@@ -7,6 +9,7 @@
 export interface VideoRenderer {
   resize(size: { w: number; h: number }): void;
   setVideoSize(w: number, h: number): void;
+  setFitMode(mode: VideoFitMode): void;
   render(frame: VideoFrame): void;
   renderPlaceholder(message?: string): void;
   dispose(): void;

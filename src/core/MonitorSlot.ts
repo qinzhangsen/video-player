@@ -8,7 +8,7 @@ import type { SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket } from '../shared/media';
 import type { SlotStats } from '../shared/stats';
 import type { DecoderMode } from '../decoder/IDecoder';
-import type { DecoderAssetOptions } from './wall-types';
+import type { DecoderAssetOptions, VideoFitMode } from './wall-types';
 import type { TransportWorkerHub } from './TransportWorkerHub';
 import type { DecoderWorkerHub } from './DecoderWorkerHub';
 
@@ -25,6 +25,8 @@ export interface SlotOptions {
   size?: { w: number; h: number };
   /** 当前通道的解码策略；默认 auto（硬解优先，失败降级软解）。 */
   decoderMode?: DecoderMode;
+  /** How the decoded frame is fitted inside the render target. */
+  fitMode?: VideoFitMode;
   autoStart?: boolean;
   decoderAssets?: DecoderAssetOptions;
   transportHub?: TransportWorkerHub;
@@ -84,10 +86,11 @@ export class MonitorSlot {
     this.decoderAssets = opts.decoderAssets;
     this.stats.slotId = opts.slotId;
 
+    const fitMode = opts.fitMode ?? 'contain';
     this.renderer = this.canvas
-      ? new WallRenderer(this.canvas)
+      ? new WallRenderer(this.canvas, fitMode)
       : this.video
-        ? new VideoElementRenderer(this.video)
+        ? new VideoElementRenderer(this.video, fitMode)
         : null;
     if (this.renderer) {
       if (opts.size) {
@@ -153,6 +156,10 @@ export class MonitorSlot {
   // ---------- public API ----------
   resize(size: { w: number; h: number }): void {
     this.renderer?.resize(size);
+  }
+
+  setFitMode(mode: VideoFitMode): void {
+    this.renderer?.setFitMode(mode);
   }
 
   start(): void {

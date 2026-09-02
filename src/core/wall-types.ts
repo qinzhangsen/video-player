@@ -7,6 +7,9 @@ export type { DecoderAssetOptions } from '../shared/protocol';
 export type SlotId = string;
 export type SlotStatus = SlotStats['status'];
 
+/** How decoded video is fitted inside its slot rectangle. */
+export type VideoFitMode = 'contain' | 'stretch';
+
 export interface WallChannel {
   slotId: SlotId;
   source: SourceOptions;

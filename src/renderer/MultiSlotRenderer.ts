@@ -1,5 +1,5 @@
 import { FRAGMENT_SHADER, VERTEX_SHADER } from './YuvShader';
-import type { SlotId, SlotRect } from '../core/wall-types';
+import type { SlotId, SlotRect, VideoFitMode } from '../core/wall-types';
 import type { VideoConfig } from '../shared/media';
 
 interface RenderSlot {
@@ -28,9 +28,11 @@ export class MultiSlotRenderer {
   private cssHeight = 0;
   private renderPending = false;
   private borderRadius = 0;
+  private fitMode: VideoFitMode;
   private disposed = false;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  constructor(private readonly canvas: HTMLCanvasElement, fitMode: VideoFitMode = 'contain') {
+    this.fitMode = fitMode;
     const gl = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
@@ -71,6 +73,11 @@ export class MultiSlotRenderer {
 
   setBorderRadius(radius: number): void {
     this.borderRadius = Math.max(0, radius);
+    this.requestRender();
+  }
+
+  setFitMode(mode: VideoFitMode): void {
+    this.fitMode = mode;
     this.requestRender();
   }
 
@@ -138,7 +145,7 @@ export class MultiSlotRenderer {
       if (!rect.visible) continue;
       const slot = this.slots.get(slotId);
       if (!slot?.videoSize) continue;
-      const target = containRect(rect, slot.videoSize, canvasWidth / this.cssWidth);
+      const target = fitRect(rect, slot.videoSize, canvasWidth / this.cssWidth, this.fitMode);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, slot.texture);
       gl.uniform2f(this.uniforms.offset, target.x, canvasHeight - target.y - target.height);
@@ -221,9 +228,12 @@ export class MultiSlotRenderer {
   }
 }
 
-function containRect(rect: SlotRect, video: { width: number; height: number }, dpr: number): Omit<SlotRect, 'slotId' | 'visible'> {
+function fitRect(rect: SlotRect, video: { width: number; height: number }, dpr: number, mode: VideoFitMode): Omit<SlotRect, 'slotId' | 'visible'> {
   const slotWidth = rect.width * dpr;
   const slotHeight = rect.height * dpr;
+  if (mode === 'stretch') {
+    return { x: rect.x * dpr, y: rect.y * dpr, width: slotWidth, height: slotHeight };
+  }
   const scale = Math.min(slotWidth / video.width, slotHeight / video.height);
   const width = video.width * scale;
   const height = video.height * scale;

@@ -6,6 +6,7 @@ export interface NormalizedWallOptions {
   capacity: number;
   decoderMode: DecoderMode;
   autoStart: boolean;
+  fitMode: 'contain' | 'stretch';
   gap: number;
   borderRadius: number;
   layout: WallLayoutOptions;
@@ -16,6 +17,7 @@ export const DEFAULT_WALL_OPTIONS: NormalizedWallOptions = {
   capacity: 32,
   decoderMode: 'auto',
   autoStart: true,
+  fitMode: 'contain',
   gap: 4,
   borderRadius: 0,
   layout: {},
@@ -26,6 +28,7 @@ export function mergeWallOptions(input: {
   capacity?: number;
   decoderMode?: DecoderMode;
   autoStart?: boolean;
+  fitMode?: 'contain' | 'stretch';
   gap?: number;
   borderRadius?: number;
   layout?: WallLayoutOptions;
@@ -38,6 +41,7 @@ export function mergeWallOptions(input: {
     capacity: Math.max(1, Math.floor(input.capacity ?? DEFAULT_WALL_OPTIONS.capacity)),
     decoderMode: input.decoderMode ?? DEFAULT_WALL_OPTIONS.decoderMode,
     autoStart: input.autoStart ?? DEFAULT_WALL_OPTIONS.autoStart,
+    fitMode: input.fitMode ?? DEFAULT_WALL_OPTIONS.fitMode,
     gap: Math.max(0, input.gap ?? layout.gap ?? DEFAULT_WALL_OPTIONS.gap),
     borderRadius: Math.max(0, input.borderRadius ?? layout.borderRadius ?? DEFAULT_WALL_OPTIONS.borderRadius),
     layout,

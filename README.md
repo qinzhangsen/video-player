@@ -41,6 +41,7 @@ import 'hq-video-player/style.css';
 const wall = new MonitorWall({
   container: '#monitor-wall',
   autoStart: false,
+  fitMode: 'contain',        // default: preserve source aspect ratio
   decoder: {
     decoderUrl: '/assets/decoder.js',
     wasmUrl: '/assets/decoder.wasm',
@@ -55,6 +56,10 @@ wall.bindChannels([
   },
 ]);
 wall.connect();
+
+// Switch at runtime without reconnecting channels:
+wall.setFitMode('stretch'); // fill every slot, allowing distortion
+wall.setFitMode('contain'); // restore source aspect ratio with letterboxing
 
 // Vue: create in onMounted and call wall.destroy() in onBeforeUnmount.
 // React: keep the instance in useRef and destroy it in useEffect cleanup.
@@ -93,6 +98,11 @@ wall.bindChannels(channels);
 ```
 
 `preset` accepts `columns x rows` (`4x3`, `2x2`, or `4*3`). CSS Grid-like track definitions support `fr`, `px`, `%`, and `repeat()`; unspecified tracks default to `1fr`. `borderRadius` is applied to both the WebGL slot clip and its DOM overlay. Use `setFocusedSlot(slotId)` to make one slot fill the wall without reconnecting streams.
+
+`fitMode` controls how each decoded frame is drawn inside its slot. The default
+`'contain'` preserves the source aspect ratio and may leave black bars. Set it to
+`'stretch'` to fill the complete slot rectangle. The same setting is used by the
+shared WebGL canvas and the optional HTMLVideoElement renderer.
 
 For an asymmetric layout (one large video in the first column and two stacked videos in the second), use named grid areas:
 

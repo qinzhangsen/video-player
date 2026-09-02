@@ -11,6 +11,7 @@ export type {
   SlotOverlayState,
   SlotRect,
   SlotStatus,
+  VideoFitMode,
   WallChannel,
   WallLayoutOptions,
 } from './core/wall-types';

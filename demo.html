@@ -81,6 +81,12 @@
                 <option value="preset-2x2">Uniform 2 x 2 (4 channels)</option>
               </select>
             </label>
+            <label>Video fit mode
+              <select id="fit-mode">
+                <option value="contain">Original aspect ratio</option>
+                <option value="stretch">Stretch to fill each slot</option>
+              </select>
+            </label>
             <div class="range-row"><label for="gap">Slot gap</label><span class="range-value" id="gap-value">8 px</span></div>
             <input id="gap" type="range" min="0" max="32" value="8" />
             <div class="range-row"><label for="radius">Corner radius</label><span class="range-value" id="radius-value">6 px</span></div>
@@ -125,6 +131,7 @@
       const wallHost = $('wall-host');
       const sourceUrl = $('source-url');
       const layoutMode = $('layout-mode');
+      const fitMode = $('fit-mode');
       const gap = $('gap');
       const radius = $('radius');
       const gapValue = $('gap-value');
@@ -203,6 +210,7 @@
           capacity: 32,
           autoStart: false,
           decoderMode: 'auto',
+          fitMode: fitMode.value,
           decoder: { decoderUrl: './dist/decoder.js', wasmUrl: './dist/decoder.wasm' },
           layout: layoutOptions(layoutMode.value),
         });
@@ -244,6 +252,10 @@
       $('recreate').addEventListener('click', () => { createWall(); bindCurrentChannels(); writeLog('info', 'destroy() released the old wall and created a new one'); });
       $('resize').addEventListener('click', () => { state.wall.resize(); writeLog('info', 'resize() recalculated canvas, WebGL slots and overlays'); });
       layoutMode.addEventListener('change', applyLayout);
+      fitMode.addEventListener('change', () => {
+        state.wall?.setFitMode(fitMode.value);
+        writeLog('info', `video fit mode: ${fitMode.value === 'stretch' ? 'stretch' : 'original aspect ratio'}`);
+      });
       sourceUrl.addEventListener('change', () => { if (state.connected) connect(); });
       gap.addEventListener('input', () => { gapValue.textContent = `${gap.value} px`; state.wall?.setLayoutOptions({ gap: Number(gap.value) }); });
       radius.addEventListener('input', () => { radiusValue.textContent = `${radius.value} px`; state.wall?.setLayoutOptions({ borderRadius: Number(radius.value) }); });

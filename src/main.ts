@@ -19,6 +19,7 @@ app.innerHTML = `
     </div>
     <aside class="panel">
       <div class="row"><label for="matrix">右侧矩阵布局</label><select id="matrix"><option value="2x2">4 × 4（16 路）</option><option value="6x4">6 × 4（24 路）</option></select></div>
+      <div class="row"><label for="fit-mode">画面显示比例</label><select id="fit-mode"><option value="contain">原始比例（默认）</option><option value="stretch">拉伸撑满</option></select></div>
       <div class="row"><label for="url">ws-flv URL（所有通道共用）</label><input id="url" type="text" value="${DEFAULT_URL}" /></div>
       <div class="row"><button id="connect">Connect All</button><button id="disconnect">Disconnect All</button></div>
       <div class="stats" id="worker-stats"></div><div class="stats" id="slot-stats"></div><div class="log" id="log"></div>
@@ -30,6 +31,7 @@ const wallElement = document.getElementById('wall') as HTMLDivElement;
 const canvas = document.getElementById('wall-canvas') as HTMLCanvasElement;
 const overlay = document.getElementById('wall-overlays') as HTMLDivElement;
 const matrixSelect = document.getElementById('matrix') as HTMLSelectElement;
+const fitModeSelect = document.getElementById('fit-mode') as HTMLSelectElement;
 const urlInput = document.getElementById('url') as HTMLInputElement;
 const connectBtn = document.getElementById('connect') as HTMLButtonElement;
 const disconnectBtn = document.getElementById('disconnect') as HTMLButtonElement;
@@ -43,6 +45,7 @@ const wall = new MonitorWall({
   container: wallElement,
   capacity: 32,
   decoderMode: DECODER_MODE,
+  fitMode: 'contain',
   layout: {
     gridTemplateAreas: buildGridAreas(4, 4),
     gridTemplateColumns: '1fr repeat(4, 1fr)',
@@ -128,5 +131,9 @@ function log(level: 'info' | 'error', message: string): void {
 connectBtn.addEventListener('click', connectAll);
 disconnectBtn.addEventListener('click', disconnectAll);
 matrixSelect.addEventListener('change', applyMatrixLayout);
+fitModeSelect.addEventListener('change', () => {
+  wall.setFitMode(fitModeSelect.value as 'contain' | 'stretch');
+  log('info', fitModeSelect.value === 'stretch' ? '画面已切换为拉伸撑满' : '画面已恢复原始比例');
+});
 renderWorkerStats();
 log('info', '就绪。点击 Connect All 启动多路。双击墙体可进入浏览器全屏，点击每路右上角可聚焦。');
