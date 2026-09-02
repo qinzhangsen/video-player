@@ -1,25 +1,32 @@
 import { MonitorSlot } from './MonitorSlot';
 import { WallLayoutEngine } from './WallLayoutEngine';
-import { MultiSlotRenderer } from '@renderer/MultiSlotRenderer';
-import { OverlayManager } from '@ui/OverlayManager';
-import type { SourceOptions } from '@shared/protocol';
-import type { SlotStats } from '@shared/stats';
-import type { DecoderMode } from '@decoder/IDecoder';
+import { MultiSlotRenderer } from '../renderer/MultiSlotRenderer';
+import { OverlayManager } from '../ui/OverlayManager';
+import type { SourceOptions } from '../shared/protocol';
+import type { SlotStats } from '../shared/stats';
+import type { DecoderMode } from '../decoder/IDecoder';
 import type { SlotAlarm, SlotId, SlotOverlayState, SlotRect, WallChannel, WallLayoutOptions } from './wall-types';
+import type { DecoderAssetOptions } from '../shared/protocol';
+import { mergeWallOptions, resolveElement } from './defaults';
+import { TransportWorkerHub } from './TransportWorkerHub';
+import { DecoderWorkerHub } from './DecoderWorkerHub';
 
 export interface MonitorWallOptions {
+  /** Wall host. A selector is resolved with document.querySelector(). */
+  container?: HTMLElement | string;
   capacity?: number;
   decoderMode?: DecoderMode;
+  autoStart?: boolean;
+  decoder?: DecoderAssetOptions;
   canvas?: HTMLCanvasElement;
   overlay?: HTMLElement;
-  container?: HTMLElement;
   gap?: number;
   layout?: WallLayoutOptions;
   borderRadius?: number;
 }
 
 type Listener<T> = (data: T) => void;
-interface WallEvents { slotStats: SlotStats; slotError: { slotId: string; error: Error }; }
+export interface WallEvents { slotStats: SlotStats; slotError: { slotId: string; error: Error }; }
 
 /** Owns all slot lifecycles, shared rendering, layout and DOM overlays. */
 export class MonitorWall {
@@ -29,12 +36,19 @@ export class MonitorWall {
   private readonly states = new Map<SlotId, SlotOverlayState>();
   private readonly layoutEngine = new WallLayoutEngine();
   private readonly renderer: MultiSlotRenderer | null;
+  private readonly transportHub: TransportWorkerHub;
+  private readonly decoderHub: DecoderWorkerHub;
   private readonly overlays: OverlayManager | null;
   private readonly canvas: HTMLCanvasElement | null;
   private readonly container: HTMLElement | null;
-  private readonly gap: number;
+  private gap: number;
   private layoutOptions: WallLayoutOptions;
   private borderRadius: number;
+  private readonly autoStart: boolean;
+  private readonly decoderAssets: DecoderAssetOptions;
+  private readonly ownedElements: HTMLElement[] = [];
+  private readonly ownsWallClass: boolean;
+  private destroyed = false;
   private readonly slotAreas = new Map<SlotId, string>();
   private layout = new Map<SlotId, SlotRect>();
   private focusedSlotId: SlotId | undefined;
@@ -42,15 +56,24 @@ export class MonitorWall {
   private resizeObserver: ResizeObserver | null = null;
 
   constructor(opts: MonitorWallOptions = {}) {
-    this.capacity = opts.capacity ?? 32;
-    this.decoderMode = opts.decoderMode ?? 'auto';
-    this.canvas = opts.canvas ?? null;
-    this.container = opts.container ?? opts.canvas?.parentElement ?? null;
-    this.gap = opts.gap ?? 4;
-    this.layoutOptions = { ...(opts.layout ?? {}), ...(opts.gap === undefined ? {} : { gap: opts.gap }) };
-    this.borderRadius = Math.max(0, opts.borderRadius ?? opts.layout?.borderRadius ?? 0);
+    const normalized = mergeWallOptions(opts);
+    this.capacity = normalized.capacity;
+    this.decoderMode = normalized.decoderMode;
+    this.autoStart = normalized.autoStart;
+    this.decoderAssets = normalized.decoder;
+    this.gap = normalized.gap;
+    this.layoutOptions = normalized.layout;
+    this.borderRadius = normalized.borderRadius;
+    this.container = resolveElement(opts.container) ?? opts.canvas?.parentElement ?? null;
+    this.ownsWallClass = Boolean(this.container && !this.container.classList.contains('monitor-wall'));
+    if (this.ownsWallClass) this.container?.classList.add('monitor-wall');
+    this.canvas = opts.canvas ?? (this.container ? this.createCanvas(this.container) : null);
+    if (this.container && !opts.overlay) this.overlayElement = this.createOverlay(this.container);
+    else this.overlayElement = opts.overlay ?? null;
     this.renderer = this.canvas ? new MultiSlotRenderer(this.canvas) : null;
-    this.overlays = opts.overlay ? new OverlayManager(opts.overlay, (slotId) => {
+    this.transportHub = new TransportWorkerHub();
+    this.decoderHub = new DecoderWorkerHub();
+    this.overlays = this.overlayElement ? new OverlayManager(this.overlayElement, (slotId) => {
       this.setFocusedSlot(this.focusedSlotId === slotId ? undefined : slotId);
       void this.requestFullscreen();
     }) : null;
@@ -62,8 +85,15 @@ export class MonitorWall {
   }
 
   bindChannels(channels: readonly WallChannel[]): void {
+    if (this.destroyed) throw new Error('MonitorWall is destroyed');
     if (channels.length > this.capacity) throw new Error(`MonitorWall capacity exceeded (${this.capacity})`);
     if (!this.renderer) throw new Error('bindChannels requires a shared canvas');
+    const seen = new Set<SlotId>();
+    for (const channel of channels) {
+      if (!channel.slotId.trim()) throw new Error('MonitorWall slotId must not be empty');
+      if (seen.has(channel.slotId)) throw new Error(`MonitorWall duplicate slotId '${channel.slotId}'`);
+      seen.add(channel.slotId);
+    }
     const wanted = new Set(channels.map((channel) => channel.slotId));
     for (const slotId of this.slots.keys()) if (!wanted.has(slotId)) this.unbind(slotId);
     for (const channel of channels) {
@@ -71,12 +101,16 @@ export class MonitorWall {
       else this.slotAreas.delete(channel.slotId);
       const existing = this.slots.get(channel.slotId);
       if (existing) {
-        const state = this.states.get(channel.slotId)!;
-        state.title = channel.title ?? channel.slotId;
-        this.overlays?.setState(channel.slotId, state);
-        continue;
+        if (!sameSource(existing.getSource(), channel.source) || (channel.decoderMode ?? this.decoderMode) !== existing.getDecoderMode()) {
+          this.unbind(channel.slotId);
+        } else {
+          const state = this.states.get(channel.slotId)!;
+          state.title = channel.title ?? channel.slotId;
+          this.overlays?.setState(channel.slotId, state);
+          continue;
+        }
       }
-      const slot = new MonitorSlot({ slotId: channel.slotId, source: channel.source, decoderMode: channel.decoderMode ?? this.decoderMode });
+      const slot = new MonitorSlot({ slotId: channel.slotId, source: channel.source, decoderMode: channel.decoderMode ?? this.decoderMode, autoStart: this.autoStart, decoderAssets: this.decoderAssets, transportHub: this.transportHub, decoderHub: this.decoderHub });
       this.attachSlot(slot, channel.title ?? channel.slotId);
       this.slots.set(channel.slotId, slot);
       this.overlays?.ensure(channel.slotId);
@@ -85,9 +119,10 @@ export class MonitorWall {
   }
 
   bindChannel(slotId: string, target: HTMLCanvasElement | HTMLVideoElement, source: SourceOptions, decoderMode = this.decoderMode): MonitorSlot {
+    if (this.destroyed) throw new Error('MonitorWall is destroyed');
     this.unbind(slotId);
     const rect = target.getBoundingClientRect();
-    const slot = new MonitorSlot({ slotId, ...(target instanceof HTMLVideoElement ? { video: target } : { canvas: target }), source, decoderMode, size: { w: Math.max(rect.width, 1), h: Math.max(rect.height, 1) } });
+    const slot = new MonitorSlot({ slotId, ...(target instanceof HTMLVideoElement ? { video: target } : { canvas: target }), source, decoderMode, autoStart: this.autoStart, decoderAssets: this.decoderAssets, transportHub: this.transportHub, decoderHub: this.decoderHub, size: { w: Math.max(rect.width, 1), h: Math.max(rect.height, 1) } });
     this.attachSlot(slot, slotId);
     this.slots.set(slotId, slot);
     return slot;
@@ -118,13 +153,20 @@ export class MonitorWall {
 
   /** Update grid tracks/gap/radius without reconnecting any channel. */
   setLayoutOptions(options: WallLayoutOptions): void {
-    this.layoutOptions = { ...options };
+    this.layoutOptions = { ...this.layoutOptions, ...options };
+    if (options.gap !== undefined) this.gap = Math.max(0, options.gap);
     this.borderRadius = Math.max(0, options.borderRadius ?? this.borderRadius);
     this.resize();
   }
 
   async requestFullscreen(): Promise<void> {
     if (this.container?.requestFullscreen) await this.container.requestFullscreen();
+  }
+
+  /** Start all currently bound channels. Safe to call repeatedly. */
+  connect(): void {
+    if (this.destroyed) throw new Error('MonitorWall is destroyed');
+    for (const slot of this.slots.values()) slot.start();
   }
 
   resize(): void {
@@ -136,14 +178,29 @@ export class MonitorWall {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
     this.resizeObserver?.disconnect();
     for (const slot of this.slots.values()) slot.destroy();
     this.slots.clear(); this.states.clear(); this.slotAreas.clear(); this.renderer?.dispose(); this.overlays?.clear();
+    this.transportHub.dispose();
+    this.decoderHub.dispose();
+    for (const element of this.ownedElements) element.remove();
+    if (this.ownsWallClass) this.container?.classList.remove('monitor-wall');
   }
 
   /** Remove all channels while keeping the wall renderer reusable. */
   clear(): void {
+    if (this.destroyed) return;
     for (const slotId of [...this.slots.keys()]) this.unbind(slotId);
+  }
+
+  pause(): void {
+    for (const slot of this.slots.values()) slot.pause();
+  }
+
+  resume(): void {
+    this.connect();
   }
 
   on<E extends keyof WallEvents>(event: E, listener: Listener<WallEvents[E]>): () => void {
@@ -154,6 +211,8 @@ export class MonitorWall {
 
   getSlot(slotId: SlotId): MonitorSlot | undefined { return this.slots.get(slotId); }
   get slotCount(): number { return this.slots.size; }
+  get transportSlotCount(): number { return this.transportHub.slotCount; }
+  get decoderSlotCount(): number { return this.decoderHub.slotCount; }
 
   private attachSlot(slot: MonitorSlot, title: string): void {
     const state: SlotOverlayState = { title, status: 'idle', selected: false, muted: true };
@@ -166,9 +225,35 @@ export class MonitorWall {
     this.overlays?.ensure(slot.slotId); this.overlays?.setState(slot.slotId, state);
   }
 
+  private overlayElement: HTMLElement | null = null;
+
+  private createCanvas(container: HTMLElement): HTMLCanvasElement {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'wall-canvas';
+    container.appendChild(canvas);
+    this.ownedElements.push(canvas);
+    return canvas;
+  }
+
+  private createOverlay(container: HTMLElement): HTMLElement {
+    const overlay = document.createElement('div');
+    overlay.className = 'wall-overlay-layer';
+    container.appendChild(overlay);
+    this.ownedElements.push(overlay);
+    return overlay;
+  }
+
   private emit<E extends keyof WallEvents>(event: E, data: WallEvents[E]): void {
     for (const listener of this.listeners.get(event) ?? []) {
       try { (listener as Listener<WallEvents[E]>)(data); } catch (error) { console.error(`[wall] ${String(event)} listener threw`, error); }
     }
   }
+}
+
+function sameSource(a: SourceOptions, b: SourceOptions): boolean {
+  return a.protocol === b.protocol && a.url === b.url && a.roomId === b.roomId
+    && JSON.stringify(a.iceServers ?? []) === JSON.stringify(b.iceServers ?? [])
+    && a.autoReconnect === b.autoReconnect
+    && a.maxReconnectAttempts === b.maxReconnectAttempts
+    && a.reconnectDelayMs === b.reconnectDelayMs;
 }

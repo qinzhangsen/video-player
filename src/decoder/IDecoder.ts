@@ -1,6 +1,6 @@
 // 解码器统一抽象：上层不关心底层使用浏览器解码器还是 FFmpeg-WASM。
-import type { VideoConfig, VideoPacket } from '@shared/media';
-import type { DecoderStats } from '@shared/stats';
+import type { VideoConfig, VideoPacket } from '../shared/media';
+import type { DecoderStats } from '../shared/stats';
 
 export type DecoderBackend = 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg';
 

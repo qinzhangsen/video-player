@@ -44,7 +44,10 @@ body { overflow: hidden; }
   overflow: hidden;
 }
 
+.monitor-wall { position: relative; overflow: hidden; }
+
 #wall-canvas,
+.wall-canvas,
 .wall-video {
   width: 100%;
   height: 100%;
@@ -53,7 +56,7 @@ body { overflow: hidden; }
   background: #05080c;
 }
 
-#wall-canvas { position: absolute; inset: 0; }
+#wall-canvas, .wall-canvas { position: absolute; inset: 0; }
 
 .wall-overlay-layer {
   position: absolute;

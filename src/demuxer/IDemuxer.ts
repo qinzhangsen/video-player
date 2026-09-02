@@ -1,5 +1,5 @@
 // 解复用器接口：把容器字节流拆成配置消息和音视频数据包。
-import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '@shared/media';
+import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 
 export interface DemuxerEvents {
   videoConfig: VideoConfig;

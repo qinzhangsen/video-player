@@ -1,6 +1,8 @@
-import type { DecoderMode } from '@decoder/IDecoder';
-import type { SourceOptions } from '@shared/protocol';
-import type { SlotStats } from '@shared/stats';
+import type { DecoderMode } from '../decoder/IDecoder';
+import type { SourceOptions } from '../shared/protocol';
+import type { SlotStats } from '../shared/stats';
+
+export type { DecoderAssetOptions } from '../shared/protocol';
 
 export type SlotId = string;
 export type SlotStatus = SlotStats['status'];

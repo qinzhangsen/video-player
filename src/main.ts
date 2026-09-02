@@ -1,15 +1,13 @@
-import { MonitorWall } from '@core/MonitorWall';
-import { TransportWorkerHub } from '@core/TransportWorkerHub';
-import { DecoderWorkerHub } from '@core/DecoderWorkerHub';
-import type { WallChannel } from '@core/wall-types';
-import type { SourceOptions } from '@shared/protocol';
-import type { DecoderMode } from '@decoder/IDecoder';
+import { MonitorWall } from './core/MonitorWall';
+import type { WallChannel } from './core/wall-types';
+import type { SourceOptions } from './shared/protocol';
+import type { DecoderMode } from './decoder/IDecoder';
 import './ui/styles/wall.css';
 
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.168.254.175:10002/haikang/device_2094233992288067584.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
+const DEFAULT_URL = 'ws://172.168.254.175:10002/haiqing/device_2094233187602456576.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
 const DECODER_MODE: DecoderMode = 'auto';
 
 app.innerHTML = `
@@ -20,7 +18,7 @@ app.innerHTML = `
       <div class="wall-overlay-layer" id="wall-overlays"></div>
     </div>
     <aside class="panel">
-      <div class="row"><label for="matrix">右侧矩阵布局</label><select id="matrix"><option value="1x2">4 × 4（16 路）</option><option value="3x3">6 × 4（24 路）</option></select></div>
+      <div class="row"><label for="matrix">右侧矩阵布局</label><select id="matrix"><option value="2x2">4 × 4（16 路）</option><option value="6x4">6 × 4（24 路）</option></select></div>
       <div class="row"><label for="url">ws-flv URL（所有通道共用）</label><input id="url" type="text" value="${DEFAULT_URL}" /></div>
       <div class="row"><button id="connect">Connect All</button><button id="disconnect">Disconnect All</button></div>
       <div class="stats" id="worker-stats"></div><div class="stats" id="slot-stats"></div><div class="log" id="log"></div>
@@ -110,10 +108,10 @@ function disconnectAll(): void {
 }
 
 function renderWorkerStats(): void {
-  const txCount = TransportWorkerHub.isInstantiated() ? 1 : 0;
-  const decCount = DecoderWorkerHub.isInstantiated() ? 1 : 0;
-  const txSlots = TransportWorkerHub.isInstantiated() ? TransportWorkerHub.instance().slotCount : 0;
-  const decSlots = DecoderWorkerHub.isInstantiated() ? DecoderWorkerHub.instance().slotCount : 0;
+  const txCount = wall.slotCount > 0 ? 1 : 0;
+  const decCount = wall.slotCount > 0 ? 1 : 0;
+  const txSlots = wall.transportSlotCount;
+  const decSlots = wall.decoderSlotCount;
   workerStatsDiv.innerHTML = `<div><b>共享资源</b></div><div>Transport Worker: ${txCount}（${txSlots} slots）</div><div>Decoder Worker: ${decCount}（${decSlots} slots）</div><div>活动通道数: ${wall.slotCount}</div>`;
 }
 

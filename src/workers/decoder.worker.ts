@@ -2,12 +2,13 @@
 
 /** 解码 Worker：隔离 WebCodecs/FFmpeg-WASM 的 CPU 工作，主线程只接收可渲染帧。 */
 
-import { WebCodecsDecoder } from '@decoder/WebCodecsDecoder';
-import { WasmDecoder } from '@decoder/WasmDecoder';
-import type { IDecoder } from '@decoder/IDecoder';
-import type { DecoderMode } from '@decoder/IDecoder';
-import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '@shared/messages';
-import type { VideoConfig, VideoPacket } from '@shared/media';
+import { WebCodecsDecoder } from '../decoder/WebCodecsDecoder';
+import { WasmDecoder } from '../decoder/WasmDecoder';
+import type { IDecoder } from '../decoder/IDecoder';
+import type { DecoderMode } from '../decoder/IDecoder';
+import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/messages';
+import type { VideoConfig, VideoPacket } from '../shared/media';
+import type { DecoderAssetOptions } from '../shared/protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -24,7 +25,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
   try {
     switch (msg.type) {
       case 'configure': {
-        await configure(msg.slotId, msg.config, msg.mode);
+        await configure(msg.slotId, msg.config, msg.mode, msg.assets);
         break;
       }
       case 'decode': {
@@ -70,12 +71,12 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
   }
 };
 
-async function configure(slotId: string, config: VideoConfig, mode: DecoderMode): Promise<void> {
+async function configure(slotId: string, config: VideoConfig, mode: DecoderMode, assets?: DecoderAssetOptions): Promise<void> {
   // 配置是异步的（WASM 下载/实例化或 WebCodecs configure），期间先缓存收到的包。
   configuring.add(slotId);
   let dec = decoders.get(slotId);
   if (!dec) {
-    dec = await createDecoder(config, mode);
+    dec = await createDecoder(config, mode, assets);
     wireDecoder(slotId, dec);
     decoders.set(slotId, dec);
   }
@@ -93,10 +94,10 @@ async function configure(slotId: string, config: VideoConfig, mode: DecoderMode)
   }
 }
 
-async function createDecoder(config: VideoConfig, mode: DecoderMode): Promise<IDecoder> {
+async function createDecoder(config: VideoConfig, mode: DecoderMode, assets?: DecoderAssetOptions): Promise<IDecoder> {
   // software 是显式强制软解；auto/hardware 先探测并创建 WebCodecs。
   if (mode === 'software') {
-    const decoder = new WasmDecoder();
+    const decoder = new WasmDecoder(assets);
     await decoder.configure(config);
     return decoder;
   }
@@ -109,7 +110,7 @@ async function createDecoder(config: VideoConfig, mode: DecoderMode): Promise<ID
       if (mode === 'hardware') {
         throw new Error(`Hardware WebCodecs is not supported for ${config.codec}`);
       }
-      const fallback = new WasmDecoder();
+      const fallback = new WasmDecoder(assets);
       await fallback.configure(config);
       return fallback;
     }
@@ -118,7 +119,7 @@ async function createDecoder(config: VideoConfig, mode: DecoderMode): Promise<ID
     // auto 模式下 WebCodecs 不支持、初始化失败或硬件后端不可用时自动降级 WASM。
     decoder.close();
     if (mode === 'hardware') throw error;
-    const fallback = new WasmDecoder();
+    const fallback = new WasmDecoder(assets);
     await fallback.configure(config);
     return fallback;
   }

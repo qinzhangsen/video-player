@@ -27,7 +27,7 @@ import { parseSps, buildAvcCodecString, buildAvcDescription } from '../../codec/
 import { parseHevcSps, buildHevcCodecString, buildHevcDescription } from '../../codec/hevcConfig';
 import { parseAdtsHeader, buildAudioSpecificConfig, stripAdtsHeader } from '../../codec/adts';
 import { isAnnexB, splitAnnexB } from '../../codec/annexB';
-import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '@shared/media';
+import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../../shared/media';
 
 // FLV tag types
 const TAG_AUDIO = 0x08;

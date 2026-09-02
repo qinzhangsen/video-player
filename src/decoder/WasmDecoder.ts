@@ -1,7 +1,8 @@
 import { DecoderEmitter } from './IDecoder';
 import type { IDecoder } from './IDecoder';
-import type { VideoConfig, VideoPacket } from '@shared/media';
-import type { DecoderStats } from '@shared/stats';
+import type { VideoConfig, VideoPacket } from '../shared/media';
+import type { DecoderStats } from '../shared/stats';
+import type { DecoderAssetOptions } from '../shared/protocol';
 
 interface WasmCallback {
   /** C++ 侧发现编码类型时回调；当前由配置阶段确定，因此无需额外处理。 */
@@ -49,6 +50,7 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
   private fpsStartAt = 0;
   private fpsCount = 0;
   private lastStatsAt = 0;
+  private readonly assets?: DecoderAssetOptions;
   private stats: DecoderStats = {
     backend: 'wasm-ffmpeg',
     hwAccelerated: false,
@@ -57,6 +59,11 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
     decodeLatencyMs: 0,
     queueDepth: 0,
   };
+
+  constructor(assets?: DecoderAssetOptions) {
+    super();
+    this.assets = assets;
+  }
 
   async configure(config: VideoConfig): Promise<void> {
     // 同一个序列头可能因为重连或重复事件多次到达，配置未变化时复用当前实例。
@@ -67,9 +74,13 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
 
     // 配置变化（例如分辨率或编码切换）必须先释放旧的 C++ 解码器。
     this.closeDecoder();
-    const factory = await loadWasmFactory();
+    const factory = await loadWasmFactory(this.assets);
     const module = await factory({
-      locateFile: (file) => new URL(`/${file}`, self.location.origin).href,
+      locateFile: (file) => this.assets?.wasmUrl
+        ? resolveAssetUrl(this.assets.wasmUrl)
+        : (this.assets?.decoderUrl
+          ? new URL(file, resolveAssetUrl(this.assets.decoderUrl)).href
+          : new URL(`/${file}`, self.location.origin).href),
       print: (message) => console.debug('[wasm]', message),
       printErr: (message) => console.warn('[wasm]', message),
     });
@@ -222,11 +233,12 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
   }
 }
 
-async function loadWasmFactory(): Promise<WasmFactory> {
+async function loadWasmFactory(assets?: DecoderAssetOptions): Promise<WasmFactory> {
   // Vite copies public assets as-is and does not allow importing them from source.
   // Load the Emscripten ES module at runtime so it remains a Worker-compatible asset.
-  const response = await fetch('/decoder.js', { credentials: 'same-origin' });
-  if (!response.ok) throw new Error(`Failed to load /decoder.js (${response.status})`);
+  const decoderUrl = resolveAssetUrl(assets?.decoderUrl ?? '/decoder.js');
+  const response = await fetch(decoderUrl, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error(`Failed to load ${decoderUrl} (${response.status})`);
   const source = await response.text();
   const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   let imported: { default?: WasmFactory };
@@ -239,4 +251,12 @@ async function loadWasmFactory(): Promise<WasmFactory> {
     throw new Error('Invalid /decoder.js: expected an ESM Emscripten factory');
   }
   return imported.default;
+}
+
+function resolveAssetUrl(value: string): string {
+  try {
+    return new URL(value).href;
+  } catch {
+    return new URL(value, self.location.origin).href;
+  }
 }

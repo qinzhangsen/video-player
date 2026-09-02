@@ -1,5 +1,5 @@
 // 使用 VideoDecoder.isConfigSupported 探测当前浏览器的编解码能力。
-import type { VideoConfig } from '@shared/media';
+import type { VideoConfig } from '../shared/media';
 import type { DecoderBackend } from './IDecoder';
 
 /**

@@ -1,7 +1,7 @@
 // 解复用器工厂，当前 ws-flv 使用 FLV 解复用器。
 import { FlvDemuxer } from './flv/FlvDemuxer';
 import type { IDemuxer } from './IDemuxer';
-import type { SourceProtocol } from '@shared/protocol';
+import type { SourceProtocol } from '../shared/protocol';
 
 export function createDemuxer(protocol: SourceProtocol): IDemuxer {
   switch (protocol) {

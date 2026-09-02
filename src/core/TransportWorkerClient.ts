@@ -5,14 +5,14 @@
  * 只向共享的 TransportWorkerHub 注册/注销自身 slotId，实际的 Worker 由 Hub 统一持有。
  */
 
-import type { SourceOptions } from '@shared/protocol';
+import type { SourceOptions } from '../shared/protocol';
 import type {
   AudioConfig,
   AudioPacket,
   VideoConfig,
   VideoPacket,
-} from '@shared/media';
-import type { TransportStats } from '@shared/stats';
+} from '../shared/media';
+import type { TransportStats } from '../shared/stats';
 import { TransportWorkerHub } from './TransportWorkerHub';
 
 export interface TransportWorkerHandlers {
@@ -30,9 +30,9 @@ export class TransportWorkerClient {
   private slotId: string;
   private hub: TransportWorkerHub;
 
-  constructor(slotId: string, handlers: TransportWorkerHandlers) {
+  constructor(slotId: string, handlers: TransportWorkerHandlers, hub = TransportWorkerHub.instance()) {
     this.slotId = slotId;
-    this.hub = TransportWorkerHub.instance();
+    this.hub = hub;
     this.hub.register(slotId, handlers);
   }
 

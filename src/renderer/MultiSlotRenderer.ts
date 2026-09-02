@@ -1,6 +1,6 @@
 import { FRAGMENT_SHADER, VERTEX_SHADER } from './YuvShader';
-import type { SlotId, SlotRect } from '@core/wall-types';
-import type { VideoConfig } from '@shared/media';
+import type { SlotId, SlotRect } from '../core/wall-types';
+import type { VideoConfig } from '../shared/media';
 
 interface RenderSlot {
   texture: WebGLTexture;

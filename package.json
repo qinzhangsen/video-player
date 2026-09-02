@@ -1,11 +1,28 @@
 {
   "name": "hq-video-player",
   "version": "0.1.0",
-  "private": true,
+  "private": false,
+  "description": "Multi-channel WS-FLV monitor wall with a shared WebGL renderer",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./style.css": "./dist/style.css"
+  },
+  "files": ["dist"],
+  "sideEffects": ["**/*.css"],
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:lib": "vite build -c vite.lib.config.ts && npm run build:types",
+    "build:types": "tsc -p tsconfig.lib.json",
+    "build:package": "npm run build:lib",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",

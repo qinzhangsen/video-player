@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
+    "strict": true,
+    "noImplicitAny": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "declarationDir": "dist/types",
+    "composite": false,
+    "types": ["vite/client", "dom-webcodecs"],
+    "baseUrl": ".",
+    "paths": {
+      "@core/*": ["src/core/*"],
+      "@transport/*": ["src/transport/*"],
+      "@demuxer/*": ["src/demuxer/*"],
+      "@decoder/*": ["src/decoder/*"],
+      "@renderer/*": ["src/renderer/*"],
+      "@codec/*": ["src/codec/*"],
+      "@shared/*": ["src/shared/*"],
+      "@ui/*": ["src/ui/*"],
+      "@workers/*": ["src/workers/*"]
+    }
+  },
+  "include": ["src/index.ts", "src/core/**/*", "src/renderer/**/*", "src/decoder/IDecoder.ts", "src/shared/**/*", "src/ui/OverlayManager.ts", "src/env.d.ts"],
+  "exclude": ["node_modules", "dist"]
+}

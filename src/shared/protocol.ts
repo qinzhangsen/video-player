@@ -26,3 +26,8 @@ export interface SourceOptions {
   /** Initial reconnect delay in ms */
   reconnectDelayMs?: number;
 }
+
+export interface DecoderAssetOptions {
+  decoderUrl?: string;
+  wasmUrl?: string;
+}

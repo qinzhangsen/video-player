@@ -6,9 +6,10 @@
  * 这样上层（MonitorSlot）无需感知底层是共享 Worker。
  */
 
-import type { VideoConfig, VideoPacket } from '@shared/media';
-import type { DecoderMode, DecoderBackend } from '@decoder/IDecoder';
+import type { VideoConfig, VideoPacket } from '../shared/media';
+import type { DecoderMode, DecoderBackend } from '../decoder/IDecoder';
 import { DecoderWorkerHub } from './DecoderWorkerHub';
+import type { DecoderAssetOptions } from '../shared/protocol';
 
 export interface DecoderWorkerHandlers {
   onConfigured?: (backend: DecoderBackend) => void;
@@ -21,14 +22,14 @@ export class DecoderWorkerClient {
   private slotId: string;
   private hub: DecoderWorkerHub;
 
-  constructor(slotId: string, handlers: DecoderWorkerHandlers) {
+  constructor(slotId: string, handlers: DecoderWorkerHandlers, hub = DecoderWorkerHub.instance()) {
     this.slotId = slotId;
-    this.hub = DecoderWorkerHub.instance();
+    this.hub = hub;
     this.hub.register(slotId, handlers);
   }
 
-  configure(config: VideoConfig, mode: DecoderMode = 'auto'): void {
-    this.hub.send({ type: 'configure', slotId: this.slotId, config, mode });
+  configure(config: VideoConfig, mode: DecoderMode = 'auto', assets?: DecoderAssetOptions): void {
+    this.hub.send({ type: 'configure', slotId: this.slotId, config, mode, assets });
   }
 
   decode(packet: VideoPacket): void {

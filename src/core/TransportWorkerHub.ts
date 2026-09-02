@@ -5,11 +5,11 @@
  * FLV 解复用是轻量工作，32 路共享单个 Worker 足够；如需并行可后续扩为小池。
  */
 
-import TransportWorker from '../workers/transport.worker?worker';
+import TransportWorker from '../workers/transport.worker?worker&inline';
 import type {
   TransportWorkerInbound,
   TransportWorkerOutbound,
-} from '@shared/messages';
+} from '../shared/messages';
 import type { TransportWorkerHandlers } from './TransportWorkerClient';
 
 const MAX_SLOTS = 64;
@@ -20,7 +20,7 @@ export class TransportWorkerHub {
   private worker: Worker;
   private handlers = new Map<string, TransportWorkerHandlers>();
 
-  private constructor() {
+  constructor() {
     this.worker = new TransportWorker();
     this.worker.onmessage = (e: MessageEvent<TransportWorkerOutbound>) => {
       this.dispatch(e.data);
@@ -34,6 +34,11 @@ export class TransportWorkerHub {
   static instance(): TransportWorkerHub {
     if (!TransportWorkerHub.shared) TransportWorkerHub.shared = new TransportWorkerHub();
     return TransportWorkerHub.shared;
+  }
+
+  dispose(): void {
+    this.worker.terminate();
+    this.handlers.clear();
   }
 
   /** 是否已实例化底层 Worker（用于验证共享池：无论多少路都应只有一个）。 */

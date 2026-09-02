@@ -1,13 +1,16 @@
 // 单通道编排器：连接传输、解复用、解码和渲染四个阶段。
-import { WallRenderer } from '@renderer/WallRenderer';
-import { VideoElementRenderer } from '@renderer/VideoElementRenderer';
-import type { VideoRenderer } from '@renderer/VideoRenderer';
+import { WallRenderer } from '../renderer/WallRenderer';
+import { VideoElementRenderer } from '../renderer/VideoElementRenderer';
+import type { VideoRenderer } from '../renderer/VideoRenderer';
 import { TransportWorkerClient } from './TransportWorkerClient';
 import { DecoderWorkerClient } from './DecoderWorkerClient';
-import type { SourceOptions } from '@shared/protocol';
-import type { VideoConfig, VideoPacket } from '@shared/media';
-import type { SlotStats } from '@shared/stats';
-import type { DecoderMode } from '@decoder/IDecoder';
+import type { SourceOptions } from '../shared/protocol';
+import type { VideoConfig, VideoPacket } from '../shared/media';
+import type { SlotStats } from '../shared/stats';
+import type { DecoderMode } from '../decoder/IDecoder';
+import type { DecoderAssetOptions } from './wall-types';
+import type { TransportWorkerHub } from './TransportWorkerHub';
+import type { DecoderWorkerHub } from './DecoderWorkerHub';
 
 export type SlotStatus = SlotStats['status'];
 
@@ -22,6 +25,10 @@ export interface SlotOptions {
   size?: { w: number; h: number };
   /** 当前通道的解码策略；默认 auto（硬解优先，失败降级软解）。 */
   decoderMode?: DecoderMode;
+  autoStart?: boolean;
+  decoderAssets?: DecoderAssetOptions;
+  transportHub?: TransportWorkerHub;
+  decoderHub?: DecoderWorkerHub;
 }
 
 type Listener<T> = (data: T) => void;
@@ -50,6 +57,9 @@ export class MonitorSlot {
   private source: SourceOptions;
   private decoderMode: DecoderMode;
   private status: SlotStatus = 'idle';
+  private readonly autoStart: boolean;
+  private readonly decoderAssets?: DecoderAssetOptions;
+  private started = false;
 
   private stats: SlotStats = {
     slotId: '',
@@ -70,6 +80,8 @@ export class MonitorSlot {
     this.video = opts.video ?? null;
     this.source = opts.source;
     this.decoderMode = opts.decoderMode ?? 'auto';
+    this.autoStart = opts.autoStart ?? true;
+    this.decoderAssets = opts.decoderAssets;
     this.stats.slotId = opts.slotId;
 
     this.renderer = this.canvas
@@ -98,7 +110,7 @@ export class MonitorSlot {
         this.emit('stats', this.stats);
       },
       onError: (err) => this.emit('error', err),
-    });
+    }, opts.transportHub);
 
     this.decoder = new DecoderWorkerClient(this.slotId, {
       onConfigured: (backend) => {
@@ -133,9 +145,9 @@ export class MonitorSlot {
         this.emit('stats', this.stats);
       },
       onError: (err) => this.emit('error', new Error(`[decoder ${err.code}] ${err.message}`)),
-    });
+    }, opts.decoderHub);
 
-    this.transport.start(this.source);
+    if (this.autoStart) this.start();
   }
 
   // ---------- public API ----------
@@ -143,14 +155,21 @@ export class MonitorSlot {
     this.renderer?.resize(size);
   }
 
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    this.transport.start(this.source);
+  }
+
   pause(): void {
     // stop sending packets (cheap)
     this.transport.close();
+    this.started = false;
     this.setStatus('paused');
   }
 
   resume(): void {
-    this.transport.start(this.source);
+    this.start();
   }
 
   destroy(): void {
@@ -168,6 +187,9 @@ export class MonitorSlot {
   getStats(): SlotStats {
     return { ...this.stats };
   }
+
+  getSource(): SourceOptions { return { ...this.source }; }
+  getDecoderMode(): DecoderMode { return this.decoderMode; }
 
   // ---------- internals ----------
   private setStatus(status: SlotStatus): void {
@@ -200,7 +222,7 @@ export class MonitorSlot {
   private onVideoConfig(config: VideoConfig): void {
     this.renderer?.setVideoSize(config.codedWidth, config.codedHeight);
     this.emit('videoConfig', config);
-    this.decoder.configure(config, this.decoderMode);
+    this.decoder.configure(config, this.decoderMode, this.decoderAssets);
   }
 
   private onVideoPacket(packet: VideoPacket): void {
@@ -235,4 +257,3 @@ export class MonitorSlot {
     return true;
   }
 }
-

@@ -1,8 +1,8 @@
 // WS-FLV 传输实现：处理连接、二进制数据接收、重连和传输统计。
-import type { SourceOptions } from '@shared/protocol';
+import type { SourceOptions } from '../../shared/protocol';
 import type { ITransport, ITransportEvents } from '../ITransport';
 import { TypedEmitter } from '../ITransport';
-import type { TransportStats } from '@shared/stats';
+import type { TransportStats } from '../../shared/stats';
 
 export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implements ITransport {
   readonly type = 'ws-flv' as const;

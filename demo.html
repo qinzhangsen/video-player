@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>HQ Video Player - dist demo</title>
+    <link rel="stylesheet" href="./dist/style.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #080b10;
+        color: #dce6f2;
+      }
+      * { box-sizing: border-box; }
+      html, body { min-height: 100%; margin: 0; }
+      body { background: #080b10; }
+      .demo-shell { display: grid; grid-template-rows: auto 1fr; min-height: 100vh; }
+      .demo-header { display: flex; align-items: baseline; gap: 14px; padding: 16px 22px; border-bottom: 1px solid #202936; background: #10151d; }
+      .demo-header h1 { margin: 0; font-size: 17px; letter-spacing: .02em; }
+      .demo-header p { margin: 0; color: #8391a3; font-size: 12px; }
+      .demo-content { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
+      .wall-stage { min-width: 0; min-height: 620px; padding: 16px; background: #05070a; }
+      #wall-host { position: relative; width: 100%; height: 100%; min-height: 588px; overflow: hidden; border: 1px solid #273241; background: #020407; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
+      .demo-panel { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; padding: 16px; border-left: 1px solid #202936; background: #0d1219; }
+      .panel-section { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid #202936; }
+      .panel-section:last-child { border-bottom: 0; }
+      .panel-section h2 { margin: 0; color: #f1f5fa; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+      .panel-section p { margin: 0; color: #8391a3; font-size: 11px; line-height: 1.5; }
+      label { display: grid; gap: 5px; color: #8d9bad; font-size: 11px; }
+      input, select, button { width: 100%; font: inherit; }
+      input, select { min-height: 34px; padding: 7px 9px; border: 1px solid #2b3746; border-radius: 4px; outline: 0; color: #e3ebf5; background: #131a23; }
+      input:focus, select:focus { border-color: #4ad6ff; }
+      input[type="range"] { min-height: 20px; padding: 0; accent-color: #4ad6ff; }
+      button { min-height: 34px; padding: 7px 10px; border: 1px solid #2b3746; border-radius: 4px; color: #dfeaf4; background: #17202b; cursor: pointer; }
+      button.primary { border-color: #4ad6ff; color: #031019; background: #4ad6ff; }
+      button.danger { border-color: #7e3a42; color: #ffb8bd; background: #32191e; }
+      button:hover { filter: brightness(1.12); }
+      .button-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .range-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }
+      .range-value { min-width: 42px; color: #c8d6e4; font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; text-align: right; }
+      .metrics, .log, .code-note { padding: 9px; border: 1px solid #202936; border-radius: 4px; background: #080c11; color: #a9bacd; font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+      .metrics { white-space: pre-line; }
+      .log { max-height: 150px; overflow: auto; }
+      .log .error { color: #ff858a; }
+      .log .info { color: #69d9ff; }
+      .code-note { color: #7f91a6; line-height: 1.6; }
+      .code-note code { color: #b9eaff; }
+      @media (max-width: 1000px) {
+        .demo-content { grid-template-columns: 1fr; }
+        .demo-panel { border-top: 1px solid #202936; border-left: 0; }
+        .wall-stage { min-height: 520px; }
+        #wall-host { min-height: 488px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="demo-shell">
+      <header class="demo-header">
+        <h1>HQ Video Player dist demo</h1>
+        <p>One WebGL canvas + DOM overlays + MonitorWall lifecycle API</p>
+      </header>
+
+      <main class="demo-content">
+        <section class="wall-stage" aria-label="Video monitor wall">
+          <div id="wall-host"></div>
+        </section>
+
+        <aside class="demo-panel">
+          <section class="panel-section">
+            <h2>1. Stream and layout</h2>
+            <p>This page imports the already-built files in <code>./dist</code>. Use a WS-FLV endpoint to see decoded frames.</p>
+            <label>WS-FLV URL
+              <input id="source-url" type="url" value="ws://172.168.254.175:10002/haikang/device_2094233992288067584.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264" spellcheck="false" />
+            </label>
+            <label>Layout mode
+              <select id="layout-mode">
+                <option value="main-4x4">Main left + 4 x 4 right (17 channels)</option>
+                <option value="main-6x4">Main left + 6 x 4 right (25 channels)</option>
+                <option value="preset-4x3">Uniform 4 x 3 (12 channels)</option>
+                <option value="preset-2x2">Uniform 2 x 2 (4 channels)</option>
+              </select>
+            </label>
+            <div class="range-row"><label for="gap">Slot gap</label><span class="range-value" id="gap-value">8 px</span></div>
+            <input id="gap" type="range" min="0" max="32" value="8" />
+            <div class="range-row"><label for="radius">Corner radius</label><span class="range-value" id="radius-value">6 px</span></div>
+            <input id="radius" type="range" min="0" max="32" value="6" />
+            <div class="button-row">
+              <button id="connect" class="primary" type="button">Connect channels</button>
+              <button id="clear" type="button">Clear channels</button>
+            </div>
+          </section>
+
+          <section class="panel-section">
+            <h2>2. Runtime controls</h2>
+            <div class="button-row"><button id="pause" type="button">Pause</button><button id="resume" type="button">Resume</button></div>
+            <label>Focused slot<select id="focus-slot"><option value="">Wall view</option></select></label>
+            <p>Click the fullscreen control in any slot overlay to focus that channel and request browser fullscreen.</p>
+            <div class="button-row"><button id="recreate" type="button">Destroy and recreate</button><button id="resize" type="button">Call resize()</button></div>
+          </section>
+
+          <section class="panel-section">
+            <h2>3. Alarm overlay</h2>
+            <label>Alarm slot<select id="alarm-slot"><option value="main">main</option></select></label>
+            <label>Message<input id="alarm-message" type="text" value="Motion detected" /></label>
+            <div class="button-row"><button id="set-alarm" type="button">Set warning</button><button id="clear-alarm" type="button">Clear alarm</button></div>
+          </section>
+
+          <section class="panel-section">
+            <h2>4. Runtime state</h2>
+            <div id="metrics" class="metrics">Wall is being created...</div>
+            <div id="slot-stats" class="metrics">No slot stats yet.</div>
+            <div id="log" class="log" aria-live="polite"></div>
+          </section>
+
+          <div class="code-note">The published package uses <code>new MonitorWall({ container })</code>. The wall creates its canvas and overlay layer, while the app owns the channel list and calls <code>bindChannels()</code> and <code>connect()</code>.</div>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module">
+      import { MonitorWall } from './dist/index.js';
+
+      const $ = (id) => document.getElementById(id);
+      const wallHost = $('wall-host');
+      const sourceUrl = $('source-url');
+      const layoutMode = $('layout-mode');
+      const gap = $('gap');
+      const radius = $('radius');
+      const gapValue = $('gap-value');
+      const radiusValue = $('radius-value');
+      const focusSlot = $('focus-slot');
+      const alarmSlot = $('alarm-slot');
+      const alarmMessage = $('alarm-message');
+      const metrics = $('metrics');
+      const slotStats = $('slot-stats');
+      const logPanel = $('log');
+      const DEFAULT_URL = 'ws://172.168.254.175:10002/haikang/device_2094233992288067584.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
+      const state = { wall: null, channels: [], connected: false, stats: new Map() };
+
+      function writeLog(level, message) {
+        const line = document.createElement('div');
+        line.className = level;
+        line.textContent = `[${new Date().toISOString().slice(11, 19)}] ${message}`;
+        logPanel.appendChild(line);
+        logPanel.scrollTop = logPanel.scrollHeight;
+        while (logPanel.children.length > 60) logPanel.firstElementChild.remove();
+      }
+
+      function layoutOptions(mode) {
+        const common = { gap: Number(gap.value), borderRadius: Number(radius.value) };
+        if (mode === 'main-4x4' || mode === 'main-6x4') {
+          const [columns, rows] = mode === 'main-4x4' ? [4, 4] : [6, 4];
+          const areaRows = Array.from({ length: rows }, (_, row) => {
+            const names = Array.from({ length: columns }, (_, column) => `r${row * columns + column + 1}`);
+            return `"main ${names.join(' ')}"`;
+          });
+          return { ...common, gridTemplateAreas: areaRows, gridTemplateColumns: `1fr repeat(${columns}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` };
+        }
+        return { ...common, preset: mode === 'preset-4x3' ? '4x3' : '2x2' };
+      }
+
+      function channelList(mode) {
+        const url = sourceUrl.value.trim() || DEFAULT_URL;
+        const source = () => ({ protocol: 'ws-flv', url, autoReconnect: true, maxReconnectAttempts: 5, reconnectDelayMs: 1500 });
+        if (mode === 'main-4x4' || mode === 'main-6x4') {
+          const [columns, rows] = mode === 'main-4x4' ? [4, 4] : [6, 4];
+          return [{ slotId: 'main', title: 'Main channel', gridArea: 'main', source: source() }, ...Array.from({ length: columns * rows }, (_, index) => ({ slotId: `r${index + 1}`, title: `Channel ${index + 1}`, gridArea: `r${index + 1}`, source: source() }))];
+        }
+        const count = mode === 'preset-4x3' ? 12 : 4;
+        return Array.from({ length: count }, (_, index) => ({ slotId: `ch${index + 1}`, title: `Channel ${index + 1}`, source: source() }));
+      }
+
+      function updateSelectors() {
+        const ids = state.channels.map((channel) => channel.slotId);
+        const currentFocus = focusSlot.value;
+        focusSlot.replaceChildren(new Option('Wall view', ''));
+        alarmSlot.replaceChildren();
+        ids.forEach((id) => { focusSlot.appendChild(new Option(id, id)); alarmSlot.appendChild(new Option(id, id)); });
+        focusSlot.value = ids.includes(currentFocus) ? currentFocus : '';
+        if (!alarmSlot.value && ids.length > 0) alarmSlot.value = ids[0];
+      }
+
+      function renderMetrics() {
+        if (!state.wall) { metrics.textContent = 'Wall is destroyed.'; return; }
+        metrics.textContent = [`channels: ${state.wall.slotCount}`, `transport worker slots: ${state.wall.transportSlotCount}`, `decoder worker slots: ${state.wall.decoderSlotCount}`, `connected: ${state.connected}`].join('\n');
+      }
+
+      function renderStats() {
+        if (state.stats.size === 0) { slotStats.textContent = 'No slot stats yet.'; return; }
+        slotStats.textContent = [...state.stats.values()].map((stats) => {
+          const decoder = stats.decoder ? `${stats.decoder.backend} ${stats.decoder.fps.toFixed(0)} fps` : 'decoder pending';
+          return `${stats.slotId}: ${stats.status} / ${decoder}`;
+        }).join('\n');
+      }
+
+      function createWall() {
+        state.wall?.destroy();
+        state.stats.clear();
+        state.connected = false;
+        state.wall = new MonitorWall({
+          container: wallHost,
+          capacity: 32,
+          autoStart: false,
+          decoderMode: 'auto',
+          decoder: { decoderUrl: './dist/decoder.js', wasmUrl: './dist/decoder.wasm' },
+          layout: layoutOptions(layoutMode.value),
+        });
+        state.wall.on('slotStats', (stats) => { state.stats.set(stats.slotId, stats); renderMetrics(); renderStats(); });
+        state.wall.on('slotError', ({ slotId, error }) => writeLog('error', `${slotId}: ${error.message}`));
+        renderMetrics();
+        renderStats();
+        writeLog('info', 'MonitorWall created from dist/index.js');
+      }
+
+      function bindCurrentChannels() {
+        state.channels = channelList(layoutMode.value);
+        state.wall.setLayoutOptions(layoutOptions(layoutMode.value));
+        state.wall.bindChannels(state.channels);
+        updateSelectors();
+        renderMetrics();
+      }
+
+      function applyLayout() {
+        const wasConnected = state.connected;
+        bindCurrentChannels();
+        if (wasConnected) state.wall.connect();
+        writeLog('info', `layout updated: ${layoutMode.options[layoutMode.selectedIndex].text}`);
+      }
+
+      function connect() {
+        if (!state.wall) createWall();
+        bindCurrentChannels();
+        state.wall.connect();
+        state.connected = true;
+        renderMetrics();
+        writeLog('info', `connected ${state.wall.slotCount} channels`);
+      }
+
+      $('connect').addEventListener('click', connect);
+      $('clear').addEventListener('click', () => { state.wall.clear(); state.connected = false; state.stats.clear(); renderMetrics(); renderStats(); writeLog('info', 'clear() removed all channels but kept the renderer'); });
+      $('pause').addEventListener('click', () => { state.wall.pause(); state.connected = false; renderMetrics(); writeLog('info', 'pause() closed transport streams'); });
+      $('resume').addEventListener('click', () => { state.wall.resume(); state.connected = true; renderMetrics(); writeLog('info', 'resume() restarted bound channels'); });
+      $('recreate').addEventListener('click', () => { createWall(); bindCurrentChannels(); writeLog('info', 'destroy() released the old wall and created a new one'); });
+      $('resize').addEventListener('click', () => { state.wall.resize(); writeLog('info', 'resize() recalculated canvas, WebGL slots and overlays'); });
+      layoutMode.addEventListener('change', applyLayout);
+      sourceUrl.addEventListener('change', () => { if (state.connected) connect(); });
+      gap.addEventListener('input', () => { gapValue.textContent = `${gap.value} px`; state.wall?.setLayoutOptions({ gap: Number(gap.value) }); });
+      radius.addEventListener('input', () => { radiusValue.textContent = `${radius.value} px`; state.wall?.setLayoutOptions({ borderRadius: Number(radius.value) }); });
+      focusSlot.addEventListener('change', () => state.wall?.setFocusedSlot(focusSlot.value || undefined));
+      $('set-alarm').addEventListener('click', () => { const slotId = alarmSlot.value; if (slotId) state.wall.setSlotAlarm(slotId, { level: 'warning', message: alarmMessage.value.trim() || 'Warning' }); });
+      $('clear-alarm').addEventListener('click', () => { if (alarmSlot.value) state.wall.setSlotAlarm(alarmSlot.value); });
+      window.addEventListener('resize', () => state.wall?.resize());
+      window.addEventListener('beforeunload', () => state.wall?.destroy());
+
+      gapValue.textContent = `${gap.value} px`;
+      radiusValue.textContent = `${radius.value} px`;
+      createWall();
+      bindCurrentChannels();
+      writeLog('info', 'Ready. Start a WS-FLV endpoint, then click Connect channels.');
+    </script>
+  </body>
+</html>

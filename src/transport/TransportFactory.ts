@@ -1,7 +1,7 @@
 // 根据协议创建传输实现，避免业务层直接依赖具体网络类。
 import type { ITransport } from './ITransport';
 import { WebSocketFlvTransport } from './ws/WebSocketFlvTransport';
-import type { SourceOptions, SourceProtocol } from '@shared/protocol';
+import type { SourceOptions, SourceProtocol } from '../shared/protocol';
 
 export class TransportFactory {
   static create(opts: SourceOptions): ITransport {

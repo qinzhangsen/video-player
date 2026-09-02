@@ -9,12 +9,12 @@
  *   而不是只报给一个（避免错误被吞掉）。
  */
 
-import DecoderWorker from '../workers/decoder.worker?worker';
+import DecoderWorker from '../workers/decoder.worker?worker&inline';
 import type {
   DecoderWorkerInbound,
   DecoderWorkerOutbound,
-} from '@shared/messages';
-import type { DecoderBackend } from '@decoder/IDecoder';
+} from '../shared/messages';
+import type { DecoderBackend } from '../decoder/IDecoder';
 import type { DecoderWorkerHandlers } from './DecoderWorkerClient';
 
 const MAX_SLOTS = 64;
@@ -25,7 +25,7 @@ export class DecoderWorkerHub {
   private worker: Worker;
   private handlers = new Map<string, DecoderWorkerHandlers>();
 
-  private constructor() {
+  constructor() {
     this.worker = new DecoderWorker();
     this.worker.onmessage = (e: MessageEvent<DecoderWorkerOutbound>) => {
       this.dispatch(e.data);
@@ -40,6 +40,11 @@ export class DecoderWorkerHub {
   static instance(): DecoderWorkerHub {
     if (!DecoderWorkerHub.shared) DecoderWorkerHub.shared = new DecoderWorkerHub();
     return DecoderWorkerHub.shared;
+  }
+
+  dispose(): void {
+    this.worker.terminate();
+    this.handlers.clear();
   }
 
   /** 是否已实例化底层 Worker（用于验证共享池：无论多少路都应只有一个）。 */

@@ -28,6 +28,47 @@ MonitorWall ─┬─ MonitorSlot ─┬── TransportWorkerClient ── tran
 
 ## MonitorWall layout configuration
 
+### npm usage
+
+```bash
+npm install hq-video-player
+```
+
+```ts
+import { MonitorWall } from 'hq-video-player';
+import 'hq-video-player/style.css';
+
+const wall = new MonitorWall({
+  container: '#monitor-wall',
+  autoStart: false,
+  decoder: {
+    decoderUrl: '/assets/decoder.js',
+    wasmUrl: '/assets/decoder.wasm',
+  },
+});
+
+wall.bindChannels([
+  {
+    slotId: 'main',
+    title: 'Main camera',
+    source: { protocol: 'ws-flv', url: 'ws://example/live/main.flv' },
+  },
+]);
+wall.connect();
+
+// Vue: create in onMounted and call wall.destroy() in onBeforeUnmount.
+// React: keep the instance in useRef and destroy it in useEffect cleanup.
+```
+
+When `container` is provided, the library creates and owns the shared canvas and
+DOM overlay layer inside it. If you pass `canvas`/`overlay` explicitly, those
+elements remain caller-owned. `clear()` removes channels but keeps the renderer;
+`destroy()` permanently releases workers, WebGL and owned DOM nodes.
+
+The published library bundles the transport and decoder Workers inline. WASM
+fallback assets still need to be served by your application; set `decoderUrl`
+and `wasmUrl` to the public URLs where `decoder.js` and `decoder.wasm` are hosted.
+
 The multi-channel canvas uses one WebGL context. Configure the grid when creating `MonitorWall`; the same slot rectangles drive WebGL and the DOM overlay layer:
 
 ```ts
@@ -74,18 +115,22 @@ wall.bindChannels([
 ]);
 ```
 
-## Status (M1 MVP — single channel)
+## Status
 
 - [x] WS-FLV transport with reconnect / bitrate stats
 - [x] FLV demuxer (H264/H265 video + AAC audio, sequence header + NALU packets)
 - [x] WebCodecs decoder with automatic HW / SW selection
-- [x] Single OffscreenCanvas WebGL2 renderer (I420 → RGB BT.601)
+- [x] Single canvas WebGL2 renderer for multiple slots (I420 → RGB)
 - [x] Worker boundary (transport.worker + decoder.worker)
 - [x] Slot stats, status panel
+- [x] MonitorWall lifecycle API (`bindChannels`, `unbind`, `clear`, `pause`, `resume`, `destroy`)
+- [x] CSS-Grid-like presets, named areas, gaps, rounded corners and focus mode
 - [ ] HLS / WebRTC / HTTP-FLV transports
-- [ ] Multi-slot (1 OffscreenCanvas + instanced draw for 32 channels)
+- [ ] Decoder session scheduler (prioritize the focused slot when hardware sessions are limited)
+- [ ] Decoder worker pool (2–4 workers with slot hashing)
+- [ ] Audio decode/playback and single-channel audio focus
+- [ ] Audio/video synchronization
 - [ ] Frame ring buffer / texture pool / priority scheduler
-- [ ] WebGL instanced rendering for 32 slots
 
 
 ## Jessibuca-compatible `<video>` rendering
@@ -123,6 +168,14 @@ npm run dev          # http://localhost:5173
 npm run typecheck    # tsc -b --noEmit
 npm run build        # production build
 ```
+
+## Dist demo
+
+`demo.html` is a standalone integration example that imports the packaged
+library from `./dist`. Run `npm run build:package`, start the dev server, and
+open [http://localhost:5173/demo.html](http://localhost:5173/demo.html). It
+covers main-left plus 4x4/6x4 matrix layouts, runtime gap/radius updates,
+focus/fullscreen, alarms, worker/slot stats, and wall lifecycle methods.
 
 ## Try it locally
 
