@@ -26,6 +26,54 @@ MonitorWall ─┬─ MonitorSlot ─┬── TransportWorkerClient ── tran
                                                                                   ┘
 ```
 
+## MonitorWall layout configuration
+
+The multi-channel canvas uses one WebGL context. Configure the grid when creating `MonitorWall`; the same slot rectangles drive WebGL and the DOM overlay layer:
+
+```ts
+const wall = new MonitorWall({
+  canvas,
+  overlay,
+  container: wallElement,
+  layout: {
+    preset: '4x3',                 // or '2x2', '4*3'
+    gap: 8,                        // CSS pixels between slots
+    borderRadius: 6,
+    gridAutoFlow: 'row',           // 'column' is also supported
+    // gridTemplateColumns: '1fr 2fr 1fr',
+    // gridTemplateRows: 'repeat(3, 1fr)',
+  },
+  // top-level values remain available as shorthand:
+  // gap: 8,
+  // borderRadius: 6,
+});
+
+wall.bindChannels(channels);
+```
+
+`preset` accepts `columns x rows` (`4x3`, `2x2`, or `4*3`). CSS Grid-like track definitions support `fr`, `px`, `%`, and `repeat()`; unspecified tracks default to `1fr`. `borderRadius` is applied to both the WebGL slot clip and its DOM overlay. Use `setFocusedSlot(slotId)` to make one slot fill the wall without reconnecting streams.
+
+For an asymmetric layout (one large video in the first column and two stacked videos in the second), use named grid areas:
+
+```ts
+const wall = new MonitorWall({
+  canvas, overlay, container: wallElement,
+  layout: {
+    gridTemplateAreas: ['"main sideTop"', '"main sideBottom"'],
+    gridTemplateColumns: '1fr 1fr',
+    gridTemplateRows: '1fr 1fr',
+    gap: 8,
+    borderRadius: 6,
+  },
+});
+
+wall.bindChannels([
+  { slotId: 'main', gridArea: 'main', source: mainSource },
+  { slotId: 'ch2', gridArea: 'sideTop', source: sideTopSource },
+  { slotId: 'ch3', gridArea: 'sideBottom', source: sideBottomSource },
+]);
+```
+
 ## Status (M1 MVP — single channel)
 
 - [x] WS-FLV transport with reconnect / bitrate stats

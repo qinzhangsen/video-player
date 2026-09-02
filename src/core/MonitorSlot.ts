@@ -30,6 +30,8 @@ interface SlotEvents {
   status: SlotStatus;
   stats: SlotStats;
   error: Error;
+  videoConfig: VideoConfig;
+  frame: { frame: VideoFrame; pts: number; duration: number };
 }
 
 /**
@@ -40,7 +42,7 @@ export class MonitorSlot {
   readonly slotId: string;
   readonly canvas: HTMLCanvasElement | null;
   readonly video: HTMLVideoElement | null;
-  readonly renderer: VideoRenderer;
+  readonly renderer: VideoRenderer | null;
 
   private transport: TransportWorkerClient;
   private decoder: DecoderWorkerClient;
@@ -61,9 +63,6 @@ export class MonitorSlot {
 
   constructor(opts: SlotOptions) {
     this.slotId = opts.slotId;
-    if (!opts.canvas && !opts.video) {
-      throw new Error('MonitorSlot requires either a canvas or a video target');
-    }
     if (opts.canvas && opts.video) {
       throw new Error('MonitorSlot accepts only one render target');
     }
@@ -75,15 +74,19 @@ export class MonitorSlot {
 
     this.renderer = this.canvas
       ? new WallRenderer(this.canvas)
-      : new VideoElementRenderer(this.video!);
-    if (opts.size) {
-      this.renderer.resize(opts.size);
-    } else {
-      const target = this.canvas ?? this.video!;
-      const r = target.getBoundingClientRect();
-      this.renderer.resize({ w: Math.max(r.width, 1), h: Math.max(r.height, 1) });
+      : this.video
+        ? new VideoElementRenderer(this.video)
+        : null;
+    if (this.renderer) {
+      if (opts.size) {
+        this.renderer.resize(opts.size);
+      } else {
+        const target = this.canvas ?? this.video!;
+        const r = target.getBoundingClientRect();
+        this.renderer.resize({ w: Math.max(r.width, 1), h: Math.max(r.height, 1) });
+      }
+      this.renderer.renderPlaceholder('idle');
     }
-    this.renderer.renderPlaceholder('idle');
 
     this.transport = new TransportWorkerClient(this.slotId, {
       onOpen: () => this.setStatus('connecting'),
@@ -137,7 +140,7 @@ export class MonitorSlot {
 
   // ---------- public API ----------
   resize(size: { w: number; h: number }): void {
-    this.renderer.resize(size);
+    this.renderer?.resize(size);
   }
 
   pause(): void {
@@ -153,7 +156,7 @@ export class MonitorSlot {
   destroy(): void {
     this.transport.terminate();
     this.decoder.terminate();
-    this.renderer.dispose();
+    this.renderer?.dispose();
   }
 
   on<E extends keyof SlotEvents>(event: E, listener: Listener<SlotEvents[E]>): () => void {
@@ -175,7 +178,7 @@ export class MonitorSlot {
     this.emit('status', status);
     this.emit('stats', this.stats);
     if (status === 'error' || status === 'paused') {
-      this.renderer.renderPlaceholder(status);
+      this.renderer?.renderPlaceholder(status);
     }
   }
 
@@ -195,7 +198,8 @@ export class MonitorSlot {
   }
 
   private onVideoConfig(config: VideoConfig): void {
-    this.renderer.setVideoSize(config.codedWidth, config.codedHeight);
+    this.renderer?.setVideoSize(config.codedWidth, config.codedHeight);
+    this.emit('videoConfig', config);
     this.decoder.configure(config, this.decoderMode);
   }
 
@@ -207,16 +211,20 @@ export class MonitorSlot {
     this.decoder.decode(packet);
   }
 
-  private onDecodedFrame(frame: VideoFrame, pts: number, _dur: number): void {
+  private onDecodedFrame(frame: VideoFrame, pts: number, dur: number): void {
     this.stats.lastFramePts = pts;
     this.stats.lastFrameAt = performance.now();
     if (this.status !== 'playing') this.setStatus('playing');
-    this.renderer.render(frame);
+    if (this.renderer) {
+      this.renderer.render(frame);
+      return;
+    }
+    if (!this.emit('frame', { frame, pts, duration: dur })) frame.close();
   }
 
-  private emit<E extends keyof SlotEvents>(event: E, data: SlotEvents[E]): void {
+  private emit<E extends keyof SlotEvents>(event: E, data: SlotEvents[E]): boolean {
     const set = this.listeners.get(event);
-    if (!set) return;
+    if (!set || set.size === 0) return false;
     for (const l of set) {
       try {
         (l as Listener<SlotEvents[E]>)(data);
@@ -224,7 +232,7 @@ export class MonitorSlot {
         console.error(`[slot ${this.slotId}] listener for ${String(event)} threw`, err);
       }
     }
+    return true;
   }
 }
-
 

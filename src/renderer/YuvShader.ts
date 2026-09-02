@@ -35,8 +35,15 @@ in vec2 v_uv;
 out vec4 outColor;
 
 uniform sampler2D u_sampler;
+uniform vec2 u_size;
+uniform float u_radius;
 
 void main() {
+  vec2 distanceToCorner = min(v_uv, 1.0 - v_uv) * u_size;
+  if (u_radius > 0.0 && (distanceToCorner.x < u_radius || distanceToCorner.y < u_radius)) {
+    vec2 corner = max(vec2(u_radius) - distanceToCorner, vec2(0.0));
+    if (length(corner) > u_radius) discard;
+  }
   outColor = texture(u_sampler, v_uv);
 }
 `;
