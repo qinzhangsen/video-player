@@ -239,7 +239,23 @@ export class MonitorWall {
     const state: SlotOverlayState = { title, status: 'idle', selected: false, muted: true };
     this.states.set(slot.slotId, state);
     slot.on('videoConfig', (config) => this.renderer?.setVideoConfig(slot.slotId, config));
-    slot.on('frame', ({ frame }) => this.renderer?.submitFrame(slot.slotId, frame));
+    slot.on('frame', ({ frame }) => {
+      const renderer = this.renderer;
+      if (!renderer) {
+        frame.close();
+        return;
+      }
+      try {
+        renderer.submitFrame(slot.slotId, frame);
+      } catch (error) {
+        // submitFrame only takes ownership when it completes successfully.
+        frame.close();
+        this.emit('slotError', {
+          slotId: slot.slotId,
+          error: error instanceof Error ? error : new Error(String(error)),
+        });
+      }
+    });
     slot.on('status', (status) => { const current = this.states.get(slot.slotId); if (current) { current.status = status; this.overlays?.setState(slot.slotId, current); } });
     slot.on('stats', (stats) => this.emit('slotStats', stats));
     slot.on('error', (error) => this.emit('slotError', { slotId: slot.slotId, error }));

@@ -77,13 +77,33 @@ export class DecoderWorkerHub {
 
   private dispatch(msg: DecoderWorkerOutbound): void {
     const handlers = this.handlers.get(msg.slotId);
-    if (!handlers) return;
+    // A decoder can finish an output callback after its slot has been
+    // unregistered. The transferred frame now belongs to this thread, so it
+    // must be released even though there is no longer a consumer for it.
+    if (!handlers) {
+      if (msg.type === 'frame') msg.frame.close();
+      return;
+    }
     switch (msg.type) {
       case 'configured':
         handlers.onConfigured?.(msg.backend as DecoderBackend);
         break;
       case 'frame':
-        handlers.onFrame?.(msg.frame, msg.pts, msg.dur);
+        if (!handlers.onFrame) {
+          msg.frame.close();
+          break;
+        }
+        try {
+          handlers.onFrame(msg.frame, msg.pts, msg.dur);
+        } catch (error) {
+          // Frame delivery failed before a renderer took ownership.
+          msg.frame.close();
+          handlers.onError?.({
+            code: 'FRAME_DELIVERY',
+            fatal: false,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
         break;
       case 'stats':
         handlers.onStats?.({ fps: msg.fps, dropped: msg.dropped, decodeLatencyMs: msg.decodeLatencyMs });

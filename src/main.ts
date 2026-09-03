@@ -1,7 +1,7 @@
-import { MonitorWall } from './core/MonitorWall';
-import type { WallChannel } from './core/wall-types';
-import type { SourceOptions } from './shared/protocol';
-import type { DecoderMode } from './decoder/IDecoder';
+import { MonitorWall } from '@core/MonitorWall';
+import type { WallChannel } from '@core/wall-types';
+import type { SourceOptions } from '@shared/protocol';
+import type { DecoderMode } from '@decoder/IDecoder';
 import './ui/styles/wall.css';
 
 const app = document.getElementById('app');

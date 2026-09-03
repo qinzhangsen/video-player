@@ -1,6 +1,6 @@
-import type { DecoderMode } from '../decoder/IDecoder';
+import type { DecoderMode } from '@decoder/IDecoder';
 import type { WallLayoutOptions } from './wall-types';
-import type { DecoderAssetOptions } from '../shared/protocol';
+import type { DecoderAssetOptions } from '@shared/protocol';
 
 export interface NormalizedWallOptions {
   capacity: number;

@@ -245,7 +245,14 @@ export class MonitorSlot {
     this.stats.lastFrameAt = performance.now();
     if (this.status !== 'playing') this.setStatus('playing');
     if (this.renderer) {
-      this.renderer.render(frame);
+      try {
+        this.renderer.render(frame);
+      } catch (error) {
+        // Renderers own a frame only after render() returns. Close it here if
+        // an upload/render error interrupts that hand-off.
+        frame.close();
+        this.emit('error', error instanceof Error ? error : new Error(String(error)));
+      }
       return;
     }
     if (!this.emit('frame', { frame, pts, duration: dur })) frame.close();
