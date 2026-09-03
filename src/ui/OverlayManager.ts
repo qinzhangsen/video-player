@@ -1,4 +1,4 @@
-import type { SlotId, SlotOverlayState, SlotRect } from '../core/wall-types';
+import type { SlotId, SlotOverlayState, SlotRect } from '@core/wall-types';
 
 interface OverlayNode {
   root: HTMLDivElement;

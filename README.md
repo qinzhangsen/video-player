@@ -66,10 +66,11 @@ wall.setFitMode('contain'); // restore source aspect ratio with letterboxing
 // React: keep the instance in useRef and destroy it in useEffect cleanup.
 ```
 
-When `container` is provided, the library creates and owns the shared canvas and
-DOM overlay layer inside it. If you pass `canvas`/`overlay` explicitly, those
-elements remain caller-owned. `clear()` removes channels but keeps the renderer;
-`destroy()` permanently releases workers, WebGL and owned DOM nodes.
+When `container` is provided, the library creates and owns the shared canvas
+inside it. Overlay DOM is intentionally not created or managed by the library:
+the host application can render Vue/React/native controls from the `layout` and
+`slotState` callbacks. `clear()` removes channels but keeps the renderer;
+`destroy()` permanently releases workers, WebGL and owned canvas nodes.
 
 The published library bundles the transport and decoder Workers inline. WASM
 fallback assets still need to be served by your application; set `decoderUrl`
@@ -81,12 +82,11 @@ exact codec configuration. Some cameras advertise non-standard AVC profile or
 level bytes (for example `avc1.641093`); `decoderMode: 'hardware'` intentionally
 fails for those streams instead of changing the codec metadata.
 
-The multi-channel canvas uses one WebGL context. Configure the grid when creating `MonitorWall`; the same slot rectangles drive WebGL and the DOM overlay layer:
+The multi-channel canvas uses one WebGL context. Configure the grid when creating `MonitorWall`; the calculated slot rectangles are emitted for external DOM overlays:
 
 ```ts
 const wall = new MonitorWall({
   canvas,
-  overlay,
   container: wallElement,
   layout: {
     preset: '4x3',                 // or '2x2', '4*3'
@@ -102,9 +102,15 @@ const wall = new MonitorWall({
 });
 
 wall.bindChannels(channels);
+wall.on('layout', (rects) => {
+  // Position your Vue/React/native overlay nodes with rect.x/y/width/height.
+});
+wall.on('slotState', ({ slotId, state }) => {
+  // Update labels, alarms and controls outside the player core.
+});
 ```
 
-`preset` accepts `columns x rows` (`4x3`, `2x2`, or `4*3`). CSS Grid-like track definitions support `fr`, `px`, `%`, and `repeat()`; unspecified tracks default to `1fr`. `borderRadius` is applied to both the WebGL slot clip and its DOM overlay. Use `setFocusedSlot(slotId)` to make one slot fill the wall without reconnecting streams.
+`preset` accepts `columns x rows` (`4x3`, `2x2`, or `4*3`). CSS Grid-like track definitions support `fr`, `px`, `%`, and `repeat()`; unspecified tracks default to `1fr`. `borderRadius` is applied to the WebGL slot clip. Use `setFocusedSlot(slotId)` to make one slot fill the wall without reconnecting streams.
 
 `fitMode` controls how each decoded frame is drawn inside its slot. The default
 `'contain'` preserves the source aspect ratio and may leave black bars. Set it to

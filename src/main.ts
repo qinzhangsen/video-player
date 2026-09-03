@@ -16,7 +16,7 @@ const DECODER_MODE: DecoderMode = 'auto';
 app.innerHTML = `
   <header class="topbar"><span class="brand">HQ Monitor Wall</span><span class="subtitle">single WebGL canvas · DOM overlays</span></header>
   <main class="stage">
-    <div class="viewport" id="wall">
+      <div class="viewport" id="wall">
       <canvas id="wall-canvas" aria-label="Video monitor wall"></canvas>
       <div class="wall-overlay-layer" id="wall-overlays"></div>
     </div>
@@ -41,10 +41,11 @@ const disconnectBtn = document.getElementById('disconnect') as HTMLButtonElement
 const workerStatsDiv = document.getElementById('worker-stats') as HTMLDivElement;
 const slotStatsDiv = document.getElementById('slot-stats') as HTMLDivElement;
 const logDiv = document.getElementById('log') as HTMLDivElement;
+const overlayNodes = new Map<string, HTMLDivElement>();
+const overlayStates = new Map<string, { title: string; status: string; selected: boolean; muted: boolean; alarm?: { level: 'warning' | 'critical'; message: string } }>();
 
 const wall = new MonitorWall({
   canvas,
-  overlay,
   container: wallElement,
   capacity: 32,
   decoderMode: DECODER_MODE,
@@ -56,13 +57,80 @@ const wall = new MonitorWall({
     gap: 8,
     borderRadius: 6,
   },
+  onLayout: (layout) => renderOverlayLayout(layout),
 });
+
+function renderOverlayLayout(layout: ReadonlyMap<string, { x: number; y: number; width: number; height: number; visible: boolean }>): void {
+  const active = new Set(layout.keys());
+  for (const [slotId, node] of overlayNodes) {
+    if (!active.has(slotId)) { node.remove(); overlayNodes.delete(slotId); }
+  }
+  for (const [slotId, rect] of layout) {
+    const node = overlayNodes.get(slotId) ?? createOverlayNode(slotId);
+    node.hidden = !rect.visible;
+    node.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
+    node.style.width = `${rect.width}px`;
+    node.style.height = `${rect.height}px`;
+    updateOverlayNode(slotId);
+  }
+}
+
+function createOverlayNode(slotId: string): HTMLDivElement {
+  const root = document.createElement('div');
+  root.className = 'slot-overlay';
+  root.dataset.slotId = slotId;
+  const header = document.createElement('header');
+  header.className = 'slot-overlay__header';
+  const title = document.createElement('span');
+  title.className = 'slot-overlay__title';
+  const status = document.createElement('span');
+  status.className = 'slot-overlay__status';
+  const fullscreen = document.createElement('button');
+  fullscreen.className = 'slot-overlay__fullscreen';
+  fullscreen.type = 'button';
+  fullscreen.textContent = '[]';
+  fullscreen.title = 'Focus channel';
+  fullscreen.addEventListener('click', (event) => {
+    event.stopPropagation();
+    wall.setFocusedSlot(wall.getLayout().get(slotId)?.visible ? slotId : undefined);
+    void wall.requestFullscreen();
+  });
+  header.append(title, status, fullscreen);
+  const alarm = document.createElement('div');
+  alarm.className = 'slot-overlay__alarm';
+  alarm.hidden = true;
+  root.append(header, alarm);
+  overlay.appendChild(root);
+  overlayNodes.set(slotId, root);
+  return root;
+}
+
+function updateOverlayNode(slotId: string): void {
+  const node = overlayNodes.get(slotId);
+  const state = overlayStates.get(slotId);
+  if (!node || !state) return;
+  node.classList.toggle('is-selected', state.selected);
+  node.classList.toggle('has-warning', state.alarm?.level === 'warning');
+  node.classList.toggle('has-critical', state.alarm?.level === 'critical');
+  node.querySelector<HTMLElement>('.slot-overlay__title')!.textContent = state.title;
+  const status = node.querySelector<HTMLElement>('.slot-overlay__status')!;
+  status.textContent = state.status;
+  status.dataset.status = state.status;
+  const alarm = node.querySelector<HTMLElement>('.slot-overlay__alarm')!;
+  alarm.hidden = !state.alarm;
+  alarm.textContent = state.alarm?.message ?? '';
+}
+
 const latestStats = new Map<string, string>();
 wall.on('slotStats', (stats) => {
   const dec = stats.decoder ? `${stats.decoder.backend} fps ${stats.decoder.fps.toFixed(0)} drop ${stats.decoder.dropped}` : '—';
   const tx = stats.transport ? `${(stats.transport.bitrateBps / 1e6).toFixed(1)}Mbps` : '—';
   latestStats.set(stats.slotId, `${stats.slotId}: ${stats.status} · ${tx} · ${dec}`);
   renderSlotStats();
+});
+wall.on('slotState', ({ slotId, state }) => {
+  overlayStates.set(slotId, state);
+  updateOverlayNode(slotId);
 });
 wall.on('slotError', ({ slotId, error }) => log('error', `[${slotId}] ${error.message}`));
 
