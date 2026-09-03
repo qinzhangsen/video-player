@@ -6,6 +6,7 @@ export type { SlotOptions } from './core/MonitorSlot';
 export type {
   DecoderAssetOptions,
   GridAutoFlow,
+  RenderProfile,
   SlotAlarm,
   SlotId,
   SlotOverlayState,

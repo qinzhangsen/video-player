@@ -172,7 +172,7 @@
         const source = () => ({ protocol: 'ws-flv', url, autoReconnect: true, maxReconnectAttempts: 5, reconnectDelayMs: 1500 });
         if (mode === 'main-4x4' || mode === 'main-6x4') {
           const [columns, rows] = mode === 'main-4x4' ? [4, 4] : [6, 4];
-          return [{ slotId: 'main', title: 'Main channel', gridArea: 'main', source: source() }, ...Array.from({ length: columns * rows }, (_, index) => ({ slotId: `r${index + 1}`, title: `Channel ${index + 1}`, gridArea: `r${index + 1}`, source: source() }))];
+          return [{ slotId: 'main', title: 'Main channel (high)', gridArea: 'main', renderProfile: 'high', renderPriority: 100, source: source() }, ...Array.from({ length: columns * rows }, (_, index) => ({ slotId: `r${index + 1}`, title: `Channel ${index + 1} (wall)`, gridArea: `r${index + 1}`, renderProfile: 'wall', source: source() }))];
         }
         const count = mode === 'preset-4x3' ? 12 : 4;
         return Array.from({ length: count }, (_, index) => ({ slotId: `ch${index + 1}`, title: `Channel ${index + 1}`, source: source() }));

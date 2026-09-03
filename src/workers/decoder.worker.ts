@@ -119,6 +119,10 @@ async function createDecoder(config: VideoConfig, mode: DecoderMode, assets?: De
     // auto 模式下 WebCodecs 不支持、初始化失败或硬件后端不可用时自动降级 WASM。
     decoder.close();
     if (mode === 'hardware') throw error;
+    console.warn(
+      `[decoder] WebCodecs rejected ${config.codec} ${config.codedWidth}x${config.codedHeight}; falling back to FFmpeg-WASM`,
+      error,
+    );
     const fallback = new WasmDecoder(assets);
     await fallback.configure(config);
     return fallback;

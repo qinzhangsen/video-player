@@ -11,9 +11,10 @@ MonitorWall ─┬─ MonitorSlot ─┬── TransportWorkerClient ── tran
              │               │   │                                                  │
              │               │   └── DecoderWorkerClient ─── decoder.worker.ts ──┐│
              │               │                                                  ││
-             │               └── WallRenderer (WebGL2 + YUV shader)             ││
+             │               └── VideoFrame ── MultiSlotRenderer Worker          ││
+             │                                  (one OffscreenCanvas/WebGL2)     ││
              │                                                                  ││
-             └── layout / stats / events (single-channel MVP)                   ││
+             └── layout / DOM overlay / stats / events                           ││
                                                                                  ││
                                                               Transport+Demuxer ││
                                                               (H264/H265/AAC)   ││
@@ -74,6 +75,12 @@ The published library bundles the transport and decoder Workers inline. WASM
 fallback assets still need to be served by your application; set `decoderUrl`
 and `wasmUrl` to the public URLs where `decoder.js` and `decoder.wasm` are hosted.
 
+Use `decoderMode: 'auto'` for camera compatibility. It prefers hardware
+WebCodecs and falls back to FFmpeg-WASM when the browser rejects the stream's
+exact codec configuration. Some cameras advertise non-standard AVC profile or
+level bytes (for example `avc1.641093`); `decoderMode: 'hardware'` intentionally
+fails for those streams instead of changing the codec metadata.
+
 The multi-channel canvas uses one WebGL context. Configure the grid when creating `MonitorWall`; the same slot rectangles drive WebGL and the DOM overlay layer:
 
 ```ts
@@ -104,6 +111,31 @@ wall.bindChannels(channels);
 `'stretch'` to fill the complete slot rectangle. The same setting is used by the
 shared WebGL canvas and the optional HTMLVideoElement renderer.
 
+Texture upload uses two fixed pools in the same WebGL context:
+
+- high: up to five 2560x1440 layers for focused/main cameras;
+- wall: up to twenty-seven 1280x720 layers for ordinary wall cameras.
+
+Set renderProfile to 'high', 'wall', or 'auto' (the default), and use
+renderPriority to choose which channels win the five high-quality layers.
+Calling setFocusedSlot() promotes that slot automatically:
+
+```ts
+wall.bindChannels([
+  { slotId: 'main', renderProfile: 'high', renderPriority: 100, source: mainSource },
+  { slotId: 'ch2', renderProfile: 'wall', source: source2 },
+  { slotId: 'ch3', renderProfile: 'auto', renderPriority: 10, source: source3 },
+]);
+wall.setFocusedSlot('main');
+```
+
+If a wall-profile stream arrives at 2K, it is downscaled to the wall-pool
+limit before upload; high-profile streams retain the high-pool resolution.
+
+Uploads try TEXTURE_2D_ARRAY direct first, then per-slot TEXTURE_2D direct,
+and finally a shared OffscreenCanvas staging surface. Canvas conversion is
+therefore limited to browsers/drivers that reject direct VideoFrame uploads.
+
 For an asymmetric layout (one large video in the first column and two stacked videos in the second), use named grid areas:
 
 ```ts
@@ -130,7 +162,7 @@ wall.bindChannels([
 - [x] WS-FLV transport with reconnect / bitrate stats
 - [x] FLV demuxer (H264/H265 video + AAC audio, sequence header + NALU packets)
 - [x] WebCodecs decoder with automatic HW / SW selection
-- [x] Single canvas WebGL2 renderer for multiple slots (I420 → RGB)
+- [x] One OffscreenCanvas WebGL2 renderer for multiple slots (fixed texture pools + instanced draws); main-thread fallback for older browsers
 - [x] Worker boundary (transport.worker + decoder.worker)
 - [x] Slot stats, status panel
 - [x] MonitorWall lifecycle API (`bindChannels`, `unbind`, `clear`, `pause`, `resume`, `destroy`)
@@ -140,7 +172,8 @@ wall.bindChannels([
 - [ ] Decoder worker pool (2–4 workers with slot hashing)
 - [ ] Audio decode/playback and single-channel audio focus
 - [ ] Audio/video synchronization
-- [ ] Frame ring buffer / texture pool / priority scheduler
+- [x] Fixed high/wall texture pools with priority promotion and upload fallback
+- [ ] Frame ring buffer
 
 
 ## Jessibuca-compatible `<video>` rendering
@@ -187,6 +220,14 @@ open [http://localhost:5173/demo.html](http://localhost:5173/demo.html). It
 covers main-left plus 4x4/6x4 matrix layouts, runtime gap/radius updates,
 focus/fullscreen, alarms, worker/slot stats, and wall lifecycle methods.
 
+## Renderer stress page
+
+`stress.html` creates synthetic `VideoFrame` objects without opening any media
+connection. It exercises 16, 25, and 32 slots through the one shared
+OffscreenCanvas/WebGL2 renderer, exposes the frame handoff rate, and can test
+WebGL context loss/recovery when the browser exposes `WEBGL_lose_context`. Run
+`npm run dev` and open [http://localhost:5173/stress.html](http://localhost:5173/stress.html).
+
 ## Try it locally
 
 The MVP needs a WS-FLV source. Easiest options:
@@ -204,7 +245,7 @@ src/
 ├── core/                  MonitorWall + MonitorSlot + WorkerClients
 ├── transport/             Transport interface + WS-FLV impl + factory
 ├── demuxer/               IDemuxer + FLV impl
-├── renderer/               WebGL2 YUV shader + WallRenderer (single channel)
+├── renderer/               shared texture-array renderer + OffscreenCanvas Worker proxy
 ├── decoder/               WebCodecs decoder (HW/SW auto-fallback)
 ├── codec/                 Annex-B / NALU / SPS parser / ADTS / codec-string
 ├── shared/                types + cross-thread message protocol

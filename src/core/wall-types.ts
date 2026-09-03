@@ -10,6 +10,9 @@ export type SlotStatus = SlotStats['status'];
 /** How decoded video is fitted inside its slot rectangle. */
 export type VideoFitMode = 'contain' | 'stretch';
 
+/** Preferred texture pool. Auto promotes the focused and higher-priority slots. */
+export type RenderProfile = 'auto' | 'high' | 'wall';
+
 export interface WallChannel {
   slotId: SlotId;
   source: SourceOptions;
@@ -17,6 +20,10 @@ export interface WallChannel {
   decoderMode?: DecoderMode;
   /** CSS Grid area name used with WallLayoutOptions.gridTemplateAreas. */
   gridArea?: string;
+  /** Preferred rendering pool. The high-quality pool has five fixed layers. */
+  renderProfile?: RenderProfile;
+  /** Higher values take precedence when high-quality layers are scarce. */
+  renderPriority?: number;
 }
 
 /** A slot's position in CSS pixels. All wall layers consume this same value. */

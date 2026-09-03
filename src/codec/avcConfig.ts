@@ -27,7 +27,11 @@ export function parseSps(sps: Uint8Array): SpsInfo {
   //   byte 3+: seq_parameter_set_id (ue), ...
   // Note: H.264 SPS does NOT have a "profile_compatibility" byte — the byte
   // between profile_idc and level_idc is the 8-bit constraint_flags field.
-  const br = new BitReader(sps.buffer, sps.byteOffset + 1, sps.length - 1);
+  // SPS syntax is encoded as RBSP after the one-byte NAL header. Remove
+  // emulation-prevention bytes before reading bits; leaving `00 00 03` in the
+  // stream shifts every field after it and can produce invalid dimensions/FPS.
+  const rbsp = removeEmulationPrevention(sps.subarray(1));
+  const br = new BitReader(rbsp.buffer, rbsp.byteOffset, rbsp.byteLength);
   const profileIdc = br.readU(8);
   const constraintFlags = br.readU(8);
   const levelIdc = br.readU(8);
@@ -94,8 +98,12 @@ export function parseSps(sps: Uint8Array): SpsInfo {
   if (br.available() >= 1) {
     const vuiPresent = br.readU1();
     if (vuiPresent) {
-      const sarPresent = br.readU1();
-      if (sarPresent) br.skip(8);
+    const sarPresent = br.readU1();
+    if (sarPresent) {
+      const aspectRatioIdc = br.readU(8);
+      // Extended_SAR carries two additional 16-bit dimensions.
+      if (aspectRatioIdc === 255) br.skip(32);
+    }
       const overscanPresent = br.readU1();
       if (overscanPresent) br.skip(1);
       const videoSignalPresent = br.readU1();
@@ -170,4 +178,16 @@ export function buildAvcDescription(sps: Uint8Array, pps: Uint8Array): ArrayBuff
   buf[10 + sps.length] = pps.length & 0xff;
   buf.set(pps, 11 + sps.length);
   return buf.buffer;
+}
+
+function removeEmulationPrevention(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bytes.length);
+  let length = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    if (i >= 2 && bytes[i] === 0x03 && bytes[i - 1] === 0x00 && bytes[i - 2] === 0x00) {
+      continue;
+    }
+    out[length++] = bytes[i]!;
+  }
+  return out.subarray(0, length);
 }

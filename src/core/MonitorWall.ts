@@ -1,6 +1,7 @@
 import { MonitorSlot } from './MonitorSlot';
 import { WallLayoutEngine } from './WallLayoutEngine';
-import { MultiSlotRenderer } from '../renderer/MultiSlotRenderer';
+import { createMultiSlotRenderSurface } from '../renderer/MultiSlotRenderSurface';
+import type { MultiSlotRenderSurface } from '../renderer/MultiSlotRenderSurface';
 import { OverlayManager } from '../ui/OverlayManager';
 import type { SourceOptions } from '../shared/protocol';
 import type { SlotStats } from '../shared/stats';
@@ -38,7 +39,7 @@ export class MonitorWall {
   private readonly slots = new Map<SlotId, MonitorSlot>();
   private readonly states = new Map<SlotId, SlotOverlayState>();
   private readonly layoutEngine = new WallLayoutEngine();
-  private readonly renderer: MultiSlotRenderer | null;
+  private readonly renderer: MultiSlotRenderSurface | null;
   private readonly transportHub: TransportWorkerHub;
   private readonly decoderHub: DecoderWorkerHub;
   private readonly overlays: OverlayManager | null;
@@ -74,7 +75,7 @@ export class MonitorWall {
     this.canvas = opts.canvas ?? (this.container ? this.createCanvas(this.container) : null);
     if (this.container && !opts.overlay) this.overlayElement = this.createOverlay(this.container);
     else this.overlayElement = opts.overlay ?? null;
-    this.renderer = this.canvas ? new MultiSlotRenderer(this.canvas, this.fitMode) : null;
+    this.renderer = this.canvas ? createMultiSlotRenderSurface(this.canvas, this.fitMode) : null;
     this.transportHub = new TransportWorkerHub();
     this.decoderHub = new DecoderWorkerHub();
     this.overlays = this.overlayElement ? new OverlayManager(this.overlayElement, (slotId) => {
@@ -110,6 +111,10 @@ export class MonitorWall {
         } else {
           const state = this.states.get(channel.slotId)!;
           state.title = channel.title ?? channel.slotId;
+          this.renderer?.setSlotRenderPolicy(channel.slotId, {
+            profile: channel.renderProfile,
+            priority: channel.renderPriority,
+          });
           this.overlays?.setState(channel.slotId, state);
           continue;
         }
@@ -117,6 +122,10 @@ export class MonitorWall {
       const slot = new MonitorSlot({ slotId: channel.slotId, source: channel.source, decoderMode: channel.decoderMode ?? this.decoderMode, fitMode: this.fitMode, autoStart: this.autoStart, decoderAssets: this.decoderAssets, transportHub: this.transportHub, decoderHub: this.decoderHub });
       this.attachSlot(slot, channel.title ?? channel.slotId);
       this.slots.set(channel.slotId, slot);
+      this.renderer?.setSlotRenderPolicy(channel.slotId, {
+        profile: channel.renderProfile,
+        priority: channel.renderPriority,
+      });
       this.overlays?.ensure(channel.slotId);
     }
     this.resize();
@@ -151,6 +160,7 @@ export class MonitorWall {
 
   setFocusedSlot(slotId?: SlotId): void {
     this.focusedSlotId = slotId;
+    this.renderer?.setFocusedSlot(slotId);
     for (const [id, state] of this.states) state.selected = id === slotId;
     this.resize();
   }
