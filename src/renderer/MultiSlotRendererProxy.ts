@@ -1,6 +1,6 @@
 import MultiSlotRenderWorker from '../workers/multi-slot-render.worker?worker&inline';
-import type { RenderProfile, SlotId, SlotRect, VideoFitMode } from '../core/wall-types';
-import type { VideoConfig } from '../shared/media';
+import type { RenderProfile, SlotId, SlotRect, VideoFitMode } from '@core/wall-types';
+import type { VideoConfig } from '@shared/media';
 import type { MultiSlotRenderWorkerInbound, MultiSlotRenderWorkerOutbound } from './MultiSlotRenderProtocol';
 
 /** Main-thread command proxy for the single OffscreenCanvas WebGL renderer. */
@@ -102,11 +102,11 @@ export class MultiSlotRendererProxy {
   }
 
   /**
-   * Keep the full main-thread to Worker path bounded to one queued and one
-   * in-flight frame per slot. The Worker acknowledges ownership before a
-   * subsequent frame is transferred, so slow uploads cannot create an
-   * unbounded postMessage queue.
-   */
+    保持主线程到Worker的路径限定为一个队列和一个
+    *飞行帧每个插槽。工人承认所有权之前
+    *后续帧传输，所以慢上传不能创建
+    *无界postMessage队列。
+  */
   private scheduleFrameFlush(): void {
     if (this.flushScheduled) return;
     this.flushScheduled = true;

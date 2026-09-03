@@ -77,11 +77,23 @@ async function configure(slotId: string, config: VideoConfig, mode: DecoderMode,
   let dec = decoders.get(slotId);
   if (!dec) {
     dec = await createDecoder(config, mode, assets);
+    // configuring 期间可能收到 close/reset，slot 已被清理，这个 decoder 成了孤儿，
+    // 必须立即关闭，不能再写回 decoders，否则永远不会被 close（硬件解码会话/内存泄漏）。
+    if (!configuring.has(slotId)) {
+      dec.close();
+      return;
+    }
     wireDecoder(slotId, dec);
     decoders.set(slotId, dec);
   }
   try {
     await dec.configure(config);
+    // dec.configure() 同样是异步的，await 期间也可能被 close/reset。
+    if (!configuring.has(slotId)) {
+      dec.close();
+      decoders.delete(slotId);
+      return;
+    }
     post({ type: 'configured', slotId, backend: dec.backend });
   } finally {
     configuring.delete(slotId);
