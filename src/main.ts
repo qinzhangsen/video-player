@@ -7,11 +7,11 @@ import './ui/styles/wall.css';
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/35020000001320000111_35020000001320000222.live.flv?originTypeStr=rtp_push&videoCodec=H265';
+const DEFAULT_URL = "ws://172.168.80.238:80/rtp/35020000001320000111_35020000001320000222.live.flv?originTypeStr=rtp_push&videoCodec=H264";
 // Keep the monitor wall usable with camera streams that advertise a codec
 // profile/level Chromium cannot decode. `auto` still prefers hardware
 // WebCodecs, then falls back to the bundled FFmpeg-WASM decoder when needed.
-const DECODER_MODE: DecoderMode = 'auto';
+const DECODER_MODE: DecoderMode = 'software';
 
 app.innerHTML = `
   <header class="topbar"><span class="brand">HQ Monitor Wall</span><span class="subtitle">single WebGL canvas · DOM overlays</span></header>
@@ -21,7 +21,7 @@ app.innerHTML = `
       <div class="wall-overlay-layer" id="wall-overlays"></div>
     </div>
     <aside class="panel">
-      <div class="row"><label for="matrix">右侧矩阵布局</label><select id="matrix"><option value="4x4">4 × 4（16 路）</option><option value="6x4">6 × 4（24 路）</option></select></div>
+      <div class="row"><label for="matrix">右侧矩阵布局</label><select id="matrix"><option value="4x4">4 × 4（16 路）</option><option value="6x6">6 × 6（36 路）</option></select></div>
       <div class="row"><label for="fit-mode">画面显示比例</label><select id="fit-mode"><option value="contain">原始比例（默认）</option><option value="stretch">拉伸撑满</option></select></div>
       <div class="row"><label for="url">ws-flv URL（所有通道共用）</label><input id="url" type="text" value="${DEFAULT_URL}" /></div>
       <div class="row"><button id="connect">Connect All</button><button id="disconnect">Disconnect All</button></div>
@@ -47,7 +47,7 @@ const overlayStates = new Map<string, { title: string; status: string; selected:
 const wall = new MonitorWall({
   canvas,
   container: wallElement,
-  capacity: 32,
+  capacity: 36,
   decoderMode: DECODER_MODE,
   fitMode: 'contain',
   layout: {
@@ -140,7 +140,6 @@ function buildChannels(): WallChannel[] {
   const url = urlInput.value.trim() || DEFAULT_URL;
   const source = (): SourceOptions => ({ protocol: 'ws-flv', url, autoReconnect: true, maxReconnectAttempts: 5, reconnectDelayMs: 2000 });
   return [
-    { slotId: 'main', title: 'Main Channel (high)', gridArea: 'main', renderProfile: 'high' as const, renderPriority: 100, source: source() },
     ...Array.from({ length: count }, (_, index) => {
       const slotId = `r${index + 1}`;
       return { slotId, title: `Channel ${index + 1} (wall)`, gridArea: slotId, renderProfile: 'wall' as const, source: source() };
@@ -151,7 +150,7 @@ function buildChannels(): WallChannel[] {
 function buildGridAreas(columns: number, rows: number): string[] {
   return Array.from({ length: rows }, (_, row) => {
     const names = Array.from({ length: columns }, (_, column) => `r${row * columns + column + 1}`);
-    return `"main ${names.join(' ')}"`;
+    return `"${names.join(' ')}"`;
   });
 }
 

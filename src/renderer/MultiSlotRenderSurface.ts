@@ -19,9 +19,7 @@ export interface MultiSlotRenderSurface {
 }
 
 /**
- * Prefer an OffscreenCanvas worker so texture uploads and draw submission do
- * not contend with the UI thread. Older browsers retain the same one-context
- * renderer on the main thread.
+ * 适配层 判断浏览器是否支持canvasOffscreen
  */
 export function createMultiSlotRenderSurface(
   canvas: HTMLCanvasElement,

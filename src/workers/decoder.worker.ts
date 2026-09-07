@@ -2,13 +2,13 @@
 
 /** 解码 Worker：隔离 WebCodecs/FFmpeg-WASM 的 CPU 工作，主线程只接收可渲染帧。 */
 
-import { WebCodecsDecoder } from '../decoder/WebCodecsDecoder';
-import { WasmDecoder } from '../decoder/WasmDecoder';
-import type { IDecoder } from '../decoder/IDecoder';
-import type { DecoderMode } from '../decoder/IDecoder';
-import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/messages';
-import type { VideoConfig, VideoPacket } from '../shared/media';
-import type { DecoderAssetOptions } from '../shared/protocol';
+import { WebCodecsDecoder } from '@decoder/WebCodecsDecoder';
+import { WasmDecoder } from '@decoder/WasmDecoder';
+import type { IDecoder } from '@decoder/IDecoder';
+import type { DecoderMode } from '@decoder/IDecoder';
+import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '@shared/messages';
+import type { VideoConfig, VideoPacket } from '@shared/media';
+import type { DecoderAssetOptions } from '@shared/protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 

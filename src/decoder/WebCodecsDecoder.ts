@@ -1,8 +1,8 @@
 import { DecoderEmitter } from './IDecoder';
 import type { IDecoder, DecoderBackend } from './IDecoder';
 import { chooseBackend } from './DecoderProbe';
-import type { VideoConfig, VideoPacket } from '../shared/media';
-import type { DecoderStats } from '../shared/stats';
+import type { VideoConfig, VideoPacket } from '@shared/media';
+import type { DecoderStats } from '@shared/stats';
 
 /**
  * WebCodecs VideoDecoder wrapper with automatic HW/SW selection,
