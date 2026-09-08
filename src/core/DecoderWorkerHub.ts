@@ -17,7 +17,7 @@ import type {
 import type { DecoderBackend } from '../decoder/IDecoder';
 import type { DecoderWorkerHandlers } from './DecoderWorkerClient';
 
-const MAX_SLOTS = 64;
+const MAX_SLOTS = 36;
 
 export class DecoderWorkerHub {
   private static shared: DecoderWorkerHub | null = null;
