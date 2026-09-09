@@ -43,7 +43,6 @@
     "src/renderer/**/*",
     "src/codec/**/*",
     "src/shared/**/*",
-    "src/app/**/*",
     "src/main.ts",
     "src/env.d.ts"
   ],

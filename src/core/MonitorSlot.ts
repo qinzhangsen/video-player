@@ -1,16 +1,21 @@
-// 单通道编排器：连接传输、解复用、解码和渲染四个阶段。
-import { WallRenderer } from '../renderer/WallRenderer';
-import { VideoElementRenderer } from '../renderer/VideoElementRenderer';
-import type { VideoRenderer } from '../renderer/VideoRenderer';
+/**
+ * 单通道编排器:transport(worker)→ pipeline(包含解码 + 渲染)。
+ *
+ * 与重构前的差异:
+ * - 删除对 WallRenderer / VideoElementRenderer 的直接依赖,改持有一个 RenderPipeline。
+ * - 删除独立的 DecoderWorkerClient:MSE 管线在内部跳过 DecoderWorker;
+ *   WebCodecs / WASM 管线内部按需持有 DecoderWorkerClient。
+ * - SlotOptions 新增 decoderBackend 字段,决定管线类型。
+ */
+
 import { TransportWorkerClient } from './TransportWorkerClient';
-import { DecoderWorkerClient } from './DecoderWorkerClient';
-import type { SourceOptions } from '../shared/protocol';
-import type { VideoConfig, VideoPacket } from '../shared/media';
+import { createRenderPipeline } from '../renderer/RendererPipelineFactory';
+import type { RenderBackend, RenderPipeline, RenderTarget } from '../renderer/types';
+import type { SourceOptions, DecoderAssetOptions } from '../shared/protocol';
+import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import type { SlotStats } from '../shared/stats';
-import type { DecoderMode } from '../decoder/IDecoder';
-import type { DecoderAssetOptions, VideoFitMode } from './wall-types';
+import type { VideoFitMode } from './wall-types';
 import type { TransportWorkerHub } from './TransportWorkerHub';
-import type { DecoderWorkerHub } from './DecoderWorkerHub';
 
 export type SlotStatus = SlotStats['status'];
 
@@ -23,14 +28,17 @@ export interface SlotOptions {
   source: SourceOptions;
   /** Optional width/height for canvas (defaults to canvas client size) */
   size?: { w: number; h: number };
-  /** 当前通道的解码策略；默认 auto（硬解优先，失败降级软解）。 */
-  decoderMode?: DecoderMode;
+  /** Decoding/render backend: 'auto' | 'mse' | 'wasm-ffmpeg' | 'webcodecs-hw' | 'webcodecs-sw' */
+  decoderBackend?: RenderBackend | 'auto';
+  /** WebCodecs 专用:'auto' | 'hardware' | 'software' */
+  decoderMode?: 'auto' | 'hardware' | 'software';
+  /** WebCodecs 专用:把 VideoFrame 推给 <video>(jessibuca wcsUseVideoRender) */
+  useVideoRender?: boolean;
   /** How the decoded frame is fitted inside the render target. */
   fitMode?: VideoFitMode;
   autoStart?: boolean;
   decoderAssets?: DecoderAssetOptions;
   transportHub?: TransportWorkerHub;
-  decoderHub?: DecoderWorkerHub;
 }
 
 type Listener<T> = (data: T) => void;
@@ -44,20 +52,23 @@ interface SlotEvents {
 }
 
 /**
- * A single video slot: transport (worker) → decoder (worker) → renderer.
+ * A single video slot: transport (worker) → render pipeline (decode + render).
  * This is the building block of the multi-channel wall.
  */
 export class MonitorSlot {
   readonly slotId: string;
   readonly canvas: HTMLCanvasElement | null;
   readonly video: HTMLVideoElement | null;
-  readonly renderer: VideoRenderer | null;
+  readonly pipeline: RenderPipeline;
 
-  private transport: TransportWorkerClient;
-  private decoder: DecoderWorkerClient;
+  /**
+   * ownsTransport=true 的管线(例如 mpegts.js)自己管理 WebSocket / FLV 字节 / 解复用,
+   * 此时 transport 为 null,start/pause/destroy 都直接走 pipeline.load/unload。
+   */
+  private transport: TransportWorkerClient | null;
 
   private source: SourceOptions;
-  private decoderMode: DecoderMode;
+  private decoderBackend: RenderBackend | 'auto';
   private status: SlotStatus = 'idle';
   private readonly autoStart: boolean;
   private readonly decoderAssets?: DecoderAssetOptions;
@@ -81,97 +92,125 @@ export class MonitorSlot {
     this.canvas = opts.canvas ?? null;
     this.video = opts.video ?? null;
     this.source = opts.source;
-    this.decoderMode = opts.decoderMode ?? 'auto';
+    this.decoderBackend = opts.decoderBackend ?? 'auto';
     this.autoStart = opts.autoStart ?? true;
     this.decoderAssets = opts.decoderAssets;
-    this.stats.slotId = opts.slotId;
 
     const fitMode = opts.fitMode ?? 'contain';
-    this.renderer = this.canvas
-      ? new WallRenderer(this.canvas, fitMode)
+
+    // 构造 RenderTarget
+    const target: RenderTarget | null = this.canvas
+      ? { kind: 'canvas', canvas: this.canvas }
       : this.video
-        ? new VideoElementRenderer(this.video, fitMode)
+        ? { kind: 'video', video: this.video }
         : null;
-    if (this.renderer) {
-      if (opts.size) {
-        this.renderer.resize(opts.size);
-      } else {
-        const target = this.canvas ?? this.video!;
-        const r = target.getBoundingClientRect();
-        this.renderer.resize({ w: Math.max(r.width, 1), h: Math.max(r.height, 1) });
-      }
-      this.renderer.renderPlaceholder('idle');
+
+    if (!target) {
+      throw new Error('MonitorSlot: either canvas or video element is required');
     }
 
-    this.transport = new TransportWorkerClient(this.slotId, {
-      onOpen: () => this.setStatus('connecting'),
-      onClose: () => this.setStatus('error'),
-      onVideoConfig: (config) => this.onVideoConfig(config),
-      onVideoPacket: (packet) => this.onVideoPacket(packet),
-      onStats: (s) => {
-        this.stats.transport = s;
-        this.emit('stats', this.stats);
-      },
-      onError: (err) => this.emit('error', err),
-    }, opts.transportHub);
+    this.pipeline = createRenderPipeline({
+      slotId: this.slotId,
+      backend: this.decoderBackend,
+      target,
+      assets: this.decoderAssets,
+      decoderMode: opts.decoderMode ?? 'auto',
+      useVideoRender: opts.useVideoRender ?? false,
+    });
+    void this.pipeline.attach(target);
 
-    this.decoder = new DecoderWorkerClient(this.slotId, {
-      onConfigured: (backend) => {
-        // 以 Worker 返回的真实后端更新状态，避免初始默认值覆盖 wasm-ffmpeg。
-        this.stats.decoder = {
-          backend,
-          hwAccelerated: backend === 'webcodecs-hw',
-          fps: this.stats.decoder?.fps ?? 0,
-          dropped: this.stats.decoder?.dropped ?? 0,
-          decodeLatencyMs: this.stats.decoder?.decodeLatencyMs ?? 0,
-          queueDepth: this.stats.decoder?.queueDepth ?? 0,
-        };
-        this.emit('stats', this.stats);
-        this.setStatus('buffering');
-      },
-      onFrame: (frame, pts, dur) => this.onDecodedFrame(frame, pts, dur),
-      onStats: (info) => {
-        if (!this.stats.decoder) {
-          this.stats.decoder = {
-            backend: 'webcodecs-hw',
-            hwAccelerated: true,
-            fps: info.fps,
-            dropped: info.dropped,
-            decodeLatencyMs: info.decodeLatencyMs,
-            queueDepth: 0,
-          };
-        } else {
-          this.stats.decoder.fps = info.fps;
-          this.stats.decoder.dropped = info.dropped;
-          this.stats.decoder.decodeLatencyMs = info.decodeLatencyMs;
-        }
-        this.emit('stats', this.stats);
-      },
-      onError: (err) => this.emit('error', new Error(`[decoder ${err.code}] ${err.message}`)),
-    }, opts.decoderHub);
+    if (opts.size) {
+      this.pipeline.resize(opts.size);
+    } else {
+      const dom = this.canvas ?? this.video!;
+      const r = dom.getBoundingClientRect();
+      this.pipeline.resize({ w: Math.max(r.width, 1), h: Math.max(r.height, 1) });
+    }
+    this.pipeline.setFitMode(fitMode);
+    this.pipeline.renderPlaceholder('idle');
+
+    // 关键分流:如果管线自己管理传输(例如 mpegts.js),就不创建 TransportWorkerClient,
+    // 也不监听 videoConfig/videoPacket;一切由 pipeline.load(source) 内部启动。
+    const selfManaged = this.pipeline.ownsTransport === true;
+    if (!selfManaged) {
+      this.transport = new TransportWorkerClient(this.slotId, {
+        onOpen: () => this.setStatus('connecting'),
+        onClose: () => this.setStatus('error'),
+        onVideoConfig: (config) => this.onVideoConfig(config),
+        onVideoPacket: (packet) => this.onVideoPacket(packet),
+        onAudioConfig: (config) => this.onAudioConfig(config),
+        onAudioPacket: (packet) => this.onAudioPacket(packet),
+        onStats: (s) => {
+          this.stats.transport = s;
+          this.emit('stats', this.stats);
+        },
+        onError: (err) => this.emit('error', err),
+      }, opts.transportHub);
+    } else {
+      // 用一个 stub 占位,start/pause/destroy 时跳过即可。
+      this.transport = null;
+    }
+
+    // 监听管线内部事件,转换成 MonitorSlot 的 stats
+    this.pipeline.on('configured', ({ backend }) => {
+      this.stats.decoder = {
+        backend,
+        hwAccelerated: backend === 'webcodecs-hw',
+        fps: this.stats.decoder?.fps ?? 0,
+        dropped: this.stats.decoder?.dropped ?? 0,
+        decodeLatencyMs: this.stats.decoder?.decodeLatencyMs ?? 0,
+        queueDepth: this.stats.decoder?.queueDepth ?? 0,
+      };
+      this.emit('stats', this.stats);
+      this.setStatus('buffering');
+    });
+    this.pipeline.on('frame', ({ pts }) => {
+      this.stats.lastFramePts = pts;
+      this.stats.lastFrameAt = performance.now();
+      if (this.status !== 'playing') this.setStatus('playing');
+    });
+    this.pipeline.on('error', (err) => {
+      this.emit('error', new Error(`[${err.code}] ${err.message}`));
+    });
+    this.pipeline.on('playing', () => {
+      if (this.status !== 'playing') this.setStatus('playing');
+    });
+    this.pipeline.on('buffering', () => {
+      if (this.status === 'playing') this.setStatus('buffering');
+    });
 
     if (this.autoStart) this.start();
   }
 
   // ---------- public API ----------
+
   resize(size: { w: number; h: number }): void {
-    this.renderer?.resize(size);
+    this.pipeline.resize(size);
   }
 
   setFitMode(mode: VideoFitMode): void {
-    this.renderer?.setFitMode(mode);
+    this.pipeline.setFitMode(mode);
   }
 
   start(): void {
     if (this.started) return;
     this.started = true;
-    this.transport.start(this.source);
+    if (this.transport) {
+      this.transport.start(this.source);
+    } else if (this.pipeline.load) {
+      this.pipeline.load(this.source);
+    } else {
+      this.emit('error', new Error(`[${this.slotId}] no transport and no pipeline.load()`));
+    }
   }
 
   pause(): void {
-    // stop sending packets (cheap)
-    this.transport.close();
     this.started = false;
+    if (this.transport) {
+      this.transport.close();
+    } else if (this.pipeline.unload) {
+      this.pipeline.unload();
+    }
     this.setStatus('paused');
   }
 
@@ -180,9 +219,10 @@ export class MonitorSlot {
   }
 
   destroy(): void {
-    this.transport.terminate();
-    this.decoder.terminate();
-    this.renderer?.dispose();
+    if (this.transport) {
+      this.transport.terminate();
+    }
+    this.pipeline.dispose();
   }
 
   on<E extends keyof SlotEvents>(event: E, listener: Listener<SlotEvents[E]>): () => void {
@@ -192,13 +232,21 @@ export class MonitorSlot {
   }
 
   getStats(): SlotStats {
+    // 合并管线的运行时统计(MSE fps / dropped / bufferAheadSec)
+    const ps = this.pipeline.getStats();
+    if (this.stats.decoder) {
+      this.stats.decoder.fps = ps.fps;
+      this.stats.decoder.dropped = ps.dropped;
+    }
     return { ...this.stats };
   }
 
   getSource(): SourceOptions { return { ...this.source }; }
-  getDecoderMode(): DecoderMode { return this.decoderMode; }
+  getDecoderBackend(): RenderBackend | 'auto' { return this.decoderBackend; }
+  getPipeline(): RenderPipeline { return this.pipeline; }
 
   // ---------- internals ----------
+
   private setStatus(status: SlotStatus): void {
     if (this.status === status) return;
     this.status = status;
@@ -206,8 +254,8 @@ export class MonitorSlot {
     this.updateHealth();
     this.emit('status', status);
     this.emit('stats', this.stats);
-    if (status === 'error' || status === 'paused') {
-      this.renderer?.renderPlaceholder(status);
+    if (status === 'error' || status === 'paused' || status === 'no-signal') {
+      this.pipeline.renderPlaceholder(status);
     }
   }
 
@@ -227,35 +275,20 @@ export class MonitorSlot {
   }
 
   private onVideoConfig(config: VideoConfig): void {
-    this.renderer?.setVideoSize(config.codedWidth, config.codedHeight);
     this.emit('videoConfig', config);
-    this.decoder.configure(config, this.decoderMode, this.decoderAssets);
+    this.pipeline.feedVideoConfig(config);
   }
 
   private onVideoPacket(packet: VideoPacket): void {
-    if (!this.decoder) {
-      console.warn(`[slot ${this.slotId}] received packet but decoder not ready`);
-      return;
-    }
-    this.decoder.decode(packet);
+    this.pipeline.feedVideoPacket(packet);
   }
 
-  private onDecodedFrame(frame: VideoFrame, pts: number, dur: number): void {
-    this.stats.lastFramePts = pts;
-    this.stats.lastFrameAt = performance.now();
-    if (this.status !== 'playing') this.setStatus('playing');
-    if (this.renderer) {
-      try {
-        this.renderer.render(frame);
-      } catch (error) {
-        // Renderers own a frame only after render() returns. Close it here if
-        // an upload/render error interrupts that hand-off.
-        frame.close();
-        this.emit('error', error instanceof Error ? error : new Error(String(error)));
-      }
-      return;
-    }
-    if (!this.emit('frame', { frame, pts, duration: dur })) frame.close();
+  private onAudioConfig(config: AudioConfig): void {
+    this.pipeline.feedAudioConfig(config);
+  }
+
+  private onAudioPacket(packet: AudioPacket): void {
+    this.pipeline.feedAudioPacket(packet);
   }
 
   private emit<E extends keyof SlotEvents>(event: E, data: SlotEvents[E]): boolean {

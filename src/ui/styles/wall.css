@@ -44,94 +44,6 @@ body { overflow: hidden; }
   overflow: hidden;
 }
 
-.monitor-wall { position: relative; overflow: hidden; }
-
-#wall-canvas,
-.wall-canvas,
-.wall-video {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
-  background: #05080c;
-}
-
-#wall-canvas, .wall-canvas { position: absolute; inset: 0; }
-
-.wall-overlay-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.slot-overlay {
-  position: absolute;
-  pointer-events: none;
-  overflow: hidden;
-  border: 1px solid transparent;
-  transition: border-color 120ms ease;
-}
-
-.slot-overlay.is-selected { border-color: #4ad6ff; }
-.slot-overlay.has-warning { border-color: #e8b34a; }
-.slot-overlay.has-critical { border-color: #ff5f62; }
-
-.slot-overlay__header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  padding: 4px 6px;
-  color: #d4dbe5;
-  background: linear-gradient(rgba(4, 8, 12, .86), rgba(4, 8, 12, .2));
-  font-size: 11px;
-  pointer-events: none;
-}
-
-.slot-overlay__title { font-weight: 600; }
-.slot-overlay__status { color: #8e9aaa; margin-left: auto; text-transform: uppercase; }
-.slot-overlay__status[data-status="playing"] { color: #65d69a; }
-.slot-overlay__status[data-status="error"],
-.slot-overlay__status[data-status="no-signal"] { color: #ff7e7e; }
-
-.slot-overlay__fullscreen {
-  pointer-events: auto;
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  color: #d4dbe5;
-  background: rgba(5, 8, 12, .72);
-  border: 1px solid rgba(212, 219, 229, .28);
-  font-size: 11px;
-}
-
-.slot-overlay__alarm {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
-  padding: 5px 7px;
-  color: #fff;
-  background: rgba(145, 24, 28, .9);
-  border-left: 3px solid #ff5f62;
-  font-size: 11px;
-  pointer-events: auto;
-}
-
-.overlay {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  font-size: 12px;
-  color: #4ad6ff;
-  background: rgba(0, 0, 0, 0.55);
-  padding: 4px 10px;
-  border-radius: 4px;
-  border: 1px solid rgba(74, 214, 255, 0.3);
-  pointer-events: none;
-}
-
 .panel {
   background: #0d1218;
   border-left: 1px solid #1f2733;
@@ -231,5 +143,87 @@ button:hover {
 
 .log div.info {
   color: #4ad6ff;
+}
+
+/* ----- demo: 4 slot side-by-side ----- */
+
+#video-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+}
+
+.slot-card {
+  display: flex;
+  flex-direction: column;
+  background: #0a0e13;
+  border: 1px solid #1f2733;
+  border-radius: 6px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.slot-card__label {
+  font-size: 11px;
+  color: #4ad6ff;
+  padding: 6px 10px;
+  background: #11161d;
+  border-bottom: 1px solid #1f2733;
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.slot-card__stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slot-card__stage video,
+.slot-card__stage canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #000;
+}
+
+.slot-card__stats {
+  font-size: 11px;
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  color: #7a8696;
+  padding: 4px 10px;
+  background: #05080c;
+  border-top: 1px solid #1f2733;
+}
+
+.btn-row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.btn-row button {
+  flex: 1;
+}
+
+.legend {
+  background: #05080c;
+  border: 1px solid #1f2733;
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-family: ui-monospace, 'Cascadia Code', monospace;
+  color: #c0d2e8;
+  margin: 0;
+  white-space: pre-wrap;
 }
 

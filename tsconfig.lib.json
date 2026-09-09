@@ -35,6 +35,6 @@
       "@workers/*": ["src/workers/*"]
     }
   },
-  "include": ["src/index.ts", "src/core/**/*", "src/renderer/**/*", "src/decoder/IDecoder.ts", "src/shared/**/*", "src/ui/OverlayManager.ts", "src/env.d.ts"],
+  "include": ["src/index.ts", "src/core/**/*", "src/renderer/**/*", "src/decoder/IDecoder.ts", "src/shared/**/*", "src/env.d.ts"],
   "exclude": ["node_modules", "dist"]
 }

@@ -1,88 +1,95 @@
-// 渲染层类型定义：三种渲染管线的统一抽象。
-import type { IDemuxer } from '../demuxer/IDemuxer';
-import type { VideoConfig, AudioConfig } from '../shared/media';
-import type { DecoderAssetOptions, SourceOptions } from '../shared/protocol';
+/**
+ * 渲染管线统一抽象:把"解码 + 渲染"合并成一个对象,使三种后端(mse / wasm-ffmpeg / webcodecs-*)
+ * 在 MonitorSlot 层对外形态一致。
+ *
+ * 设计要点:
+ * - RenderTarget 用 kind 区分 canvas 和 video 元素;具体管线自行决定是否支持某类 target。
+ * - feedVideoConfig / feedVideoPacket 直接消费 transport.worker 解复用后的产物(FLV demuxer 输出),
+ *   MSE 管线内部完成 fMP4 mux,wasm/webcodecs 管线内部转发到 DecoderWorker。
+ * - 内部事件:'configured'(真实后端确认)、'frame'(只 wasm/webcodecs 触发,MSE 不直接产出 VideoFrame)、
+ *   'buffering'(MSE 启动期)、'error'。
+ */
 
-/** 渲染管线支持的模式 */
-export type RenderMode = 'mse' | 'webcodecs' | 'wasm';
+import type { SourceOptions } from '../shared/protocol';
+import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 
-/** 渲染管线事件 */
+export type RenderBackend =
+  | 'mse'
+  | 'wasm-ffmpeg'
+  | 'webcodecs-hw'
+  | 'webcodecs-sw';
+
+export type RenderTarget =
+  | { kind: 'canvas'; canvas: HTMLCanvasElement }
+  | { kind: 'video'; video: HTMLVideoElement };
+
+export interface RenderPipelineStats {
+  backend: RenderBackend;
+  /** 当前目标元素是否已经绘制过至少一帧 */
+  rendered: boolean;
+  /** 解码后端专有 fps(wasm/webcodecs);MSE 通过 video.getVideoPlaybackQuality() 估算 */
+  fps: number;
+  /** 因背压/编码切换/丢帧累计 */
+  dropped: number;
+  /** MSE 专属:SourceBuffer 中缓冲区相对 currentTime 的时长(秒) */
+  bufferAheadSec: number;
+}
+
 export interface RenderPipelineEvents {
-  /** 视频解码配置就绪（可用于获取视频尺寸等） */
-  videoConfig: VideoConfig;
-  /** 音频解码配置就绪 */
-  audioConfig: AudioConfig;
-  /** 渲染管线错误 */
-  error: { code: string; message: string };
-  /** 渲染管线已关闭 */
-  closed: void;
-  /** 渲染管线已准备好播放 */
-  ready: void;
+  configured: { backend: RenderBackend };
+  frame: { pts: number; duration: number };
+  buffering: void;
+  playing: void;
+  error: { code: string; fatal: boolean; message: string };
 }
 
-/** 渲染管线接口：连接解复用器与最终显示 */
-export interface IRenderPipeline {
-  /** 当前渲染模式 */
-  readonly mode: RenderMode;
-  /** 输出视频元素（用于显示解码后的画面） */
-  readonly videoEl: HTMLVideoElement;
-  /** 是否需要外部 <video> 元素 */
-  readonly needsExternalVideo: boolean;
-  /** 是否使用 MSE 原生解码（MSE 模式下 videoEl.muted 必须为 true 才能自动播放） */
-  readonly isMseNative: boolean;
+type Listener<T> = (data: T) => void;
+
+export interface RenderPipeline {
+  readonly backend: RenderBackend;
 
   /**
-   * 初始化渲染管线。
-   * @param demuxer 外部传入的解复用器，管线负责向其订阅音视频配置和数据事件。
+   * 可选:如果 true,管线自己管理传输层(WebSocket 握手、字节接收、解复用、fMP4 mux
+   * 全部内部完成,例如 mpegts.js)。MonitorSlot 会跳过 TransportWorkerClient 的创建,
+   * 改为调用 `load(source)` 启动。
    */
-  init(demuxer: IDemuxer): Promise<void>;
+  readonly ownsTransport?: boolean;
+
+  /** 绑定到具体的 canvas / video 元素;同一管线只能 attach 一次 */
+  attach(target: RenderTarget): Promise<void> | void;
+  detach(): void;
 
   /**
-   * 启动渲染管线。
-   * MSE 模式下会触发 videoEl.play()。
+   * 当 ownsTransport === true 时由 MonitorSlot.start() 调用,代替 transport.start(source)。
+   * 默认实现 no-op。
    */
-  start(): Promise<void>;
+  load?(source: SourceOptions): void;
+  /**
+   * 当 ownsTransport === true 时由 MonitorSlot.pause() 调用,代替 transport.close()。
+   * 默认实现 no-op。
+   */
+  unload?(): void;
 
-  /** 停止渲染管线，释放资源。 */
-  stop(): void;
+  feedVideoConfig(config: VideoConfig): void;
+  feedVideoPacket(packet: VideoPacket): void;
+  feedAudioConfig(config: AudioConfig): void;
+  feedAudioPacket(packet: AudioPacket): void;
 
-  /** 完全销毁渲染管线。 */
-  destroy(): void;
+  /** 设置画布大小(MSE 模式下仅影响 video 元素的 CSS 尺寸) */
+  resize(size: { w: number; h: number }): void;
+  setFitMode(mode: 'contain' | 'stretch'): void;
 
-  /** 订阅管线事件 */
-  on<E extends keyof RenderPipelineEvents>(event: E, listener: (data: RenderPipelineEvents[E]) => void): () => void;
+  /** 显示占位画面(idle / error / paused / no-signal) */
+  renderPlaceholder(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): void;
+
+  getStats(): RenderPipelineStats;
+
+  /** 取消订阅 */
+  on<E extends keyof RenderPipelineEvents>(event: E, listener: Listener<RenderPipelineEvents[E]>): () => void;
+  dispose(): void;
 }
 
-export type Listener<T> = (data: T) => void;
-
-/** 渲染管线配置 */
-export interface RenderPipelineOptions {
-  /** 渲染模式：auto 表示自动选择最佳模式 */
-  mode?: RenderMode | 'auto';
-  /** 指定使用的视频元素（可选） */
-  video?: HTMLVideoElement;
-  /** 是否自动播放，默认 true */
-  autoPlay?: boolean;
-  /** 是否静音播放（MSE 模式下浏览器要求静音才能自动播放） */
-  muted?: boolean;
-  /** WASM 解码器资源（mode=wasm 时必需） */
-  decoderAssets?: DecoderAssetOptions;
-  /** 回调：创建 MSE 所需的 MediaSource */
-  createMediaSource?: () => MediaSource;
-}
-
-/** MSE SourceBuffer 管理接口 */
-export interface MseSourceBuffer {
-  readonly mimeType: string;
-  appendBuffer(data: ArrayBuffer | Uint8Array): void;
-  abort(): void;
-  remove(start: number, end: number): void;
-  readonly buffered: TimeRanges;
-  readonly updating: boolean;
-}
-
-/** 渲染管线事件发射器基类 */
-export abstract class RenderPipelineEmitter {
+export class RenderPipelineEmitter {
   private listeners = new Map<keyof RenderPipelineEvents, Set<Listener<unknown>>>();
 
   on<E extends keyof RenderPipelineEvents>(event: E, listener: Listener<RenderPipelineEvents[E]>): () => void {
@@ -98,10 +105,12 @@ export abstract class RenderPipelineEmitter {
       try {
         (l as Listener<RenderPipelineEvents[E]>)(data);
       } catch (err) {
-        console.error(`[render:${this.mode}] listener for ${String(event)} threw`, err);
+        console.error(`[renderer] listener for ${String(event)} threw`, err);
       }
     }
   }
 
-  protected abstract get mode(): RenderMode;
+  removeAllListeners(): void {
+    this.listeners.clear();
+  }
 }

@@ -46,5 +46,3 @@ export interface AudioPacket {
   data: ArrayBuffer;
   /** AAC raw frame (without ADTS), Opus packet, etc. */
 }
-
-export type EncodedPacket = VideoPacket | AudioPacket;

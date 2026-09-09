@@ -1,0 +1,31 @@
+# Don't publish anything except the build output and metadata.
+# The package.json `files: ["dist"]` already restricts what npm ships;
+# the rules below additionally block accidental uploads of demo/dev files
+# that may live outside dist/ in future expansions.
+node_modules
+*.log
+.DS_Store
+.vite
+.npm-cache
+.idea
+.vscode
+.claude
+*.tsbuildinfo
+coverage
+*.map
+src
+public
+demo.html
+stress.html
+index.html
+vite.config.ts
+vite.lib.config.ts
+tsconfig.app.json
+tsconfig.app.tsbuildinfo
+tsconfig.json
+tsconfig.lib.json
+tsconfig.node.json
+tsconfig.node.tsbuildinfo
+tsconfig.worker.json
+tsconfig.worker.tsbuildinfo
+eslint.config.js

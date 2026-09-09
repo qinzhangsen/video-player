@@ -26,9 +26,6 @@
   },
   "include": [
     "src/workers/**/*",
-    "src/renderer/MultiSlotRenderer.ts",
-    "src/renderer/MultiSlotShader.ts",
-    "src/renderer/MultiSlotRenderProtocol.ts",
     "src/core/wall-types.ts",
     "src/transport/**/*",
     "src/demuxer/**/*",

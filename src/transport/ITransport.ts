@@ -1,17 +1,18 @@
 // 传输层统一接口，屏蔽 WebSocket、HTTP 等来源的差异。
 import type { TransportStats } from '@shared/stats';
-import type { EncodedPacket } from '@shared/media';
 import type { SourceProtocol } from '@shared/protocol';
 
 /**
  * Minimal event-emitter surface used by transports.
  * Each `on()` returns an unsubscribe function.
+ *
+ * `data` 携带从网络收到的原始字节(FLV / TS / 裸 H.264 等),由 demuxer 在
+ * transport.worker 内部消费。
  */
 type Listener<T> = (data: T) => void;
 
 export interface ITransportEvents {
   data: Uint8Array;
-  media: EncodedPacket;
   stats: TransportStats;
   error: Error;
   open: void;

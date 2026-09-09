@@ -6,10 +6,10 @@
  */
 // NALU 头用于识别关键帧、VPS/SPS/PPS 以及判断 FLV 包是否需要丢弃。
 
-const ANNEX_B_START_CODE_3 = new Uint8Array([0x00, 0x00, 0x01]);
-const ANNEX_B_START_CODE_4 = new Uint8Array([0x00, 0x00, 0x00, 0x01]);
+export const ANNEX_B_START_CODE_3 = new Uint8Array([0x00, 0x00, 0x01]);
+export const ANNEX_B_START_CODE_4 = new Uint8Array([0x00, 0x00, 0x00, 0x01]);
 
-/** Forbidden bit + NAL type extraction (H264) */
+/** H264 forbidden bit + NAL type extraction */
 export function parseAvcNaluHeader(byte0: number, _byte1: number) {
   const forbiddenZeroBit = byte0 >>> 7;
   const nalRefIdc = (byte0 >>> 5) & 0x03;
@@ -72,20 +72,3 @@ export function parseHevcNaluHeader(byte0: number, byte1: number) {
   const nuhTemporalIdPlus1 = byte1 & 0x07;
   return { forbiddenZeroBit, nalUnitType, nuhLayerId, nuhTemporalIdPlus1 };
 }
-
-export function isH264KeyFrame(nalType: number): boolean {
-  return nalType === H264NalUnitType.SliceIdr;
-}
-
-export function isHevcKeyFrame(nalType: number): boolean {
-  return (
-    nalType === H265NalUnitType.IdrWRadl ||
-    nalType === H265NalUnitType.IdrNLp ||
-    nalType === H265NalUnitType.BlaWLp ||
-    nalType === H265NalUnitType.BlaWRadl ||
-    nalType === H265NalUnitType.BlaNLp ||
-    nalType === H265NalUnitType.CraNut
-  );
-}
-
-export { ANNEX_B_START_CODE_3, ANNEX_B_START_CODE_4 };

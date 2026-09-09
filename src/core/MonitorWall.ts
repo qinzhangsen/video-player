@@ -1,14 +1,22 @@
+/**
+ * 简化 API:全局 slot 注册表 + 共享 transport/decoder hub。
+ *
+ * 变化:
+ * - 新增 decoderBackend 选项,允许上层为单个 slot 或全局选择 mse / wasm-ffmpeg / webcodecs-*。
+ * - decoderMode 保留为 WebCodecs 管线内部 hw/sw 控制。
+ */
+
 import { MonitorSlot } from './MonitorSlot';
-import type { SourceOptions } from '@shared/protocol';
+import type { SourceOptions, DecoderAssetOptions } from '@shared/protocol';
 import type { DecoderMode } from '@decoder/IDecoder';
 import type { VideoFitMode } from './wall-types';
-import type { DecoderAssetOptions } from '@shared/protocol';
+import type { RenderBackend } from '@renderer/types';
 import { TransportWorkerHub } from './TransportWorkerHub';
-import { DecoderWorkerHub } from './DecoderWorkerHub';
 
 export interface MonitorWallOptions {
   capacity?: number;
   decoderMode?: DecoderMode;
+  decoderBackend?: RenderBackend | 'auto';
   autoStart?: boolean;
   fitMode?: VideoFitMode;
   decoder?: DecoderAssetOptions;
@@ -17,9 +25,9 @@ export interface MonitorWallOptions {
 /** Global slot registry for simplified API */
 const globalSlots = new Map<string, MonitorSlot>();
 const globalTransportHub = new TransportWorkerHub();
-const globalDecoderHub = new DecoderWorkerHub();
 let globalFitMode: VideoFitMode = 'contain';
 let globalDecoderMode: DecoderMode = 'auto';
+let globalDecoderBackend: RenderBackend | 'auto' = 'auto';
 let globalDecoderAssets: DecoderAssetOptions = {};
 let globalAutoStart = true;
 
@@ -37,7 +45,14 @@ export class MonitorWall {
   static bindVideoChannel(
     video: HTMLVideoElement,
     source: SourceOptions,
-    options?: { slotId?: string; decoderMode?: DecoderMode; fitMode?: VideoFitMode; decoderAssets?: DecoderAssetOptions }
+    options?: {
+      slotId?: string;
+      decoderMode?: DecoderMode;
+      decoderBackend?: RenderBackend | 'auto';
+      useVideoRender?: boolean;
+      fitMode?: VideoFitMode;
+      decoderAssets?: DecoderAssetOptions;
+    },
   ): MonitorSlot {
     const slotId = options?.slotId ?? `slot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -53,11 +68,59 @@ export class MonitorWall {
       video,
       source,
       decoderMode: options?.decoderMode ?? globalDecoderMode,
+      decoderBackend: options?.decoderBackend ?? globalDecoderBackend,
+      useVideoRender: options?.useVideoRender,
       fitMode: options?.fitMode ?? globalFitMode,
       autoStart: globalAutoStart,
       decoderAssets: options?.decoderAssets ?? globalDecoderAssets,
       transportHub: globalTransportHub,
-      decoderHub: globalDecoderHub,
+    });
+
+    globalSlots.set(slotId, slot);
+    return slot;
+  }
+
+  /**
+   * Bind a canvas element to a slot for decoding.
+   *
+   * Use this when the render backend is `wasm-ffmpeg` / `webcodecs-hw` / `webcodecs-sw`
+   * (canvas-mode pipelines). MSE does not support a canvas target and will throw
+   * if used here.
+   *
+   * @param canvas - The canvas element to draw into
+   * @param source - The source to decode
+   * @param options - Optional slot configuration
+   * @returns The created MonitorSlot
+   */
+  static bindCanvasChannel(
+    canvas: HTMLCanvasElement,
+    source: SourceOptions,
+    options?: {
+      slotId?: string;
+      decoderMode?: DecoderMode;
+      decoderBackend?: RenderBackend | 'auto';
+      fitMode?: VideoFitMode;
+      decoderAssets?: DecoderAssetOptions;
+    },
+  ): MonitorSlot {
+    const slotId = options?.slotId ?? `slot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    if (globalSlots.has(slotId)) {
+      const existing = globalSlots.get(slotId)!;
+      existing.destroy();
+      globalSlots.delete(slotId);
+    }
+
+    const slot = new MonitorSlot({
+      slotId,
+      canvas,
+      source,
+      decoderMode: options?.decoderMode ?? globalDecoderMode,
+      decoderBackend: options?.decoderBackend ?? globalDecoderBackend,
+      fitMode: options?.fitMode ?? globalFitMode,
+      autoStart: globalAutoStart,
+      decoderAssets: options?.decoderAssets ?? globalDecoderAssets,
+      transportHub: globalTransportHub,
     });
 
     globalSlots.set(slotId, slot);
@@ -103,6 +166,7 @@ export class MonitorWall {
   static configure(options: MonitorWallOptions): void {
     if (options.capacity !== undefined) { /* capacity check can be added */ }
     if (options.decoderMode !== undefined) globalDecoderMode = options.decoderMode;
+    if (options.decoderBackend !== undefined) globalDecoderBackend = options.decoderBackend;
     if (options.fitMode !== undefined) MonitorWall.setFitMode(options.fitMode);
     if (options.autoStart !== undefined) globalAutoStart = options.autoStart;
     if (options.decoder !== undefined) globalDecoderAssets = options.decoder;

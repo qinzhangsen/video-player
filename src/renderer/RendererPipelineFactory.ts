@@ -1,168 +1,112 @@
-// 渲染管线工厂：根据配置、浏览器能力和视频编码自动选择最佳渲染模式。
-//
-// 模式选择策略：
-//   mode='mse'
-//     → MseRendererPipeline（浏览器硬解，CPU 最省，适合长稳 H.264 直播流）
-//   mode='webcodecs'
-//     → WebCodecsRendererPipeline（浏览器硬件解码 + 手动渲染，适合需要逐帧处理的场景）
-//   mode='wasm'
-//     → WasmRendererPipeline（FFmpeg 软件解码，CPU 占用高，支持更多编码格式）
-//   mode='auto'（默认）
-//     → 按以下顺序探测：
-//       1. 尝试 MSE（video/x-flv 支持 → mse）
-//       2. 探测 WebCodecs VideoDecoder（→ webcodecs）
-//       3. 兜底 WASM（→ wasm）
-//     自动降级：
-//       MSE 不支持 HEVC 某些 profile 时自动切 WebCodecs/WASM
-//       WebCodecs 不支持某编码时自动切 WASM
-import type { VideoConfig } from '../shared/media';
+/**
+ * 渲染管线工厂。
+ *
+ * 职责:
+ * - 把 `decoderBackend` 字符串映射到对应的 RenderPipeline 实现。
+ * - 提供 autoChoose:按 MSE → WebCodecs HW → WebCodecs SW → WASM 顺序自动选择,
+ *   上层可以用 decoderBackend 显式覆盖。
+ *
+ * 当前实现:
+ * - mse → MpegtsRendererPipeline(基于 mpegts.js,自管传输 + MSE)。
+ *   原生自研的 MseRendererPipeline + fmp4.ts 保留为内部备选,不再走 'mse' 默认路径。
+ *   如果将来需要回退,可以再加一个 'mse-custom' backend。
+ * - wasm-ffmpeg → WasmRendererPipeline(canvas + WASM 解码 + WebGL 渲染)
+ * - webcodecs-hw/sw → WebCodecsRendererPipeline(canvas + WebCodecs + WebGL 渲染)
+ */
+
 import type { DecoderAssetOptions } from '../shared/protocol';
-import type { RenderMode, RenderPipelineOptions, IRenderPipeline } from './types';
-import { MseRendererPipeline } from './MseRendererPipeline';
-import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
+import type { DecoderMode } from '../decoder/IDecoder';
+import type { VideoConfig } from '../shared/media';
+import mpegts from 'mpegts.js';
+import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
 import { WasmRendererPipeline } from './WasmRendererPipeline';
-import { probeConfigSupport } from '../decoder/DecoderProbe';
+import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
+import { type RenderBackend, type RenderPipeline, type RenderTarget } from './types';
 
-export interface RendererPipelineFactoryOptions extends RenderPipelineOptions {
-  /** 强制渲染模式，不自动降级。默认 'auto'。 */
-  mode?: RenderMode | 'auto';
-  /** WASM 解码器资源路径（mode=wasm 或 auto 时可能需要） */
-  decoderAssets?: DecoderAssetOptions;
+export interface CreatePipelineOptions {
+  slotId: string;
+  backend: RenderBackend | 'auto';
+  target: RenderTarget;
+  assets?: DecoderAssetOptions;
+  /** WebCodecs 专用:auto | hardware | software */
+  decoderMode?: DecoderMode;
+  /** WebCodecs 专用:把 VideoFrame 转给 <video>(jessibuca wcsUseVideoRender) */
+  useVideoRender?: boolean;
 }
 
-/** 创建渲染管线实例 */
-export function createRenderPipeline(options: RendererPipelineFactoryOptions = {}): IRenderPipeline {
-  const mode = options.mode ?? 'auto';
-  const assets = options.decoderAssets;
-
-  if (mode !== 'auto') {
-    return _createPipeline(mode, options);
+export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipeline {
+  if (opts.backend === 'auto') {
+    return autoChoose(opts);
   }
-
-  // auto 模式：按质量/性能优先级选择
-  // 优先 MSE（CPU 最省），其次 WebCodecs（硬件解码），最后 WASM（软件兜底）
-  return new AutoFallbackPipeline({ ...options, mode: 'mse', decoderAssets: assets });
+  return createByBackend(opts.backend, opts);
 }
 
-function _createPipeline(mode: RenderMode, options: RenderPipelineOptions): IRenderPipeline {
-  switch (mode) {
+export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
+  const slotId = opts.slotId;
+  const assets = opts.assets ?? {};
+  switch (backend) {
     case 'mse':
-      return new MseRendererPipeline(options);
-    case 'webcodecs':
-      return new WebCodecsRendererPipeline(options);
-    case 'wasm':
-      return new WasmRendererPipeline({ ...options, decoderAssets: (options as any).decoderAssets });
-    default:
-      throw new Error(`Unknown render mode: ${mode}`);
+      return new MpegtsRendererPipeline();
+    case 'wasm-ffmpeg':
+      return new WasmRendererPipeline(slotId, assets);
+    case 'webcodecs-hw':
+    case 'webcodecs-sw':
+      return new WebCodecsRendererPipeline({
+        slotId,
+        assets,
+        decoderMode: opts.decoderMode ?? (backend === 'webcodecs-hw' ? 'hardware' : 'software'),
+        useVideoRender: opts.useVideoRender ?? false,
+      });
+    default: {
+      const _exhaustive: never = backend;
+      throw new Error(`Unknown render backend: ${String(_exhaustive)}`);
+    }
   }
 }
 
 /**
- * 自动降级管线：在 MSE → WebCodecs → WASM 之间依次尝试。
- *
- * 行为：
- * 1. 优先创建 MseRendererPipeline 并探测浏览器支持。
- * 2. 若 MSE 失败（如 HEVC 不支持），自动切换到 WebCodecs。
- * 3. 若 WebCodecs 失败（如某编码不支持），自动切换到 WASM。
- * 4. 若 WASM 也失败，报最终错误。
+ * 自动选择后端:仅依据当前环境,不需要 codec config(配置会在 feedVideoConfig 时到达)。
  */
-class AutoFallbackPipeline {
-  readonly mode: RenderMode = 'auto';
-  readonly needsExternalVideo: boolean;
-  readonly isMseNative: boolean;
-  readonly videoEl: HTMLVideoElement;
-
-  private _current: IRenderPipeline | null = null;
-  private _fallbackQueue: RenderMode[];
-  private _options: RendererPipelineFactoryOptions;
-  private _destroyed = false;
-  private _listeners = new Map<string, Set<Function>>();
-
-  constructor(options: RendererPipelineFactoryOptions) {
-    this._options = options;
-    this._fallbackQueue = ['mse', 'webcodecs', 'wasm'];
-    this._videoEl = options.video ?? document.createElement('video');
-    this.needsExternalVideo = false;
-    this.isMseNative = false;
-  }
-
-  get videoEl() { return this._videoEl; }
-
-  async init(demuxer: import('../demuxer/IDemuxer').IDemuxer): Promise<void> {
-    await this._tryNext(demuxer);
-  }
-
-  private async _tryNext(demuxer: import('../demuxer/IDemuxer').IDemuxer): Promise<void> {
-    if (this._destroyed || this._fallbackQueue.length === 0) {
-      this._emit('error', { code: 'NO_RENDERER', message: 'All render modes failed' });
-      return;
-    }
-
-    const mode = this._fallbackQueue.shift()!;
-    const pipeline = _createPipeline(mode, {
-      ...this._options,
-      video: this._videoEl,
-    });
-    this._current = pipeline;
-
-    // 转发事件
-    pipeline.on('videoConfig', (config) => this._emit('videoConfig', config));
-    pipeline.on('audioConfig', (config) => this._emit('audioConfig', config));
-    pipeline.on('error', (err) => {
-      if (this._destroyed) return;
-      console.warn(`[render:auto] ${mode} failed: ${err.message}, trying next...`);
-      pipeline.destroy();
-      this._tryNext(demuxer);
-    });
-    pipeline.on('ready', () => {
-      this._emit('ready');
-    });
-    pipeline.on('closed', () => {
-      if (!this._destroyed) this._emit('closed', undefined as any);
-    });
-
-    try {
-      await pipeline.init(demuxer);
-    } catch (err) {
-      pipeline.destroy();
-      if (!this._destroyed) {
-        console.warn(`[render:auto] ${mode} init failed`, err);
-        this._tryNext(demuxer);
-      }
+export function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
+  // 1. MSE:仅在 target 是 video 时候选,且环境支持 MediaSource + mpegts.js
+  if (opts.target.kind === 'video' && typeof MediaSource !== 'undefined') {
+    if (canMpegtsRun()) {
+      return new MpegtsRendererPipeline();
     }
   }
-
-  async start(): Promise<void> {
-    await this._current?.start();
-  }
-
-  stop(): void {
-    this._current?.stop();
-  }
-
-  destroy(): void {
-    this._destroyed = true;
-    this._current?.destroy();
-    this._listeners.clear();
-  }
-
-  on<E extends keyof import('./types').RenderPipelineEvents>(
-    event: E,
-    listener: import('./types').Listener<import('./types').RenderPipelineEvents[E]>
-  ): () => void {
-    if (!this._listeners.has(event)) this._listeners.set(event, new Set());
-    this._listeners.get(event)!.add(listener);
-    return () => this._listeners.get(event)?.delete(listener);
-  }
-
-  private _emit<E extends keyof import('./types').RenderPipelineEvents>(
-    event: E,
-    data: import('./types').RenderPipelineEvents[E]
-  ): void {
-    const set = this._listeners.get(event);
-    if (!set) return;
-    for (const l of set) {
-      try { (l as any)(data); } catch { /* ignore */ }
+  // 2. WebCodecs(默认 hardware,可由 decoderMode 控制)
+  if (typeof VideoDecoder !== 'undefined') {
+    const mode = opts.decoderMode ?? 'auto';
+    if (mode === 'software') {
+      return new WebCodecsRendererPipeline({ ...opts, decoderMode: 'software' });
     }
+    return new WebCodecsRendererPipeline({ ...opts, decoderMode: 'hardware' });
   }
+  // 3. WASM 兜底
+  return new WasmRendererPipeline(opts.slotId, opts.assets ?? {});
+}
+
+/**
+ * mpegts.js 是否能在当前浏览器里跑起来?
+ * - isSupported():基础检查(MediaSource + Web Worker + WebSocket)。
+ */
+function canMpegtsRun(): boolean {
+  try {
+    return mpegts.isSupported();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 用于上层在拿到 VideoConfig 后做更精细的探测(可选):
+ * MSE 是否能直接吃这个 codec?(走 mpegts.js 路径时由它自己判断)
+ */
+export function isCodecSupportedByMSE(config: VideoConfig): boolean {
+  if (typeof MediaSource === 'undefined') return false;
+  const codec = config.codec;
+  if (!codec.startsWith('avc1') && !codec.startsWith('hvc1') && !codec.startsWith('hev1')) {
+    return false;
+  }
+  return MediaSource.isTypeSupported(`video/mp4; codecs="${codec}"`);
 }
