@@ -5,6 +5,7 @@
 
 export type DecoderBackendTag =
   | 'mse'
+  | 'webrtc'
   | 'wasm-ffmpeg'
   | 'webcodecs-hw'
   | 'webcodecs-sw';

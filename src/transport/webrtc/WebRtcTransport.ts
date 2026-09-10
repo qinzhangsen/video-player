@@ -1,10 +1,10 @@
 /**
- * WebRTC transport 占位实现。
+ * Legacy WebRTC transport compatibility stub.
  *
- * 当前阶段:
- * - ITransport 接口已声明(SourceProtocol 已包含 'webrtc'),但 RTCPeerConnection、
- *   SDP offer/answer、ICE candidate 交换、信令协议(websocket signaling)尚未实现。
- * - 这里只抛出一个清晰错误并 emit 'error',让上层重连逻辑可以捕获,不会静默死锁。
+ * The production playback path is renderer-owned and implemented by
+ * WebRtcRendererPipeline, which binds the remote MediaStream directly to a
+ * video element. This class remains only for callers that instantiate the
+ * legacy ITransport factory directly; it must not be used for playback.
  *
  * 未来实现路径(本文件后续 TODO):
  * 1. 选定信令协议:推荐使用独立 ws 连接(或后端提供的 HTTP 端点)交换 SDP/ICE。

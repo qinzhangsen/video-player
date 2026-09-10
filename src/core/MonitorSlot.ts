@@ -28,7 +28,7 @@ export interface SlotOptions {
   source: SourceOptions;
   /** Optional width/height for canvas (defaults to canvas client size) */
   size?: { w: number; h: number };
-  /** Decoding/render backend: 'auto' | 'mse' | 'wasm-ffmpeg' | 'webcodecs-hw' | 'webcodecs-sw' */
+  /** Decoding/render backend: 'auto' | 'mse' | 'webrtc' | 'wasm-ffmpeg' | 'webcodecs-hw' | 'webcodecs-sw' */
   decoderBackend?: RenderBackend | 'auto';
   /** WebCodecs 专用:'auto' | 'hardware' | 'software' */
   decoderMode?: 'auto' | 'hardware' | 'software';
@@ -116,6 +116,7 @@ export class MonitorSlot {
       assets: this.decoderAssets,
       decoderMode: opts.decoderMode ?? 'auto',
       useVideoRender: opts.useVideoRender ?? false,
+      source: opts.source,
     });
     void this.pipeline.attach(target);
 
@@ -170,6 +171,12 @@ export class MonitorSlot {
       if (this.status !== 'playing') this.setStatus('playing');
     });
     this.pipeline.on('error', (err) => {
+      if (err.fatal) {
+        // A self-managed pipeline has exhausted its own recovery path. Marking
+        // the slot terminal also allows a later resume()/connect() to restart it.
+        this.started = false;
+        this.setStatus('error');
+      }
       this.emit('error', new Error(`[${err.code}] ${err.message}`));
     });
     this.pipeline.on('playing', () => {

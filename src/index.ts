@@ -11,7 +11,7 @@
  * 渲染管线:
  *   - createRenderPipeline({backend, target, slotId})
  *   - 自动选择:autoChoose({...})
- *   - 后端类型:RenderBackend = 'mse' | 'wasm-ffmpeg' | 'webcodecs-hw' | 'webcodecs-sw'
+ *   - 后端类型:RenderBackend = 'mse' | 'webrtc' | 'wasm-ffmpeg' | 'webcodecs-hw' | 'webcodecs-sw'
  */
 
 export { MonitorWall } from './core/MonitorWall';
@@ -35,6 +35,7 @@ export {
   autoChoose,
   isCodecSupportedByMSE,
 } from './renderer/RendererPipelineFactory';
+export { supportsWebRtcHevc } from './renderer/WebRtcRendererPipeline';
 
 // ---------- Decoder backend ----------
 export type {

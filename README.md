@@ -64,6 +64,21 @@ const canvas = MonitorWall.bindCanvasChannel(canvasEl, source, {
   decoderBackend: 'wasm-ffmpeg',
 });
 
+// ZLMediaKit WebRTC H.265 with explicit WS-FLV/MSE fallback
+const lowLatencySource: SourceOptions = {
+  protocol: 'webrtc',
+  signaling: 'zlm-sdk',
+  preferredCodec: 'h265',
+  iceDisconnectGraceMs: 5000,
+  maxIceRestartAttempts: 2,
+  url: 'webrtc://zlm.example.com/index/api/webrtc?app=live&stream=cam01&type=play',
+  fallback: {
+    protocol: 'ws-flv',
+    url: 'wss://zlm.example.com/live/cam01.flv',
+  },
+};
+MonitorWall.bindVideoChannel(videoEl, lowLatencySource, { slotId: 'cam01' });
+
 MonitorWall.connect();        // start every bound slot
 MonitorWall.pause();          // close transports but keep the renderer
 MonitorWall.resume();
@@ -92,6 +107,7 @@ slot.on('stats', (stats) => console.log(stats));
 | `decoderBackend`     | When to use                                                                                | Render target                       |
 | -------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------- |
 | `'mse'`              | Live ws-flv / http-flv streams where the browser can do the heavy lifting natively.        | `HTMLVideoElement` (required)       |
+| `'webrtc'`           | ZLMediaKit WebRTC native MediaStream; H.265 may explicitly fall back to WS-FLV/MSE.       | `HTMLVideoElement` (required)       |
 | `'webcodecs-hw'`     | Default when you need precise frame control on Chromium/Firefox with hardware decoder.     | `HTMLCanvasElement` (or `<video>`)  |
 | `'webcodecs-sw'`     | Forces software decode through `VideoDecoder` (driver-dependent fallback).                 | `HTMLCanvasElement` (or `<video>`)  |
 | `'wasm-ffmpeg'`      | Last-resort software fallback. Requires `decoderUrl`/`wasmUrl` assets.                     | `HTMLCanvasElement`                 |
@@ -123,7 +139,7 @@ const pipeline = createRenderPipeline({
 - [x] MonitorWall lifecycle API (`bindVideoChannel`, `bindCanvasChannel`, `pause`, `resume`, `clear`)
 - [x] NPM package build (`dist/index.js` + `dist/index.cjs` + `dist/types/index.d.ts`)
 - [ ] HLS / HTTP-FLV / WebTransport transports
-- [ ] WebRTC transport (placeholder shipped; signaling + SDP/ICE pending)
+- [x] ZLMediaKit WebRTC H.264/H.265 native playback with explicit WS-FLV/MSE fallback
 - [ ] Audio decode / playback
 - [ ] Audio/video synchronization
 

@@ -15,6 +15,7 @@ import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shar
 
 export type RenderBackend =
   | 'mse'
+  | 'webrtc'
   | 'wasm-ffmpeg'
   | 'webcodecs-hw'
   | 'webcodecs-sw';
@@ -37,6 +38,8 @@ export interface RenderPipelineStats {
 
 export interface RenderPipelineEvents {
   configured: { backend: RenderBackend };
+  /** A self-managed pipeline selected a lower-compatibility fallback backend. */
+  fallback: { from: RenderBackend; to: RenderBackend; code: string; message: string };
   frame: { pts: number; duration: number };
   buffering: void;
   playing: void;

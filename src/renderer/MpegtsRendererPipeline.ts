@@ -153,8 +153,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       stashInitialSize: 256,        // KB
       isLive: true,
       liveBufferLatencyChasing: true,
-      liveBufferLatencyMinRemain: 0.3,
-      liveBufferLatencyMaxLatency: 1.5,
+      liveBufferLatencyMinRemain: 0.1,
+      liveBufferLatencyMaxLatency: 0.5,
       // H.265 + MSE 在某些浏览器上 MSE 不收,先试一次;不行再走 WebCodecs/WASM。
       autoCleanupSourceBuffer: true,
       autoCleanupMaxBackwardDuration: 30,

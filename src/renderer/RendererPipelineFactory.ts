@@ -21,6 +21,8 @@ import mpegts from 'mpegts.js';
 import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
 import { WasmRendererPipeline } from './WasmRendererPipeline';
 import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
+import { WebRtcRendererPipeline } from './WebRtcRendererPipeline';
+import type { SourceOptions } from '../shared/protocol';
 import { type RenderBackend, type RenderPipeline, type RenderTarget } from './types';
 
 export interface CreatePipelineOptions {
@@ -32,9 +34,13 @@ export interface CreatePipelineOptions {
   decoderMode?: DecoderMode;
   /** WebCodecs 专用:把 VideoFrame 转给 <video>(jessibuca wcsUseVideoRender) */
   useVideoRender?: boolean;
+  source?: SourceOptions;
 }
 
 export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipeline {
+  if (opts.source?.protocol === 'webrtc') {
+    return new WebRtcRendererPipeline();
+  }
   if (opts.backend === 'auto') {
     return autoChoose(opts);
   }
@@ -47,6 +53,8 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
   switch (backend) {
     case 'mse':
       return new MpegtsRendererPipeline();
+    case 'webrtc':
+      return new WebRtcRendererPipeline();
     case 'wasm-ffmpeg':
       return new WasmRendererPipeline(slotId, assets);
     case 'webcodecs-hw':
@@ -68,6 +76,7 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
  * 自动选择后端:仅依据当前环境,不需要 codec config(配置会在 feedVideoConfig 时到达)。
  */
 export function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
+  if (opts.source?.protocol === 'webrtc') return new WebRtcRendererPipeline();
   // 1. MSE:仅在 target 是 video 时候选,且环境支持 MediaSource + mpegts.js
   if (opts.target.kind === 'video' && typeof MediaSource !== 'undefined') {
     if (canMpegtsRun()) {

@@ -1,8 +1,8 @@
 /**
- * hq-video-player demo: 32 路 MSE 视频墙压力测试。
+ * hq-video-player demo: MSE / ZLM WebRTC 视频墙压力测试。
  *
  * 主题:验证 mpegts.js + MediaSource 在 N 路并行播放下的实际表现。
- * - 默认 32 路,8×4 网格,每路都是 bindVideoChannel + decoderBackend='mse'。
+ * - 默认 32 路,8×4 网格;支持 mpegts.js/MSE 与 ZLM WebRTC。
  * - 每路直接接同一个 FLV URL ⇒ mpegts.js 自己开 WebSocket,所以 32 路 = 32 条 ws-flv 连接
  *   (这是 MSE 路径独有的成本;WebCodecs 走共享 transport.worker,只有一条 ws)。
  * - 通过 video.requestVideoFrameCallback 计每路 decoded fps;PerformanceObserver 数 long-task;
@@ -24,7 +24,8 @@ import './ui/styles/wall.css';
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/34020000001320000001_34020000001320000010.live.flv?originTypeStr=rtp_push&videoCodec=H264';
+const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/34020000001320000001_34020000001320000010.live.flv?originTypeStr=rtp_push&videoCodec=H265';
+const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=34020000001320000001_34020000001320000010&type=play&originTypeStr=rtp_push&videoCodec=H264';
 
 // 网格规格
 type LayoutSpec = { cols: number; rows: number; count: number; label: string };
@@ -41,7 +42,7 @@ let currentLayout: LayoutSpec = LAYOUTS[1]!;
 app.innerHTML = `
   <header class="topbar">
     <span class="brand">HQ Monitor Wall</span>
-    <span class="subtitle">32ch MSE 压力测试 · mpegts.js + MediaSource · 观察 main-thread / heap / 帧率</span>
+    <span class="subtitle" id="mode-subtitle">32ch MSE 压力测试 · mpegts.js + MediaSource · 观察 main-thread / heap / 帧率</span>
   </header>
   <main class="stage stress-stage">
     <div class="viewport stress-viewport" id="wall">
@@ -49,16 +50,37 @@ app.innerHTML = `
     </div>
     <aside class="panel stress-panel">
       <div class="row">
-        <label for="url">FLV URL (所有通道复用)</label>
+        <label for="url">WS-FLV URL (MSE 或 H.265 回退源，所有通道复用)</label>
         <input id="url" type="text" value="${DEFAULT_URL}" />
       </div>
       <div class="row">
-        <label for="protocol">协议 (仅 mpegts.js 支持的子集)</label>
+        <label for="protocol">播放协议</label>
         <select id="protocol">
           <option value="ws-flv" selected>ws-flv</option>
           <option value="http-flv">http-flv</option>
           <option value="https-flv">https-flv</option>
+          <option value="webrtc">ZLM WebRTC</option>
         </select>
+      </div>
+      <div id="webrtc-options" hidden>
+        <div class="row">
+          <label for="webrtc-url">ZLM WebRTC SDP URL</label>
+          <input id="webrtc-url" type="text" value="${DEFAULT_ZLM_WEBRTC_URL}" />
+        </div>
+        <div class="row">
+          <label for="webrtc-signaling">信令格式</label>
+          <select id="webrtc-signaling">
+            <option value="zlm-sdk" selected>ZLM SDK: /index/api/webrtc</option>
+            <option value="whep">WHEP: /index/api/whep</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="webrtc-codec">优先视频编码</label>
+          <select id="webrtc-codec">
+            <option value="h264" selected>H.264 (标准 ZLM WebRTC)</option>
+            <option value="h265">H.265 / HEVC (失败回退 WS-FLV/MSE)</option>
+          </select>
+        </div>
       </div>
       <div class="row">
         <label for="layout">网格规模</label>
@@ -94,7 +116,7 @@ app.innerHTML = `
       <div class="kv"><span>长任务 (longtask) 累计</span><b id="m-longtasks">0</b></div>
       <div class="kv"><span>长任务最坏一次</span><b id="m-longtask-worst">0 ms</b></div>
       <div class="kv"><span>JS heap used</span><b id="m-heap">— MB</b></div>
-      <div class="kv"><span>ws 连接数 (估计)</span><b id="m-ws-count">—</b></div>
+      <div class="kv"><span id="m-connection-label">ws 连接数 (估计)</span><b id="m-ws-count">—</b></div>
 
       <hr class="sep" />
 
@@ -192,6 +214,10 @@ document.head.appendChild(style);
 
 const urlInput = document.getElementById('url') as HTMLInputElement;
 const protocolSelect = document.getElementById('protocol') as HTMLSelectElement;
+const webRtcOptions = document.getElementById('webrtc-options') as HTMLDivElement;
+const webRtcUrlInput = document.getElementById('webrtc-url') as HTMLInputElement;
+const webRtcSignalingSelect = document.getElementById('webrtc-signaling') as HTMLSelectElement;
+const webRtcCodecSelect = document.getElementById('webrtc-codec') as HTMLSelectElement;
 const layoutSelect = document.getElementById('layout') as HTMLSelectElement;
 const staggerSelect = document.getElementById('stagger') as HTMLSelectElement;
 const connectBtn = document.getElementById('connect') as HTMLButtonElement;
@@ -210,12 +236,15 @@ const mLongTasks = document.getElementById('m-longtasks') as HTMLElement;
 const mLongTaskWorst = document.getElementById('m-longtask-worst') as HTMLElement;
 const mHeap = document.getElementById('m-heap') as HTMLElement;
 const mWsCount = document.getElementById('m-ws-count') as HTMLElement;
+const mConnectionLabel = document.getElementById('m-connection-label') as HTMLElement;
+const modeSubtitle = document.getElementById('mode-subtitle') as HTMLElement;
 
 // ---------- 全局状态 ----------
 
 interface SlotMeter {
   index: number;
   video: HTMLVideoElement;
+  tag: HTMLElement;
   liveLabel: HTMLElement;
   statusLabel: HTMLElement;
   fpsEl: HTMLElement;
@@ -243,6 +272,19 @@ let stopped = false;
 
 MonitorWall.configure({ capacity: 96, decoderBackend: 'mse', decoderMode: 'auto', fitMode: 'contain', autoStart: false });
 
+function isWebRtcMode(): boolean {
+  return protocolSelect.value === 'webrtc';
+}
+
+function updateProtocolUi(): void {
+  const webRtc = isWebRtcMode();
+  webRtcOptions.hidden = !webRtc;
+  mConnectionLabel.textContent = webRtc ? 'PeerConnection 数 (估计)' : 'ws 连接数 (估计)';
+  modeSubtitle.textContent = webRtc
+    ? 'ZLM WebRTC 压力测试 · H.265 失败时自动回退 WS-FLV + MSE'
+    : 'MSE 压力测试 · mpegts.js + MediaSource · 观察 main-thread / heap / 帧率';
+}
+
 // ---------- grid 构建 ----------
 
 function rebuildGrid(): void {
@@ -258,7 +300,7 @@ function rebuildGrid(): void {
     slot.dataset.index = String(i);
     const tag = document.createElement('div');
     tag.className = 'stress-slot__tag';
-    tag.textContent = `#${i.toString().padStart(2, '0')} mse`;
+    tag.textContent = `#${i.toString().padStart(2, '0')} ${isWebRtcMode() ? 'webrtc' : 'mse'}`;
     slot.appendChild(tag);
 
     const video = document.createElement('video');
@@ -278,6 +320,7 @@ function rebuildGrid(): void {
     meters.push({
       index: i,
       video,
+      tag,
       liveLabel: live,
       statusLabel: live.querySelector('.status') as HTMLElement,
       fpsEl: live.querySelector('.fps') as HTMLElement,
@@ -313,6 +356,24 @@ function attachRvfc(meter: SlotMeter): void {
 // ---------- 通道连接 ----------
 
 function buildSource(): SourceOptions {
+  if (isWebRtcMode()) {
+    const preferredCodec = webRtcCodecSelect.value as 'h264' | 'h265';
+    return {
+      protocol: 'webrtc',
+      url: webRtcUrlInput.value.trim() || DEFAULT_ZLM_WEBRTC_URL,
+      signaling: webRtcSignalingSelect.value as 'zlm-sdk' | 'whep',
+      preferredCodec,
+      receiveAudio: false,
+      autoReconnect: true,
+      maxReconnectAttempts: 5,
+      reconnectDelayMs: 2000,
+      firstFrameTimeoutMs: 8000,
+      // H.265 WebRTC 不可用时，使用调用方明确提供的 WS-FLV/MSE 回退源。
+      fallback: preferredCodec === 'h265'
+        ? { protocol: 'ws-flv', url: urlInput.value.trim() || DEFAULT_URL }
+        : undefined,
+    };
+  }
   return {
     protocol: protocolSelect.value as SourceOptions['protocol'],
     url: urlInput.value.trim() || DEFAULT_URL,
@@ -326,7 +387,7 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
   if (meter.cancelRvfc !== undefined) meter.cancelRvfc = false;
   const slot = MonitorWall.bindVideoChannel(meter.video, source, {
     slotId: `s-${meter.index}`,
-    decoderBackend: 'mse',
+    decoderBackend: source.protocol === 'webrtc' ? 'webrtc' : 'mse',
     decoderMode: 'auto',
     fitMode: 'contain',
   });
@@ -335,6 +396,14 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
   meter.lastSnapshotAt = performance.now();
   meter.lastSnapshotFrames = 0;
   attachRvfc(meter);
+
+  slot.getPipeline().on('configured', ({ backend }) => {
+    meter.tag.textContent = `#${meter.index.toString().padStart(2, '0')} ${backend}`;
+  });
+  slot.getPipeline().on('fallback', ({ from, to, code, message }) => {
+    // 多格 H.265 同时回退时避免日志被相同信息淹没；每格标签仍会显示实际后端。
+    if (meter.index === 0) log('info', `H.265 ${from} 已回退 ${to}: ${code} (${message})`);
+  });
 
   slot.on('status', (status) => {
     const parent = meter.video.parentElement as HTMLElement | null;
@@ -347,8 +416,7 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     log('error', `[s-${meter.index}] ${err.message || String(err)}`);
   });
 
-  // 立即启动;start() 内部会调 pipeline.load(source) 打开 ws。
-  // 因此放在 stagger 循环里就可以真正分时开 32 条 ws。
+  // 立即启动;自管理管线会在 start() 内调用 pipeline.load(source)。
   slot.start();
 }
 
@@ -390,7 +458,10 @@ function connectAll(): void {
     if (i >= meters.length) {
       // 全部 bind + start 完成(每路 connectOne 已经调用 slot.start())
       connectionInProgress = false;
-      log('info', `${meters.length} 路 MSE 通道已启动 (decoderBackend=mse)`);
+      const backend = source.protocol === 'webrtc'
+        ? `WebRTC (${source.preferredCodec === 'h265' ? 'H.265 自动 MSE 回退' : 'H.264'})`
+        : 'MSE';
+      log('info', `${meters.length} 路 ${backend} 通道已启动`);
       return;
     }
     // meters[i] 在 i < meters.length 时一定存在(loop guard)
@@ -549,7 +620,8 @@ function log(level: 'info' | 'error', message: string): void {
 
 connectBtn.addEventListener('click', () => {
   if (currentLayout.count > 32) {
-    log('error', `当前布局 ${currentLayout.label} 已经超过 32 路,MSE 路径 32 路就接近大多数浏览器上限;请确认 URL 稳定与带宽充足`);
+    const mode = isWebRtcMode() ? 'WebRTC' : 'MSE';
+    log('error', `当前布局 ${currentLayout.label} 超过 32 路;${mode} 多路播放会显著增加网络、解码与浏览器资源压力，请确认带宽和服务端容量`);
   }
   connectAll();
 });
@@ -565,19 +637,35 @@ layoutSelect.addEventListener('change', () => {
 });
 
 protocolSelect.addEventListener('change', () => {
-  log('info', `协议切换为 ${protocolSelect.value};需 Disconnect → Connect 生效`);
+  updateProtocolUi();
+  MonitorWall.clear();
+  rebuildGrid();
+  log('info', `协议切换为 ${protocolSelect.value};已清空现有连接，请重新 Connect All`);
 });
 
 urlInput.addEventListener('change', () => {
-  log('info', `URL 已修改;需 Disconnect → Connect 生效`);
+  log('info', 'WS-FLV URL 已修改;需 Disconnect → Connect 生效');
+});
+
+webRtcUrlInput.addEventListener('change', () => {
+  log('info', 'ZLM WebRTC SDP URL 已修改;需 Disconnect → Connect 生效');
+});
+
+webRtcSignalingSelect.addEventListener('change', () => {
+  log('info', `WebRTC 信令切换为 ${webRtcSignalingSelect.value};需 Disconnect → Connect 生效`);
+});
+
+webRtcCodecSelect.addEventListener('change', () => {
+  log('info', `WebRTC 优先编码切换为 ${webRtcCodecSelect.value};需 Disconnect → Connect 生效`);
 });
 
 // 初始化
+updateProtocolUi();
 rebuildGrid();
 log('info', `就绪 ${currentLayout.label}·${protocolSelect.value}·点击 Connect All 启动`);
-log('info', '提示:ws 连接数 ≈ playing + buffering,MSE 路径每路一条 ws-flv,带宽是首要瓶颈');
+log('info', '提示:MSE 每路一条 ws-flv；WebRTC 每路一个 PeerConnection，带宽、解码和服务端容量都是首要瓶颈');
 
-// mpegts.js / MSE 不支持的协议,启动时由 mpegts.js 抛错;这里只是文案提示
+// MSE 模式的环境预检；WebRTC 模式需要 HTTPS/localhost 与 RTCPeerConnection。
 if (!(window as { hasMse?: boolean }).hasMse && typeof MediaSource === 'undefined') {
-  log('error', '当前环境不支持 MediaSource,MSE 后端无法工作');
+  log('error', '当前环境不支持 MediaSource，WS-FLV/MSE 播放与 H.265 回退不可用');
 }
