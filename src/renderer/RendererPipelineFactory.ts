@@ -52,9 +52,9 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
   const assets = opts.assets ?? {};
   switch (backend) {
     case 'mse':
-      return new MpegtsRendererPipeline();
+      return new MpegtsRendererPipeline({ slotId });
     case 'webrtc':
-      return new WebRtcRendererPipeline();
+      return new WebRtcRendererPipeline({ slotId });
     case 'wasm-ffmpeg':
       return new WasmRendererPipeline(slotId, assets);
     case 'webcodecs-hw':

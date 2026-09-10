@@ -25,6 +25,7 @@ export class WebRtcTransport extends TypedEmitter<ITransportEvents> implements I
   readonly type = 'webrtc' as const;
   readonly latencyHint = 'low' as const;
   readonly url: string;
+  readonly slotId: string;
 
   private readonly opts: SourceOptions;
   private closedByUser = false;
@@ -36,9 +37,10 @@ export class WebRtcTransport extends TypedEmitter<ITransportEvents> implements I
     bitrateBps: 0,
   };
 
-  constructor(url: string, opts: SourceOptions) {
+  constructor(url: string, slotId: string, opts: SourceOptions) {
     super();
     this.url = url;
+    this.slotId = slotId;
     this.opts = opts;
     void this.opts; // 占位:实现阶段使用,目前仅做 url 透传
   }
@@ -62,7 +64,11 @@ export class WebRtcTransport extends TypedEmitter<ITransportEvents> implements I
       'Use ws-flv / http-flv / ws-h264 / ws-h265 for now.';
     // 让上层重连逻辑感知到失败,而非静默挂起。
     queueMicrotask(() => {
-      this.emit('error', new Error(message));
+      this.emit('error', {
+        code: 'WEBRTC_UNSUPPORTED' as never,
+        message,
+        detail: { url: this.url },
+      });
       this.emit('close', { reason: 'webrtc-not-implemented' });
     });
     throw new Error(message);

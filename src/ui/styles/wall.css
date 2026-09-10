@@ -227,3 +227,28 @@ button:hover {
   white-space: pre-wrap;
 }
 
+/* ----- stress test states (32/64 cells) ----- */
+
+.stress-slot[data-status="reconnecting"] { border-color: #6b5218; animation: stress-pulse 1.4s ease-in-out infinite; }
+.stress-slot[data-status="frozen"] { border-color: #6b5218; }
+.stress-slot[data-status="connecting"] { border-color: #2c5d44; }
+.stress-slot__tag::after {
+  content: attr(data-code);
+  display: none;
+  margin-left: 6px;
+  padding: 0 4px;
+  background: rgba(232, 79, 79, 0.18);
+  color: #ffb1b1;
+  border-radius: 2px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+.stress-slot[data-code] .stress-slot__tag::after {
+  display: inline-block;
+}
+@keyframes stress-pulse {
+  0%, 100% { border-color: #6b5218; }
+  50% { border-color: #b58a3a; }
+}
+

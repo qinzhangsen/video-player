@@ -14,10 +14,10 @@
  *   - 协议:ws-flv / http-flv / https-flv(mpegts.js 支持的子集,其他协议会报错)
  *   - URL:同一来源默认给所有通道复用(mpegts.js 内部按 URL 缓存)
  *   - 启动:步进模式(每 250 ms 启动 8 路),便于看负载曲线上升
- *   - 暂停/恢复:MonitorWall.pause / connect
+ *   - 暂停/恢复:hqVideoPlayer.pause / connect
  */
 
-import { MonitorWall } from '@core/MonitorWall';
+import { hqVideoPlayer } from '@core/hqVideoPlayer';
 import type { SourceOptions } from '@shared/protocol';
 import './ui/styles/wall.css';
 
@@ -190,9 +190,16 @@ style.textContent = `
   .stress-slot__live .err { color: #ff7e7e; }
   .stress-slot[data-status="playing"] { border-color: #2c5d44; }
   .stress-slot[data-status="buffering"] { border-color: #6b5218; }
+  .stress-slot[data-status="reconnecting"] { border-color: #6b5218; animation: stress-pulse 1.4s ease-in-out infinite; }
+  .stress-slot[data-status="frozen"] { border-color: #6b5218; }
+  .stress-slot[data-status="connecting"] { border-color: #2c5d44; }
   .stress-slot[data-status="error"],
   .stress-slot[data-status="no-signal"] { border-color: #5a2a2a; }
   .stress-slot[data-status="paused"] { border-color: #2a3a4a; }
+  @keyframes stress-pulse {
+    0%, 100% { border-color: #6b5218; }
+    50% { border-color: #b58a3a; }
+  }
   .kv {
     display: flex;
     justify-content: space-between;
@@ -255,7 +262,7 @@ interface SlotMeter {
   started: boolean;
   /** 取消 rvfc self-rearm (内部挂载,避免 TS private field 与 codegen 冲突) */
   cancelRvfc: boolean;
-  slot: ReturnType<typeof MonitorWall.bindVideoChannel> | null;
+  slot: ReturnType<typeof hqVideoPlayer.bindVideoChannel> | null;
 }
 
 let meters: SlotMeter[] = [];
@@ -270,7 +277,7 @@ let fpsHistory: { t: number; fps: number }[] = [];
 let connectionInProgress = false;
 let stopped = false;
 
-MonitorWall.configure({ capacity: 96, decoderBackend: 'mse', decoderMode: 'auto', fitMode: 'contain', autoStart: false });
+hqVideoPlayer.configure({ decoderBackend: 'mse', decoderMode: 'auto', fitMode: 'contain', autoStart: false });
 
 function isWebRtcMode(): boolean {
   return protocolSelect.value === 'webrtc';
@@ -385,7 +392,7 @@ function buildSource(): SourceOptions {
 
 function connectOne(meter: SlotMeter, source: SourceOptions): void {
   if (meter.cancelRvfc !== undefined) meter.cancelRvfc = false;
-  const slot = MonitorWall.bindVideoChannel(meter.video, source, {
+  const slot = hqVideoPlayer.bindVideoChannel(meter.video, source, {
     slotId: `s-${meter.index}`,
     decoderBackend: source.protocol === 'webrtc' ? 'webrtc' : 'mse',
     decoderMode: 'auto',
@@ -410,14 +417,35 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     if (parent) parent.dataset.status = String(status);
     meter.statusLabel.textContent = String(status);
     meter.statusLabel.className = `status ${statusColorClass(status)}`;
+    // 命中 playing 时清掉之前的角标
+    if (status === 'playing') parent?.removeAttribute('data-code');
+  });
+
+  slot.on('stats', (stats) => {
+    const parent = meter.video.parentElement as HTMLElement | null;
+    if (!parent) return;
+    if (stats.lastError && stats.lastError.code && stats.status !== 'playing') {
+      parent.dataset.code = stats.lastError.code;
+    } else if (stats.status === 'playing') {
+      parent.removeAttribute('data-code');
+    }
   });
 
   slot.on('error', (err) => {
+    const code = extractErrorCode(err.message);
+    const parent = meter.video.parentElement as HTMLElement | null;
+    if (code && parent) parent.dataset.code = code;
     log('error', `[s-${meter.index}] ${err.message || String(err)}`);
   });
 
   // 立即启动;自管理管线会在 start() 内调用 pipeline.load(source)。
   slot.start();
+}
+
+/** Parse "[CODE] rest" shape produced by MonitorSlot's error wrapping. */
+function extractErrorCode(message: string): string | null {
+  const match = /^\[([A-Z_0-9]+)\]/.exec(message);
+  return match?.[1] ?? null;
 }
 
 function statusColorClass(status: string): string {
@@ -430,7 +458,7 @@ function statusColorClass(status: string): string {
 function connectAll(): void {
   if (connectionInProgress) return;
   if (meters.length === 0 || meters.length !== currentLayout.count) rebuildGrid();
-  if (MonitorWall.getSlotIds().length > 0) MonitorWall.clear();
+  if (hqVideoPlayer.getSlotIds().length > 0) hqVideoPlayer.clear();
   rebuildGrid();
 
   // 重置全局计数器
@@ -489,7 +517,7 @@ function disconnectAll(): void {
     meter.cancelRvfc = true;
     meter.rvfcHandle = null;
   }
-  MonitorWall.clear();
+  hqVideoPlayer.clear();
   log('info', '已清空全部通道');
 }
 
@@ -631,14 +659,14 @@ layoutSelect.addEventListener('change', () => {
   const idx = Number(layoutSelect.value);
   const next = LAYOUTS[idx];
   if (next) currentLayout = next;
-  MonitorWall.clear();
+  hqVideoPlayer.clear();
   rebuildGrid();
   log('info', `网格已切换为 ${currentLayout.label}`);
 });
 
 protocolSelect.addEventListener('change', () => {
   updateProtocolUi();
-  MonitorWall.clear();
+  hqVideoPlayer.clear();
   rebuildGrid();
   log('info', `协议切换为 ${protocolSelect.value};已清空现有连接，请重新 Connect All`);
 });

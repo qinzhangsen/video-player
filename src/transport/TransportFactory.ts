@@ -19,14 +19,19 @@ import { WebRtcTransport } from './webrtc/WebRtcTransport';
 import type { SourceOptions, SourceProtocol } from '../shared/protocol';
 
 export class TransportFactory {
-  static create(opts: SourceOptions): ITransport {
+  /**
+   * @param slotId Stable per-slot identifier. Used by transports to derive
+   *               deterministic reconnect jitter so 32 channels don't
+   *               reconnect in lock-step after a server hiccup.
+   */
+  static create(opts: SourceOptions, slotId: string): ITransport {
     switch (opts.protocol) {
       case 'ws-flv':
       case 'ws-h264':
       case 'ws-h265':
-        return new WebSocketFlvTransport(opts.url, opts);
+        return new WebSocketFlvTransport(opts.url, slotId, opts);
       case 'webrtc':
-        return new WebRtcTransport(opts.url, opts);
+        return new WebRtcTransport(opts.url, slotId, opts);
       case 'http-flv':
       case 'hls':
       case 'webtransport':

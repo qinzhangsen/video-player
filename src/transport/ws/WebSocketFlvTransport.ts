@@ -1,8 +1,10 @@
 // WS-FLV 传输实现：处理连接、二进制数据接收、重连和传输统计。
 import type { SourceOptions } from '../../shared/protocol';
-import type { ITransport, ITransportEvents } from '../ITransport';
+import type { ITransport, ITransportEvents, TransportErrorPayload } from '../ITransport';
 import { TypedEmitter } from '../ITransport';
 import type { TransportStats } from '../../shared/stats';
+import { ErrorCode } from '../../shared/error-code';
+import { slotIdJitterMs } from '../../shared/jitter';
 
 export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implements ITransport {
   readonly type = 'ws-flv' as const;
@@ -10,6 +12,8 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
 
   // WebSocket 使用 arraybuffer 接收，避免 Blob 转换带来的额外延迟和内存拷贝。
   readonly url: string;
+  /** Stable slot identifier; drives deterministic reconnect jitter. */
+  readonly slotId: string;
 
   private ws: WebSocket | null = null;
   private opts: Required<Pick<SourceOptions, 'autoReconnect' | 'maxReconnectAttempts' | 'reconnectDelayMs'>>;
@@ -28,20 +32,25 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closedByUser = false;
   private openResolve: (() => void) | null = null;
-  private openReject: ((err: Error) => void) | null = null;
+  private openReject: ((err: TransportErrorPayload) => void) | null = null;
 
   // bitrate smoothing
   private lastBytesSampleAt = 0;
   private lastBytesSample = 0;
 
-  constructor(url: string, opts: SourceOptions) {
+  /** Maximum per-slot reconnect jitter (ms). Each slot gets a stable hash-derived offset. */
+  private readonly jitterMaxMs: number;
+
+  constructor(url: string, slotId: string, opts: SourceOptions) {
     super();
     this.url = url;
+    this.slotId = slotId;
     this.opts = {
       autoReconnect: opts.autoReconnect ?? true,
       maxReconnectAttempts: opts.maxReconnectAttempts ?? 5,
       reconnectDelayMs: opts.reconnectDelayMs ?? 2000,
     };
+    this.jitterMaxMs = 500;
   }
 
   connect(): Promise<void> {
@@ -50,7 +59,16 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
       this.openResolve = resolve;
       this.openReject = reject;
 
-      const ws = new WebSocket(this.url);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(this.url);
+      } catch (err) {
+        const payload = this.makeError(ErrorCode.WS_FLV_HANDSHAKE_FAILED,
+          `Failed to construct WebSocket for ${this.url}`, err);
+        this.emit('error', payload);
+        reject(payload);
+        return;
+      }
       ws.binaryType = 'arraybuffer';
       this.ws = ws;
 
@@ -72,9 +90,13 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
       };
 
       ws.onerror = () => {
-        const err = new Error(`WebSocket error: ${this.url}`);
-        this.emit('error', err);
-        this.openReject?.(err);
+        // The `error` event precedes `close` with no useful detail. Surface a
+        // generic connect failure here; the eventual `close` event will
+        // decide between `reconnecting` and `error` based on retry budget.
+        const payload = this.makeError(ErrorCode.WS_FLV_CONNECT_FAILED,
+          `WebSocket error: ${this.url}`, { url: this.url });
+        this.emit('error', payload);
+        this.openReject?.(payload);
         this.openReject = null;
         this.openResolve = null;
       };
@@ -84,7 +106,7 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
         this.emit('close', { reason });
         this.ws = null;
         if (!this.closedByUser && this.opts.autoReconnect) {
-          this.scheduleReconnect(reason);
+          this.scheduleReconnect(e.code, reason);
         }
       };
     });
@@ -126,17 +148,30 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
     }
   }
 
-  private scheduleReconnect(reason: string): void {
+  private scheduleReconnect(closeCode: number, reason: string): void {
     if (this.reconnectAttempts >= this.opts.maxReconnectAttempts) {
-      this.emit('error', new Error(`Reconnect exhausted after ${this.reconnectAttempts} attempts: ${reason}`));
+      const payload = this.makeError(ErrorCode.WS_FLV_RECONNECT_EXHAUSTED,
+        `Reconnect exhausted after ${this.reconnectAttempts} attempts: ${reason}`,
+        { attempts: this.reconnectAttempts, closeCode });
+      this.emit('error', payload);
       return;
     }
-    const delay = this.opts.reconnectDelayMs * Math.pow(2, this.reconnectAttempts);
+    const baseDelay = this.opts.reconnectDelayMs * Math.pow(2, this.reconnectAttempts);
+    const jitter = slotIdJitterMs(this.slotId, this.jitterMaxMs);
+    const delay = baseDelay + jitter;
     this.reconnectAttempts++;
     this.stats.reconnectCount++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect().catch(() => { /* will retry via onclose */ });
     }, delay);
+  }
+
+  /**
+   * Build a structured transport error. We deliberately avoid throwing Error
+   * so the chain stays typed end-to-end.
+   */
+  private makeError(code: ErrorCode, message: string, detail?: unknown): TransportErrorPayload {
+    return { code, message, detail };
   }
 }

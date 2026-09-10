@@ -58,7 +58,7 @@
     <div class="demo-shell">
       <header class="demo-header">
         <h1>HQ Video Player dist demo</h1>
-        <p>One WebGL canvas + DOM overlays + MonitorWall lifecycle API</p>
+        <p>One WebGL canvas + DOM overlays + hqVideoPlayer lifecycle API</p>
       </header>
 
       <main class="demo-content">
@@ -119,13 +119,13 @@
             <div id="log" class="log" aria-live="polite"></div>
           </section>
 
-          <div class="code-note">The published package uses <code>new MonitorWall({ container })</code>. The wall creates its canvas and overlay layer, while the app owns the channel list and calls <code>bindChannels()</code> and <code>connect()</code>.</div>
+          <div class="code-note">The published package uses <code>new hqVideoPlayer({ container })</code>. The wall creates its canvas and overlay layer, while the app owns the channel list and calls <code>bindChannels()</code> and <code>connect()</code>.</div>
         </aside>
       </main>
     </div>
 
     <script type="module">
-      import { MonitorWall } from './dist/index.js';
+      import { hqVideoPlayer } from './dist/index.js';
 
       const $ = (id) => document.getElementById(id);
       const wallHost = $('wall-host');
@@ -205,7 +205,7 @@
         state.wall?.destroy();
         state.stats.clear();
         state.connected = false;
-        state.wall = new MonitorWall({
+        state.wall = new hqVideoPlayer({
           container: wallHost,
           capacity: 32,
           autoStart: false,
@@ -218,7 +218,7 @@
         state.wall.on('slotError', ({ slotId, error }) => writeLog('error', `${slotId}: ${error.message}`));
         renderMetrics();
         renderStats();
-        writeLog('info', 'MonitorWall created from dist/index.js');
+        writeLog('info', 'hqVideoPlayer created from dist/index.js');
       }
 
       function bindCurrentChannels() {

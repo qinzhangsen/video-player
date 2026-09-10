@@ -1,8 +1,44 @@
 {
   "name": "hq-video-player",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": false,
-  "description": "Multi-channel WS-FLV monitor wall with a shared WebGL renderer",
+  "description": "Multi-channel monitor-wall player with structured error codes, deterministic reconnect jitter and ZLMediaKit WebRTC + WS-FLV/MSE pipelines.",
+  "keywords": [
+    "video",
+    "monitor-wall",
+    "ws-flv",
+    "webrtc",
+    "zlm",
+    "zlmediakit",
+    "whep",
+    "h264",
+    "h265",
+    "hevc",
+    "mpegts",
+    "media-source",
+    "webcodecs",
+    "webgl",
+    "ffmpeg-wasm",
+    "low-latency",
+    "live",
+    "player",
+    "stress-test"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "hq-video-player contributors"
+  },
+  "homepage": "https://github.com/your-org/hq-video-player#readme",
+  "bugs": {
+    "url": "https://github.com/your-org/hq-video-player/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/your-org/hq-video-player.git"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/types/index.d.ts",
@@ -15,7 +51,12 @@
     "./style.css": "./dist/style.css"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "README.zh-CN.md",
+    "PUBLISHING.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "sideEffects": [
     "**/*.css"
@@ -27,10 +68,25 @@
     "build:lib": "vite build -c vite.lib.config.ts && npm run build:types",
     "build:types": "tsc -p tsconfig.lib.json",
     "build:package": "npm run build:lib",
+    "clean": "rimraf dist",
+    "prepublishOnly": "npm run lint && npm run typecheck && npm run build:package",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "publish:dry-run": "npm publish --dry-run --access public",
+    "publish:patch": "npm version patch && npm publish --access public",
+    "publish:minor": "npm version minor && npm publish --access public",
+    "publish:major": "npm version major && npm publish --access public",
+    "tag:beta": "npm publish --tag beta --access public"
+  },
+  "peerDependencies": {
+    "mpegts.js": "^1.8.2"
+  },
+  "peerDependenciesMeta": {
+    "mpegts.js": {
+      "optional": false
+    }
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -38,6 +94,7 @@
     "@types/node": "^20.11.0",
     "eslint": "^10.9.0",
     "globals": "^17.11.0",
+    "rimraf": "^5.0.5",
     "typescript": "^5.4.0",
     "typescript-eslint": "^8.67.0",
     "vite": "^5.2.0"

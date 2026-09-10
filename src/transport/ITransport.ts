@@ -1,6 +1,7 @@
 // 传输层统一接口，屏蔽 WebSocket、HTTP 等来源的差异。
 import type { TransportStats } from '@shared/stats';
 import type { SourceProtocol } from '@shared/protocol';
+import type { ErrorCode } from '@shared/error-code';
 
 /**
  * Minimal event-emitter surface used by transports.
@@ -11,10 +12,21 @@ import type { SourceProtocol } from '@shared/protocol';
  */
 type Listener<T> = (data: T) => void;
 
+/**
+ * Structured transport error. Callers can branch on `code` for alerting and
+ * recovery; `detail` carries protocol-specific context (HTTP status, ws close
+ * code, etc).
+ */
+export interface TransportErrorPayload {
+  code: ErrorCode;
+  message: string;
+  detail?: unknown;
+}
+
 export interface ITransportEvents {
   data: Uint8Array;
   stats: TransportStats;
-  error: Error;
+  error: TransportErrorPayload;
   open: void;
   close: { reason: string };
 }
@@ -23,6 +35,8 @@ export interface ITransport {
   readonly type: SourceProtocol;
   readonly latencyHint: 'ultra-low' | 'low' | 'normal';
   readonly url: string;
+  /** Stable slot identifier; used for deterministic reconnect jitter. */
+  readonly slotId: string;
 
   connect(): Promise<void>;
   close(reason?: string): Promise<void>;

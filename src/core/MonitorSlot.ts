@@ -6,6 +6,7 @@
  * - 删除独立的 DecoderWorkerClient:MSE 管线在内部跳过 DecoderWorker;
  *   WebCodecs / WASM 管线内部按需持有 DecoderWorkerClient。
  * - SlotOptions 新增 decoderBackend 字段,决定管线类型。
+ * - 订阅 pipeline 的 `state` 事件作为权威状态机;不再从 buffering/playing 手写推断。
  */
 
 import { TransportWorkerClient } from './TransportWorkerClient';
@@ -14,6 +15,7 @@ import type { RenderBackend, RenderPipeline, RenderTarget } from '../renderer/ty
 import type { SourceOptions, DecoderAssetOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import type { SlotStats } from '../shared/stats';
+import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
 import type { VideoFitMode } from './wall-types';
 import type { TransportWorkerHub } from './TransportWorkerHub';
 
@@ -163,27 +165,38 @@ export class MonitorSlot {
         queueDepth: this.stats.decoder?.queueDepth ?? 0,
       };
       this.emit('stats', this.stats);
-      this.setStatus('buffering');
     });
     this.pipeline.on('frame', ({ pts }) => {
       this.stats.lastFramePts = pts;
       this.stats.lastFrameAt = performance.now();
-      if (this.status !== 'playing') this.setStatus('playing');
+    });
+    this.pipeline.on('state', ({ status, error }) => {
+      // Authoritative state machine — pipelines own this, the slot reflects it.
+      this.setStatus(status, error);
     });
     this.pipeline.on('error', (err) => {
       if (err.fatal) {
         // A self-managed pipeline has exhausted its own recovery path. Marking
         // the slot terminal also allows a later resume()/connect() to restart it.
         this.started = false;
-        this.setStatus('error');
       }
-      this.emit('error', new Error(`[${err.code}] ${err.message}`));
+      const code = (err.code as ErrorCode) ?? ErrorCode.PIPELINE_DISPOSED;
+      this.stats.lastError = {
+        code,
+        severity: err.severity ?? classifyError(code),
+        message: err.message,
+        detail: err.detail,
+      };
+      this.emit('error', new Error(`[${code}] ${err.message}`));
+      this.emit('stats', this.stats);
     });
     this.pipeline.on('playing', () => {
-      if (this.status !== 'playing') this.setStatus('playing');
+      // No-op here; `state: playing` already drove setStatus via the state event.
+      // We keep this listener for backward compatibility with callers that may
+      // subscribe to `playing` directly (e.g. legacy dashboards).
     });
     this.pipeline.on('buffering', () => {
-      if (this.status === 'playing') this.setStatus('buffering');
+      // Same as above; status changes are surfaced via the `state` event.
     });
 
     if (this.autoStart) this.start();
@@ -254,14 +267,23 @@ export class MonitorSlot {
 
   // ---------- internals ----------
 
-  private setStatus(status: SlotStatus): void {
-    if (this.status === status) return;
+  private setStatus(status: SlotStatus, error?: PipelineError): void {
+    if (this.status === status && !error) return;
     this.status = status;
     this.stats.status = status;
+    if (error) {
+      this.stats.lastError = error;
+    } else if (status === 'playing' || status === 'buffering') {
+      // Successful transition clears the previous error so dashboards can
+      // distinguish historical vs active failures.
+      this.stats.lastError = undefined;
+    }
     this.updateHealth();
     this.emit('status', status);
     this.emit('stats', this.stats);
-    if (status === 'error' || status === 'paused' || status === 'no-signal') {
+    if (status === 'error' || status === 'paused' || status === 'no-signal'
+      || status === 'reconnecting' || status === 'frozen' || status === 'buffering'
+      || status === 'connecting' || status === 'idle') {
       this.pipeline.renderPlaceholder(status);
     }
   }

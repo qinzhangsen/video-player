@@ -6,7 +6,7 @@
  * - 整个传输(WebSocket 连接)也由 mpegts.js 内部管理,所以这个管线声明 ownsTransport = true,
  *   MonitorSlot 不会为它创建 TransportWorkerClient,直接调用 pipeline.load(source)。
  * - 我们只负责把 mpegts.js 的事件(MEDIA_INFO / ERROR / STATISTICS_INFO / RECOVERED_EARLY_EOF)
- *   翻译成 RenderPipeline 的统一事件接口。
+ *   翻译成 RenderPipeline 的统一事件接口,并通过 `state` 事件外露生命周期。
  *
  * mpegts.js 1.8.x 在 Chromium / Firefox 上原生支持 H.264 和 H.265(后者需要浏览器硬件支持,
  *   旧 Edge 或部分 Linux Chrome 可能不可用 —— isSupported() / getFeatureList() 会报告)。
@@ -22,18 +22,26 @@ import {
   type RenderPipeline,
   type RenderPipelineStats,
   type RenderTarget,
+  type RenderStatus,
   RenderPipelineEmitter,
 } from './types';
+import { ErrorCode, classifyError } from '../shared/error-code';
+import { slotIdJitterMs } from '../shared/jitter';
 
 interface PlaceholderConfig {
   fill: string;
+}
+
+/** Stable per-slot identifier; used by the connection watchdog for jittered retries. */
+export interface MpegtsRendererPipelineOptions {
+  slotId?: string;
 }
 
 export class MpegtsRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
   readonly backend = 'mse' as const;
 
   /**
-   * 关键字段:声明这条管线自己管理传输(WebSocket 握手、FLV 字节接收、fMP4 muxer、
+   * 关键字段:声明这条管线自己管理传输(WebSocket 握手、FLV 字节接收、fMP4 mux、
    * MediaSource 喂数据全部在 mpegts.js 内部完成)。MonitorSlot 会跳过 TransportWorkerClient
    * 的创建,直接调用 load(source) 即可。
    */
@@ -41,12 +49,15 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private player: mpegts.Player | null = null;
   private video: HTMLVideoElement | null = null;
+  private readonly slotId: string;
 
   private fitMode: 'contain' | 'stretch' = 'contain';
 
   private placeholder: PlaceholderConfig | null = null;
   private attached = false;
   private disposed = false;
+  private state: RenderStatus = 'idle';
+  private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
 
   private stats: RenderPipelineStats = {
     backend: 'mse',
@@ -61,6 +72,11 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   private lastDecodedFrames = 0;
   private lastDecodedAt = 0;
   private lastDropped = 0;
+
+  constructor(opts: MpegtsRendererPipelineOptions = {}) {
+    super();
+    this.slotId = opts.slotId ?? 'mse-unknown';
+  }
 
   // ---------- lifecycle ----------
 
@@ -78,6 +94,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.video.disablePictureInPicture = true;
     try { this.video.load(); } catch { /* ignore */ }
     this.attached = true;
+    this.setState('idle');
   }
 
   detach(): void {
@@ -96,6 +113,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearWatchdog();
     this.detach();
     this.removeAllListeners();
   }
@@ -107,34 +125,26 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   load(source: SourceOptions): void {
     if (this.disposed) return;
     if (!this.video) {
-      this.emit('error', {
-        code: 'MPEGTS_NOT_ATTACHED',
-        fatal: true,
-        message: 'load() called before attach()',
-      });
+      this.emitFatal(ErrorCode.TARGET_INVALID, 'load() called before attach()');
       return;
     }
 
     if (!mpegts.isSupported()) {
-      this.emit('error', {
-        code: 'MPEGTS_UNSUPPORTED',
-        fatal: true,
-        message: `mpegts.js is not supported in this browser (v${mpegts.version})`,
-      });
+      this.emitFatal(ErrorCode.MEDIA_SOURCE_UNSUPPORTED,
+        `mpegts.js is not supported in this browser (v${mpegts.version})`);
       return;
     }
 
     if (!isFlvLikeProtocol(source.protocol)) {
-      this.emit('error', {
-        code: 'MPEGTS_PROTOCOL_UNSUPPORTED',
-        fatal: true,
-        message: `MpegtsRendererPipeline only supports ws-flv / http-flv / https-flv, got ${source.protocol}`,
-      });
+      this.emitFatal(ErrorCode.PROTOCOL_UNSUPPORTED,
+        `MpegtsRendererPipeline only supports ws-flv / http-flv / https-flv, got ${source.protocol}`);
       return;
     }
 
     // 已经有一个 player 在跑,先清掉再开新的(replace 语义)。
     this.unload();
+
+    this.setState('connecting');
 
     const mediaDataSource: mpegts.MediaDataSource = {
       type: 'flv',
@@ -167,11 +177,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     try {
       player = mpegts.createPlayer(mediaDataSource, config);
     } catch (err) {
-      this.emit('error', {
-        code: 'MPEGTS_CREATE',
-        fatal: true,
-        message: err instanceof Error ? err.message : String(err),
-      });
+      this.emitFatal(ErrorCode.WS_FLV_HANDSHAKE_FAILED,
+        err instanceof Error ? err.message : String(err), err);
       return;
     }
 
@@ -180,6 +187,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       this.stats.rendered = true;
       this.emit('configured', { backend: this.backend });
       this.emit('playing', undefined);
+      this.setState('playing');
       // 顺手把 codec 信息打到日志,排查 H.265 不出图时方便定位
       const mi = mediaInfo as { mimeType?: string; duration?: number } | undefined;
       if (mi?.mimeType) {
@@ -192,23 +200,20 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       // errDetail ∈ ErrorDetails (NETWORK_TIMEOUT / MEDIA_FORMAT_ERROR / MEDIA_CODEC_UNSUPPORTED ...)
       // errInfo 含 { errCode, errMsg, url, ... }
       const info = (errInfo ?? {}) as { errCode?: number; errMsg?: string; url?: string };
-      this.emit('error', {
-        code: `MPEGTS_${errType}_${errDetail}`,
-        fatal: true,
-        message:
-          `errType=${errType} errDetail=${errDetail}` +
-          (info.errMsg ? ` errMsg="${info.errMsg}"` : '') +
-          (typeof info.errCode === 'number' ? ` errCode=${info.errCode}` : '') +
-          (info.url ? ` url=${info.url}` : ''),
-      });
+      const code = classifyMpegtsError(errType as string, errDetail as string, info.errCode);
+      const message =
+        `errType=${errType} errDetail=${errDetail}` +
+        (info.errMsg ? ` errMsg="${info.errMsg}"` : '') +
+        (typeof info.errCode === 'number' ? ` errCode=${info.errCode}` : '') +
+        (info.url ? ` url=${info.url}` : '');
+      this.emitStructured(code, message, info, classifyError(code) === 'fatal');
     });
     player.on(mpegts.Events.LOADING_COMPLETE, () => {
       // 直播流不应触发 LOADING_COMPLETE;若触发了说明服务端断流或 FLV 头标记结束。
-      this.emit('error', {
-        code: 'MPEGTS_EOF',
-        fatal: false,
-        message: 'FLV stream ended unexpectedly (LOADING_COMPLETE on a live stream)',
-      });
+      const code = ErrorCode.WS_FLV_EOF_UNEXPECTED;
+      this.emitStructured(code,
+        'FLV stream ended unexpectedly (LOADING_COMPLETE on a live stream)',
+        undefined, false);
     });
     player.on(mpegts.Events.RECOVERED_EARLY_EOF, () => {
       // mpegts.js 自行恢复了 early EOF,不需要外层介入。
@@ -220,11 +225,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     try {
       player.load();
     } catch (err) {
-      this.emit('error', {
-        code: 'MPEGTS_LOAD',
-        fatal: true,
-        message: err instanceof Error ? err.message : String(err),
-      });
+      this.emitFatal(ErrorCode.WS_FLV_HANDSHAKE_FAILED,
+        err instanceof Error ? err.message : String(err), err);
       return;
     }
     this.player = player;
@@ -239,6 +241,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     try { p.unload(); } catch { /* ignore */ }
     try { p.detachMediaElement(); } catch { /* ignore */ }
     try { p.destroy(); } catch { /* ignore */ }
+    this.clearWatchdog();
   }
 
   // ---------- input (no-op for self-managed pipelines) ----------
@@ -263,7 +266,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.applyObjectFit();
   }
 
-  renderPlaceholder(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): void {
+  renderPlaceholder(status: RenderStatus): void {
     if (!this.video) return;
     const fill = placeholderColor(status);
     if (this.placeholder?.fill === fill) return;
@@ -320,19 +323,108 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       this.lastDropped = dropped;
     }
   }
+
+  /**
+   * Authoritative state emission. Routes through `state` (new) and the legacy
+   * `buffering` / `playing` channels so existing UI keeps working.
+   */
+  private setState(next: RenderStatus, error?: import('../shared/error-code').PipelineError): void {
+    if (this.state === next && !error) return;
+    this.state = next;
+    this.emit('state', { status: next, error });
+    if (next === 'buffering') this.emit('buffering', undefined);
+    if (next === 'playing') this.emit('playing', undefined);
+  }
+
+  private emitFatal(code: ErrorCode, message: string, detail?: unknown): void {
+    this.emitStructured(code, message, detail, true);
+  }
+
+  private emitStructured(code: ErrorCode, message: string, detail: unknown | undefined, fatal: boolean): void {
+    const error: import('../shared/error-code').PipelineError = {
+      code,
+      severity: classifyError(code),
+      message,
+      detail,
+    };
+    const payload = { code, severity: error.severity, fatal, message, detail };
+    if (fatal) {
+      this.setState('error', error);
+    } else {
+      // 非致命错误:进 reconnecting 状态,UI 可选择重新触发拉流
+      this.setState('reconnecting', error);
+    }
+    this.emit('error', payload);
+    if (fatal) {
+      this.scheduleFirstFrameWatch();
+    }
+  }
+
+  /**
+   * After a fatal error we let the caller drive recovery; meanwhile arm a
+   * watchdog so a hung player doesn't keep the slot at `error` forever if
+   * the surrounding hqVideoPlayer decides to retry.
+   */
+  private scheduleFirstFrameWatch(): void {
+    this.clearWatchdog();
+    const jitter = slotIdJitterMs(this.slotId, 200);
+    this.watchdogTimer = setTimeout(() => {
+      this.watchdogTimer = null;
+      if (this.state === 'error') this.setState('frozen');
+    }, 5000 + jitter);
+  }
+
+  private clearWatchdog(): void {
+    if (this.watchdogTimer !== null) {
+      clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
 }
 
 function isFlvLikeProtocol(protocol: string): boolean {
   return protocol === 'ws-flv' || protocol === 'http-flv' || protocol === 'https-flv';
 }
 
-function placeholderColor(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): string {
+function placeholderColor(status: RenderStatus): string {
   switch (status) {
     case 'idle': return '#1f2933';
     case 'paused': return '#2c3340';
     case 'error': return '#3a1d1d';
     case 'no-signal': return '#222';
+    case 'reconnecting': return '#1c2733';
+    case 'frozen': return '#3a2a1d';
     case 'buffering': return '#1c2733';
+    case 'connecting': return '#1c2733';
+    case 'playing': return '#000';
     default: return '#000';
   }
+}
+
+/**
+ * Best-effort mapping from mpegts.js error codes to our internal enum.
+ * mpegts.js 不保证 errCode 跨版本稳定,所以这里优先匹配 errDetail 字符串,
+ * 仅当无法识别时回退到 errCode 数字。
+ */
+function classifyMpegtsError(errType: string, errDetail: string, errCode?: number): ErrorCode {
+  const detail = String(errDetail ?? '').toLowerCase();
+  if (detail.includes('network_timeout') || errCode === -23301) {
+    return ErrorCode.WS_FLV_NETWORK_TIMEOUT;
+  }
+  if (detail.includes('network_error') || detail.includes('connect')) {
+    return ErrorCode.WS_FLV_CONNECT_FAILED;
+  }
+  if (detail.includes('media_format') || detail.includes('format_error')) {
+    return ErrorCode.WS_FLV_DECODE_ERROR;
+  }
+  if (detail.includes('media_codec')) {
+    return ErrorCode.WS_FLV_DECODE_ERROR;
+  }
+  if (errType === 'NETWORK_ERROR') {
+    return ErrorCode.WS_FLV_CONNECT_FAILED;
+  }
+  if (errType === 'MEDIA_ERROR') {
+    return ErrorCode.WS_FLV_DECODE_ERROR;
+  }
+  return ErrorCode.WS_FLV_CONNECT_FAILED;
 }

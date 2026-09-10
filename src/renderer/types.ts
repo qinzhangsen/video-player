@@ -12,6 +12,8 @@
 
 import type { SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
+import type { ErrorCode, ErrorSeverity, PipelineError } from '../shared/error-code';
+import type { SlotStatus } from '../shared/stats';
 
 export type RenderBackend =
   | 'mse'
@@ -23,6 +25,12 @@ export type RenderBackend =
 export type RenderTarget =
   | { kind: 'canvas'; canvas: HTMLCanvasElement }
   | { kind: 'video'; video: HTMLVideoElement };
+
+/**
+ * Re-export of the canonical lifecycle so consumers don't need to import from
+ * `shared/stats` just to type a callback.
+ */
+export type RenderStatus = SlotStatus;
 
 export interface RenderPipelineStats {
   backend: RenderBackend;
@@ -36,14 +44,32 @@ export interface RenderPipelineStats {
   bufferAheadSec: number;
 }
 
+/**
+ * Structured pipeline error. `severity` defaults to `classifyError(code)`
+ * when not provided.
+ */
+export interface PipelineErrorPayload {
+  code: ErrorCode;
+  severity?: ErrorSeverity;
+  fatal: boolean;
+  message: string;
+  detail?: unknown;
+}
+
 export interface RenderPipelineEvents {
   configured: { backend: RenderBackend };
   /** A self-managed pipeline selected a lower-compatibility fallback backend. */
-  fallback: { from: RenderBackend; to: RenderBackend; code: string; message: string };
+  fallback: { from: RenderBackend; to: RenderBackend; code: ErrorCode; message: string };
   frame: { pts: number; duration: number };
   buffering: void;
   playing: void;
-  error: { code: string; fatal: boolean; message: string };
+  /**
+   * Authoritative state-machine emission. Listeners (UI, dashboards) should
+   * subscribe here rather than infer transitions from `buffering` / `playing`.
+   * `error` is set when the transition is caused by a structured error.
+   */
+  state: { status: RenderStatus; error?: PipelineError };
+  error: PipelineErrorPayload;
 }
 
 type Listener<T> = (data: T) => void;
@@ -82,8 +108,8 @@ export interface RenderPipeline {
   resize(size: { w: number; h: number }): void;
   setFitMode(mode: 'contain' | 'stretch'): void;
 
-  /** 显示占位画面(idle / error / paused / no-signal) */
-  renderPlaceholder(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): void;
+  /** 显示占位画面(idle / paused / error / no-signal / reconnecting / frozen / buffering) */
+  renderPlaceholder(status: RenderStatus): void;
 
   getStats(): RenderPipelineStats;
 

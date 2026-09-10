@@ -18,7 +18,7 @@ declare global {
   };
 
   interface Window {
-    MonitorWall: typeof import('./core/MonitorWall').MonitorWall;
+    hqVideoPlayer: typeof import('./core/hqVideoPlayer').hqVideoPlayer;
   }
 }
 

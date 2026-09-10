@@ -21,8 +21,10 @@ import {
   type RenderPipeline,
   type RenderPipelineStats,
   type RenderTarget,
+  type RenderStatus,
   RenderPipelineEmitter,
 } from './types';
+import { ErrorCode, classifyError } from '../shared/error-code';
 
 const VERTEX_SHADER_2 = `#version 300 es
 in vec2 a_pos;
@@ -364,10 +366,28 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
         this.dropped = info.dropped;
       },
       onError: (err) => {
-        this.emit('error', { code: err.code, fatal: err.fatal, message: err.message });
+        // Bridge decoder's free-form `code` string into our structured
+        // ErrorCode enum. Anything we don't recognize falls back to
+        // WS_FLV_DECODE_ERROR (the closest semantic match).
+        const code = mapDecoderErrorCode(err.code);
+        const detail = { originalCode: err.code };
+        const severity = classifyError(code);
+        this.emit('state', { status: 'error' as RenderStatus, error: { code, severity, message: err.message, detail } });
+        this.emit('error', { code, severity, fatal: err.fatal, message: err.message, detail });
       },
     };
   }
+}
+
+/** Best-effort mapping from decoder-reported string codes to our ErrorCode enum. */
+function mapDecoderErrorCode(raw: string): ErrorCode {
+  const code = raw.toUpperCase();
+  if (code.includes('DECODE')) return ErrorCode.WS_FLV_DECODE_ERROR;
+  if (code.includes('NETWORK')) return ErrorCode.WS_FLV_CONNECT_FAILED;
+  if (code.includes('UNSUPPORT')) return ErrorCode.WS_FLV_DECODE_ERROR;
+  if (code.includes('TIMEOUT')) return ErrorCode.WS_FLV_NETWORK_TIMEOUT;
+  if (code in ErrorCode) return ErrorCode[code as keyof typeof ErrorCode];
+  return ErrorCode.WS_FLV_DECODE_ERROR;
 }
 
 function compileShader(gl: WebGL2RenderingContext | WebGLRenderingContext, type: number, source: string): WebGLShader {

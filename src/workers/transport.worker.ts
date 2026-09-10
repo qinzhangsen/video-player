@@ -66,7 +66,7 @@ async function init(slotId: string, opts: SourceOptions): Promise<void> {
   // 同一 slotId 重复 init（例如重连或重绑）先清理旧的一路，避免句柄泄漏与串台。
   destroySlot(slotId, 're-init');
 
-  const transport = TransportFactory.create(opts);
+  const transport = TransportFactory.create(opts, slotId);
   const demuxer = createDemuxer(opts.protocol);
   slots.set(slotId, { transport, demuxer });
 
