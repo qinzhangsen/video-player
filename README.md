@@ -1,8 +1,9 @@
 # hq-video-player
 
 > 32/64-channel monitor-wall-grade video player for the browser.
-> Structured error codes, deterministic reconnect jitter, ZLMediaKit WebRTC + WS-FLV/MSE,
-> WebCodecs / WASM fallback — all behind one minimalist API.
+> jessibuca-style **instance-based `Player`** API + structured error codes +
+> deterministic reconnect jitter + ZLMediaKit WebRTC + WS-FLV/MSE + WebCodecs/WASM
+> fallback — every render backend behind one minimalist API.
 
 [![npm](https://img.shields.io/npm/v/hq-video-player.svg)](https://www.npmjs.com/package/hq-video-player)
 [![license](https://img.shields.io/npm/l/hq-video-player.svg)](./LICENSE)
@@ -10,30 +11,50 @@
 
 ## Highlights
 
-- **Multi-protocol playback** — `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc` from one API.
-- **Five render backends** — MSE (mpegts.js), WebCodecs HW/SW, FFmpeg-WASM, ZLMediaKit WebRTC.
-- **Structured error codes** — every transport / pipeline failure is tagged with an `ErrorCode`
-  enum (`WS_FLV_HTTP_403`, `WEBRTC_ICE_FAILED`, `WEBRTC_SIGNALING_AUTH_FAILED`, …) plus a
-  severity level so alerts and auto-recovery logic can branch on intent instead of regex.
-- **Authoritative state machine** — pipelines emit `{ status, error }` events; consumers
-  subscribe once and never hand-roll transitions from `buffering`/`playing`.
-- **Per-slot reconnect jitter** — when 32+ channels reconnect at once, each slot's retry
-  window is offset by an FNV-1a hash of its `slotId`, preventing thundering-herd reconnects.
-- **ZLMediaKit WebRTC fallback** — H.265 receivers without WebRTC HEVC capability
-  automatically fall back to WS-FLV + MSE.
+- **Single-channel instance `Player`** — `new Player({ container })` yields a fully
+  featured player (control bar, screenshot, record, watermark, fullscreen,
+  keyboard shortcuts) with independent lifecycle per instance.
+- **Multi-protocol playback** — `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`
+  from one API.
+- **Five render backends** — MSE (mpegts.js), WebCodecs HW/SW, FFmpeg-WASM,
+  ZLMediaKit WebRTC.
+- **Structured error codes** — every failure emits an `ErrorCode`
+  (`WS_FLV_HTTP_403`, `WEBRTC_ICE_FAILED`, `WEBRTC_SIGNALING_AUTH_FAILED`, …)
+  plus a severity level so alerts and auto-recovery can branch on intent, not
+  regex.
+- **Authoritative state machine** — pipelines emit `{ status, error }` events;
+  `Player` mirrors them as jessibuca-style `state` / `status` events; consumers
+  subscribe once and never hand-roll transitions from `buffering` / `playing`.
+- **Per-slot reconnect jitter** — when 32+ players reconnect at once, each
+  slot's retry window is offset by an FNV-1a hash of its `slotId`, preventing
+  thundering-herd reconnects.
+- **ZLMediaKit WebRTC fallback** — H.265 receivers without WebRTC HEVC
+  capability automatically fall back to WS-FLV + MSE.
+- **Shared workers** — N `Player` instances share exactly **one** transport
+  worker + one decoder worker. 64-channel walls do not spawn 64 workers.
 
 ## Table of contents
 
 1. [Installation](#installation)
-2. [Quick start](#quick-start)
-3. [Configuration](#configuration)
-4. [API reference](#api-reference)
-5. [Error codes](#error-codes)
-6. [State machine](#state-machine)
-7. [WebRTC + WS-FLV fallback](#webrtc--ws-flv-fallback)
-8. [Reconnect staggering](#reconnect-staggering)
-9. [Build and publish](#build-and-publish)
-10. [Roadmap](#roadmap)
+2. [Player quick start](#player-quick-start)
+3. [Single-channel Player cookbook](#single-channel-player-cookbook)
+   - [Screenshot](#screenshot)
+   - [Record](#record)
+   - [Rotate / scale](#rotate--scale)
+   - [Watermark](#watermark)
+   - [Mute / volume](#mute--volume)
+   - [Fullscreen / keyboard shortcuts](#fullscreen--keyboard-shortcuts)
+   - [WebRTC + auto-fallback](#webrtc--auto-fallback)
+4. [Multi-channel wall (many Players)](#multi-channel-wall-many-players)
+5. [Player configuration](#player-configuration)
+6. [Player API & events](#player-api--events)
+7. [Error codes](#error-codes)
+8. [State machine](#state-machine)
+9. [WebRTC + WS-FLV fallback](#webrtc--ws-flv-fallback)
+10. [Reconnect staggering](#reconnect-staggering)
+11. [Upgrading from 0.2.x](#upgrading-from-02x)
+12. [Build and publish](#build-and-publish)
+13. [Roadmap](#roadmap)
 
 ---
 
@@ -50,177 +71,397 @@ The default export targets modern bundlers (ESM) and CommonJS consumers:
 
 ```ts
 // ESM
-import { hqVideoPlayer } from 'hq-video-player';
+import { Player } from 'hq-video-player';
+import 'hq-video-player/style.css';
 
 // CommonJS
-const { hqVideoPlayer } = require('hq-video-player');
-
-// Default stylesheet (auto-applied in ESM, optional in CJS)
-import 'hq-video-player/style.css';
+const { Player } = require('hq-video-player');
 ```
 
 The bundled CSS lives at `hq-video-player/style.css` and ships with the package.
+**All Player UI styling (control bar, overlays, watermark, status badge) is
+bundled into this CSS** — no extra import required.
 
 ---
 
-## Quick start
+## Player quick start
 
 ```ts
-import { hqVideoPlayer, ErrorCode } from 'hq-video-player';
-import 'hq-video-player/style.css';
+import { Player } from 'hq-video-player';
 
-// 1. Optional global configuration
-hqVideoPlayer.configure({
-  decoderBackend: 'auto',      // 'auto' | 'mse' | 'webrtc' | 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg'
+const player = new Player({
+  container: '#app',
+  isLive: true,
+  useMSE: true,           // jessibuca-compat
+  useWCS: true,
   decoderMode: 'auto',
-  fitMode: 'contain',
-  autoStart: false,
+  loadingText: 'Loading…',
+  heartbeat: 2000,
+  timeout: 5000,
 });
 
-// 2. Bind one <video> per channel
-const videoEl = document.querySelector<HTMLVideoElement>('video#cam-01')!;
-const slot = hqVideoPlayer.bindVideoChannel(videoEl, {
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/cam01.flv',
-  autoReconnect: true,
-  maxReconnectAttempts: 5,
-  reconnectDelayMs: 2000,
-}, {
-  slotId: 'cam-01',
-  decoderBackend: 'mse',
+player.play('wss://demo.zlm.example/live/cam01.flv');
+
+player.on('play',  () => console.log('playing'));
+player.on('error', ({ code, message }) => console.error(code, message));
+player.on('stats', (stats) => console.log(stats.decoder?.fps ?? 0, 'fps'));
+```
+
+Three lines gives you a fully featured player with control bar, loading /
+buffering / error overlays and keyboard shortcuts.
+
+---
+
+## Single-channel Player cookbook
+
+Each snippet is self-contained and can run standalone.
+
+### Screenshot
+
+```ts
+const result = await player.screenshot('cam01');
+// result: { blob, url, width, height, capturedAt }
+```
+
+`<video>` sources go through `ctx.drawImage(video)`; `<canvas>` sources go
+through `canvas.toBlob('image/png')`. The Player picks the right path
+regardless of the active backend.
+
+### Record
+
+```ts
+player.startRecord('cam01');
+// ... later ...
+const handle = await player.stopRecord();
+// handle: { blob, url, durationMs, bytesRecorded, suggestedFilename }
+```
+
+`MediaRecorder` produces webm (or mp4 on browsers that support it).
+While recording the Player's record button pulses red; you can also listen
+to the `recordProgress` event for live byte counts.
+
+### Rotate / scale
+
+```ts
+player.setRotate(90);                  // 0 / 90 / 180 / 270
+player.setRotate((player.getRotate() + 90) % 360);
+
+player.setScale(1.5);                  // 1.0 = native; max 4.0
+```
+
+Both transforms are CSS-only; the underlying pipeline is untouched.
+
+### Watermark
+
+```ts
+player.setWatermark({
+  text: 'CAM-01 · lobby',
+  fontSize: 14,
+  color: 'rgba(255,255,255,0.7)',
+  alpha: 0.7,
+  posx: 0.02,
+  posy: 0.96,
+  intervalMs: 1000,                    // refresh every second
+  textGenerator: () => `CAM-01 · ${new Date().toLocaleTimeString()}`,
+});
+player.clearWatermark();
+```
+
+`url` (image) overrides `text`; both can be set together.
+
+### Mute / volume
+
+```ts
+player.mute();
+player.unmute();
+player.setVolume(0.5);
+player.toggleMute();
+```
+
+Every change fires the `volume` event with `{ volume, muted }`.
+
+### Fullscreen / keyboard shortcuts
+
+```ts
+await player.fullscreen();
+await player.quitFullscreen();
+player.isFullscreen();
+```
+
+With `keyboard: true` (default) the following keys are recognised:
+
+| Key | Action |
+| --- | --- |
+| `space` | play / pause |
+| `m` | mute / unmute |
+| `f` | fullscreen toggle |
+| `←` / `→` | volume -5% / +5% |
+| `Esc` | exit fullscreen |
+
+Keys only fire while the container has hover or focus; the page's global
+shortcuts stay yours.
+
+### WebRTC + auto-fallback
+
+```ts
+const player = new Player({
+  container: '#webrtc-cam',
+  useMSE: true, useWCS: true,
+  decoderMode: 'auto',
 });
 
-// 3. Listen for structured state transitions and errors
-slot.on('status', (status) => console.log('state ->', status));
-slot.on('error', (err) => {
-  // err.message is `[CODE] rest`; use the structured lastError for branching
-  const stats = slot.getStats();
-  if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
-    alertTenantOfAuthFailure();
+player.play({
+  protocol: 'webrtc',
+  url: 'webrtc://demo.zlm.example/index/api/webrtc?app=live&stream=cam01',
+  signaling: 'zlm-sdk',
+  preferredCodec: 'h265',
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  firstFrameTimeoutMs: 8000,
+  fallback: { protocol: 'ws-flv', url: 'wss://demo.zlm.example/live/cam01.flv' },
+});
+
+player.on('error', ({ code }) => {
+  if (code === 'WEBRTC_HEVC_UNSUPPORTED') {
+    // Browser can't receive HEVC over WebRTC; pipeline already switched to MSE.
   }
 });
-
-// 4. Start every bound slot
-hqVideoPlayer.connect();
 ```
-
-For canvas backends (WebCodecs / WASM):
-
-```ts
-const canvasEl = document.querySelector<HTMLCanvasElement>('canvas#cam-02')!;
-hqVideoPlayer.bindCanvasChannel(canvasEl, {
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/cam02.flv',
-}, {
-  slotId: 'cam-02',
-  decoderBackend: 'webcodecs-hw',
-  decoderMode: 'hardware',
-});
-```
-
-The full stress-test demo (`/demo.html`) wires 32 slots into an 8×4 grid with
-`requestVideoFrameCallback` per-slot FPS and a `PerformanceObserver` long-task panel.
 
 ---
 
-## Configuration
+## Multi-channel wall (many Players)
 
-### `hqVideoPlayer.configure(opts)`
-
-| Option | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `decoderBackend` | `RenderBackend \| 'auto'` | `'auto'` | Default for new bindings. |
-| `decoderMode` | `DecoderMode` | `'auto'` | WebCodecs only. |
-| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | Default for new bindings. |
-| `autoStart` | `boolean` | `true` | Auto-start on `bindVideoChannel`. |
-| `decoderAssets` | `DecoderAssetOptions` | `{}` | WASM URLs for `wasm-ffmpeg`. |
-
-### `SourceOptions`
+N monitor channels = N independent `Player` instances. **All instances share
+exactly one transport worker + one decoder worker** (served by
+`TransportWorkerHub.instance()` / `DecoderWorkerHub.instance()`). 64
+Players ≠ 64 workers.
 
 ```ts
-interface SourceOptions {
-  protocol: 'ws-flv' | 'ws-h264' | 'ws-h265' | 'http-flv' | 'hls' | 'webrtc' | 'webtransport';
-  url: string;
-  roomId?: string;
-  iceServers?: RTCIceServer[];          // WebRTC only
-  autoReconnect?: boolean;               // default true
-  maxReconnectAttempts?: number;         // default 5 (0 = infinite)
-  reconnectDelayMs?: number;             // default 2000 (per-slot jittered up to +500ms)
-  signaling?: 'zlm-sdk' | 'whep';       // WebRTC only
-  preferredCodec?: 'h264' | 'h265';      // WebRTC only
-  fallback?: SourceOptions;              // WebRTC only; must be ws-flv / http-flv / https-flv
-  receiveAudio?: boolean;
-  iceDisconnectGraceMs?: number;         // default 5000
-  maxIceRestartAttempts?: number;        // default 2
-  firstFrameTimeoutMs?: number;          // default 8000
-  headers?: Record<string, string>;      // forwarded to signaling fetch
+import { Player } from 'hq-video-player';
+
+const grid = document.getElementById('grid')!;
+const urls = Array.from({ length: 32 }, (_, i) => `wss://.../cam${String(i).padStart(2, '0')}.flv`);
+
+const players: Player[] = [];
+const STEP = 4;
+let i = 0;
+const next = () => {
+  if (i >= urls.length) return;
+  for (let k = 0; k < STEP && i < urls.length; k++, i++) {
+    const cell = document.createElement('div');
+    cell.style.cssText = 'position:relative; width:100%; height:100%;';
+    grid.appendChild(cell);
+    const player = new Player({
+      container: cell,
+      source: { protocol: 'ws-flv', url: urls[i]!, autoReconnect: true },
+      decoderBackend: 'mse',
+      controls: false,                 // hide control bar in dense layouts
+      keyboard: false,
+      muted: true,
+    });
+    player.play(urls[i]!);
+    player.on('stats', (s) => updateTile(s, i));
+    players.push(player);
+  }
+  setTimeout(next, 250);
+};
+next();
+```
+
+The full stress demo (`/src/main.ts`) places 32 Players into an 8×4 grid and
+runs `requestVideoFrameCallback` per-slot FPS plus a `PerformanceObserver`
+long-task panel.
+
+Notes:
+
+- Active Player count per page is capped at `TransportWorkerHub.MAX_SLOTS = 64`
+  (decoder hub is 36). The constructor throws when exceeded.
+- Each Player holds its own `MonitorSlot`, but **all** slots share the same
+  transport / decoder worker.
+- Always call `destroy()` when a Player leaves the page; otherwise its
+  `ResizeObserver`, heartbeat timer and keyboard listener keep running.
+
+---
+
+## Player configuration
+
+See [PlayerOptions.ts](./src/core/PlayerOptions.ts) for the canonical type.
+The fields below are grouped by category; jessibuca-compat fields and
+package-specific extensions are listed together.
+
+### Container / shape
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `container` | `string \| HTMLElement` | **(required)** | CSS selector or HTMLElement. |
+| `width` / `height` | `number` | container size | Initial video window; falls back to `root.clientWidth`. |
+| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | Maps to MonitorSlot.setFitMode. |
+
+### Protocol / backend
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `useMSE` | `boolean` | `true` | jessibuca-compat. Allows MSE backend. |
+| `useWCS` | `boolean` | `true` | jessibuca-compat. Allows WebCodecs backend. |
+| `useWebGPU` | `boolean` | `false` | Reserved for future GPU path. |
+| `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | below | Explicit override (highest priority). |
+| `decoderMode` | `'auto' \| 'hardware' \| 'software'` | `'auto'` | WebCodecs only. |
+| `wcsUseVideoRender` | `boolean` | `false` | WebCodecs output goes to `<video>` (jessibuca wcsUseVideoRender). |
+
+Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
+
+- both `true` → `'auto'`: MSE → WebCodecs HW → WebCodecs SW → WASM.
+- only `useMSE` → `'mse'`.
+- only `useWCS` → `'webcodecs-hw'`.
+- both `false` → `'wasm-ffmpeg'`.
+
+### Media behaviour
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `source` | `SourceOptions \| string` | — | Initial stream; if `autoplay` is true, `play()` fires automatically. |
+| `autoplay` | `boolean` | `false` | Most browsers block autoplay with audio; use `muted: true` too. |
+| `isLive` | `boolean` | `true` | Tweaks default reconnect/first-frame timeouts. |
+| `videoBuffer` | `number` | `0.2` | MSE / WebCodecs extra buffer (seconds). |
+| `muted` | `boolean` | `true` | jessibuca default; sidesteps browser autoplay policies. |
+| `volume` | `number` | `1` | 0..1. |
+
+### Heartbeat / timeout
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `heartbeat` | `number` | `2000` | Heartbeat interval (ms); `0` disables. |
+| `timeout` | `number` | `5000` | Heartbeat timeout (ms); on expiry the no-signal overlay appears. |
+| `showBandwidth` | `boolean` | `false` | Top-right fps/bitrate bar. |
+| `rotate` | `number` | `0` | 0 / 90 / 180 / 270 (CSS transform). |
+| `scale` | `number` | `1` | 1..4 zoom factor. |
+
+### UI control bar
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `controls` | `boolean` | `true` | Display the control bar. |
+| `autoHideControls` | `boolean` | `true` | Auto-hide control bar on mouseout. |
+| `controlAutoHideDelayMs` | `number` | `2500` | Auto-hide delay (ms). |
+| `showLogo` | `boolean` | `false` | Show corner logo. |
+| `logoUrl` | `string` | — | Logo URL. |
+| `loadingText` | `string` | `'加载中' / 'Loading…'` | Loading overlay caption. |
+
+### Capture / record
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `screenshot(name?)` | `Promise<PlayerScreenshotResult>` | — | Capture PNG of current frame. Returns `{ blob, url, width, height, capturedAt }`. |
+| `startRecord(name?)` | `PlayerRecordHandle \| null` | — | Begin recording; returns handle. |
+| `stopRecord()` | `Promise<PlayerRecordResult \| null>` | — | Stop and download. |
+
+### Watermark
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `watermark` | `PlayerWatermarkOptions` | — | Initial watermark; can be updated via `setWatermark()`. |
+
+### Misc
+
+| Field | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `keyboard` | `boolean` | `true` | Bind keyboard shortcuts to the container. |
+| `debug` | `boolean` | `false` | Log listener exceptions. |
+| `zIndex` | `number` | `100` | Container `z-index`. |
+| `decoder` | `{ decoderUrl?, wasmUrl? }` | — | Assets for `wasm-ffmpeg`. |
+
+### Backend cheat-sheet
+
+| `decoderBackend` | Pipeline self-manages transport? | Render target | Best for |
+| --- | --- | --- | --- |
+| `'mse'` (mpegts.js) | yes (`ownsTransport = true`) | `<video>` | Lowest CPU on Chromium/Firefox; native HEVC on capable browsers. |
+| `'webrtc'` (ZLMediaKit) | yes | `<video>` | Lowest glass-to-glass latency (100–300 ms); needs HTTPS/localhost. |
+| `'webcodecs-hw'` | no | `<canvas>` (or `<video>` via `wcsUseVideoRender`) | WebGL compositing; HW decode on Chromium/Firefox. |
+| `'webcodecs-sw'` | no | `<canvas>` | Forced software decode. |
+| `'wasm-ffmpeg'` | no | `<canvas>` | Last-resort software decode; needs `decoderUrl` / `wasmUrl`. |
+| `'auto'` | — | — | MSE → WebCodecs HW → WebCodecs SW → WASM. |
+
+---
+
+## Player API & events
+
+```ts
+// Lifecycle
+play(url: string | SourceOptions)
+pause(): void
+resume(): void
+destroy(): void
+isDestroyed(): boolean
+
+// Video
+fullscreen(): Promise<void>
+quitFullscreen(): Promise<void>
+isFullscreen(): boolean
+
+// Capture
+screenshot(name?: string): Promise<PlayerScreenshotResult | null>
+startRecord(name?: string): PlayerRecordHandle | null
+stopRecord(): Promise<PlayerRecordResult | null>
+
+// Audio
+setVolume(volume: number): void
+getVolume(): number
+mute(): void
+unmute(): void
+toggleMute(): void
+isMuted(): boolean
+
+// Transform
+setRotate(deg: number): void
+getRotate(): number
+setScale(scale: number): void
+getScale(): number
+
+// Watermark
+setWatermark(options: PlayerWatermarkOptions | null): void
+clearWatermark(): void
+
+// Status
+getStatus(): SlotStatus
+getStats(): SlotStats
+getSource(): SourceOptions | null
+getBackend(): RenderBackend
+
+// Events (each returns an unsubscribe function)
+on<E>(event: E, listener: PlayerEventListener<E>): () => void
+off<E>(event: E, listener: PlayerEventListener<E>): void
+```
+
+### Events
+
+| Event | Fires when | Payload |
+| --- | --- | --- |
+| `play` | `play()` | `void` |
+| `pause` | `pause()` or paused state | `void` |
+| `frame` | One frame rendered (high-frequency, opt-in) | `{ pts }` |
+| `error` | Any `ErrorCode` | `{ code: ErrorCode, message, cause? }` |
+| `stats` | Stats update (1–2 Hz) | `PlayerStatsPayload` (`SlotStats` + `currentSource`) |
+| `state` | State changes (jessibuca-style) | `SlotStatus` |
+| `status` | Same as `state` | `SlotStatus` |
+| `fullscreen` | Enter/exit fullscreen | `{ fullscreen }` |
+| `volume` | volume/muted change | `{ volume, muted }` |
+| `screenshot` | Capture complete | `{ blob, url, width, height, capturedAt }` |
+| `recordStart` | Recording started | `{ suggestedFilename, active, bytesRecorded }` |
+| `recordProgress` | Mid-recording updates (opt-in) | same shape |
+| `recordStop` | Recording stopped, blob ready | `{ blob, url, durationMs, bytesRecorded, suggestedFilename }` |
+| `watermark` | watermark set / cleared | `{ watermark: opts \| null }` |
+| `rotate` | `setRotate()` | `{ rotate }` |
+| `scale` | `setScale()` | `{ scale }` |
+| `timeout` | Heartbeat no-signal | `{ code: ErrorCode, message }` |
+| `destroy` | `destroy()` | `void` |
+
+### PlayerStatsPayload
+
+```ts
+interface PlayerStatsPayload extends SlotStats {
+  currentSource: SourceOptions | null;
 }
-```
 
-### Render backends
-
-| `decoderBackend` | Transport owned by pipeline? | Render target | Best for |
-| --- | --- | --- | --- |
-| `'mse'` (mpegts.js) | yes (`ownsTransport = true`) | `HTMLVideoElement` | Lowest CPU cost on Chromium/Firefox; native H.265 on capable browsers. |
-| `'webrtc'` (ZLMediaKit) | yes | `HTMLVideoElement` | Lowest glass-to-glass latency; needs HTTPS / localhost. |
-| `'webcodecs-hw'` | no | `HTMLCanvasElement` (or `<video>` via `useVideoRender`) | WebGL compositing; HW decode on Chromium / Firefox. |
-| `'webcodecs-sw'` | no | `HTMLCanvasElement` | Forced software decode. |
-| `'wasm-ffmpeg'` | no | `HTMLCanvasElement` | Last-resort software decode; needs `decoderUrl` / `wasmUrl`. |
-| `'auto'` | n/a | target-appropriate | MSE → WebCodecs HW → WebCodecs SW → WASM. |
-
----
-
-## API reference
-
-### `hqVideoPlayer` (static)
-
-- `hqVideoPlayer.configure(opts)` — global defaults for new bindings.
-- `hqVideoPlayer.bindVideoChannel(video, source, opts?)` → `MonitorSlot`.
-- `hqVideoPlayer.bindCanvasChannel(canvas, source, opts?)` → `MonitorSlot`.
-- `hqVideoPlayer.connect()` — start every bound slot.
-- `hqVideoPlayer.pause()` — close transports but keep renderers.
-- `hqVideoPlayer.resume()` — alias for `connect`.
-- `hqVideoPlayer.clear()` — remove every slot, release everything.
-- `hqVideoPlayer.setFitMode(mode)` — change fit mode on every slot.
-- `hqVideoPlayer.getSlotIds()` → `string[]`.
-- `hqVideoPlayer.getSlot(slotId)` → `MonitorSlot | undefined`.
-
-### `MonitorSlot`
-
-```ts
-new MonitorSlot({
-  slotId: 'cam-01',
-  video: myVideoElement,           // or canvas: myCanvasElement
-  source: { protocol: 'ws-flv', url: '...' },
-  decoderBackend: 'mse',           // optional, overrides global
-  decoderMode: 'auto',
-  fitMode: 'contain',
-  autoStart: false,
-  decoderAssets: { decoderUrl, wasmUrl },
-});
-
-slot.on('status', (status) => { /* 'idle' | 'connecting' | 'buffering' | 'playing' | 'reconnecting' | 'paused' | 'frozen' | 'error' | 'no-signal' */ });
-slot.on('stats',  (stats)  => { /* see SlotStats */ });
-slot.on('error',  (err)    => { /* Error with `[CODE] rest` message; structured info in stats.lastError */ });
-slot.on('videoConfig', (config) => { /* VideoConfig from the demuxer */ });
-slot.on('frame',  ({ frame, pts, duration }) => { /* raw VideoFrame (canvas pipelines) */ });
-
-slot.start();
-slot.pause();
-slot.resume();
-slot.destroy();
-
-slot.getStats();        // SlotStats with lastError
-slot.getSource();       // copy of SourceOptions
-slot.getPipeline();     // underlying RenderPipeline (advanced)
-slot.getDecoderBackend();
-slot.setFitMode(mode);
-slot.resize({ w, h });
-```
-
-### `SlotStats`
-
-```ts
 interface SlotStats {
   slotId: string;
   status: SlotStatus;
@@ -229,7 +470,7 @@ interface SlotStats {
   decoder?: DecoderStats;
   lastFramePts: number;
   lastFrameAt: number;
-  lastError?: PipelineError;       // cleared on successful (re)connection
+  lastError?: PipelineError;
 }
 
 interface PipelineError {
@@ -240,40 +481,23 @@ interface PipelineError {
 }
 ```
 
-### Render pipeline events
+### Keyboard shortcuts
 
-```ts
-pipeline.on('state', ({ status, error }) => { /* authoritative */ });
-pipeline.on('configured', ({ backend }) => {});
-pipeline.on('playing', () => {});
-pipeline.on('buffering', () => {});
-pipeline.on('frame', ({ pts, duration }) => {});
-pipeline.on('fallback', ({ from, to, code, message }) => {});   // self-managed pipelines
-pipeline.on('error', ({ code, severity, fatal, message, detail }) => {});
-```
-
-### Low-level helpers
-
-```ts
-import {
-  ErrorCode,
-  classifyError,    // (code) => 'fatal' | 'recoverable' | 'warning'
-  slotIdJitterMs,   // (slotId, max?) => ms; deterministic per slotId
-  supportsWebRtcHevc,
-  isCodecSupportedByMSE,
-  createRenderPipeline,
-  autoChoose,
-} from 'hq-video-player';
-```
+| Key | Default action |
+| --- | --- |
+| `space` | play / pause |
+| `m` | mute / unmute |
+| `f` | fullscreen toggle |
+| `←` / `→` | volume -5% / +5% |
+| `Esc` | exit fullscreen |
 
 ---
 
 ## Error codes
 
-Every failure emitted through `state.error`, `slot.stats.lastError`, or
-`transport.error` carries a typed `ErrorCode` value. The full list is exported
-from `error-code.ts` and re-exported as the `ErrorCode` const from the package
-root.
+Every failure surfaced via `player.on('error', …)` carries a typed `ErrorCode`
+value. The full list is exported from [`error-code.ts`](./src/shared/error-code.ts)
+and re-exported as the `ErrorCode` const from the package root.
 
 ### Categories
 
@@ -283,47 +507,43 @@ root.
 | `WEBRTC_*` | 17 | `WebRtcRendererPipeline`, including signaling, ICE, fallback, recovery. |
 | Generic | 4 | `TARGET_INVALID`, `PROTOCOL_UNSUPPORTED`, `MEDIA_SOURCE_UNSUPPORTED`, `PIPELINE_DISPOSED`. |
 
-### Severity classification
+### Severity
 
-`classifyError(code)` returns one of:
+`classifyError(code)` returns:
 
-- `'fatal'` — never retry automatically. Examples: `WS_FLV_HTTP_403`,
-  `WS_FLV_HTTP_404`, `WEBRTC_SIGNALING_AUTH_FAILED`, `WEBRTC_RECONNECT_EXHAUSTED`,
-  `WS_FLV_RECONNECT_EXHAUSTED`, capability gaps (`WEBRTC_HEVC_UNSUPPORTED`,
-  `MEDIA_SOURCE_UNSUPPORTED`).
-- `'recoverable'` — the pipeline will retry on its own; alerts may still be useful.
-- `'warning'` — degraded but not necessarily recoverable on its own (`WS_FLV_EOF_UNEXPECTED`,
-  `WS_FLV_DECODE_ERROR`).
+- `'fatal'` — never auto-retried. Examples: `WS_FLV_HTTP_403`,
+  `WS_FLV_HTTP_404`, `WEBRTC_SIGNALING_AUTH_FAILED`,
+  `WS_FLV_RECONNECT_EXHAUSTED`, `WEBRTC_RECONNECT_EXHAUSTED`,
+  capability gaps (`WEBRTC_HEVC_UNSUPPORTED`, `MEDIA_SOURCE_UNSUPPORTED`).
+- `'recoverable'` — pipeline retries automatically; alerts may still be useful.
+- `'warning'` — degraded but not necessarily recoverable on its own
+  (`WS_FLV_EOF_UNEXPECTED`, `WS_FLV_DECODE_ERROR`).
 
 ### Common patterns
 
 ```ts
-import { ErrorCode, classifyError, type PipelineError } from 'hq-video-player';
+import { ErrorCode, classifyError } from 'hq-video-player';
 
-slot.on('error', (err) => {
-  const code = err.message.match(/^\[(\w+)\]/)?.[1] as ErrorCode | undefined;
-  if (!code) return;
+player.on('error', ({ code, message }) => {
   if (classifyError(code) === 'fatal') {
-    pageOperator({ slot: slot.slotId, code, message: err.message });
+    pageOperator({ slot: player.slotId, code, message });
   }
 });
 
-// Or use the structured form via stats:
-const stats = slot.getStats();
-if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
-  rotateTenantCredentials();
-}
+player.on('stats', (stats) => {
+  if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
+    rotateTenantCredentials();
+  }
+});
 ```
-
-See [`PUBLISHING.md`](./PUBLISHING.md) for the complete release workflow and
-`src/shared/error-code.ts` for the source of truth.
 
 ---
 
 ## State machine
 
-Pipelines emit a single authoritative `state` event on every transition.
-`SlotStats.status` mirrors the latest emission.
+Pipelines emit a single authoritative `state` event on every transition. The
+Player mirrors it as both `state` and `status` (jessibuca-compat) and updates
+`SlotStats.status`.
 
 ```text
        idle ──► connecting ──► buffering ──► playing
@@ -340,43 +560,39 @@ Pipelines emit a single authoritative `state` event on every transition.
 | Status | Meaning | `lastError` present? |
 | --- | --- | --- |
 | `idle` | Bound, not started. | No |
-| `connecting` | Open/signal handshake in progress. | No |
+| `connecting` | Open / signal handshake in progress. | No |
 | `buffering` | Connection OK; first frame not yet decoded. | No |
 | `playing` | At least one decoded frame. | No (cleared on success) |
 | `reconnecting` | Lost connection; backoff + jitter armed. | Yes |
-| `paused` | User paused via `slot.pause()` / `hqVideoPlayer.pause()`. | No |
-| `frozen` | Watchdog tripped (no first frame / no data for >`firstFrameTimeoutMs × 2`). | Often |
+| `paused` | User paused. | No |
+| `frozen` | Pipeline-detected frozen state. | Often |
 | `error` | Fatal; pipeline exhausted recovery. | Yes (fatal) |
-| `no-signal` | `playing` → no frame for >5s. | Sometimes |
+| `no-signal` | `playing` → no frame for `> timeout`. | Sometimes |
 
-UI consumers should subscribe once to `pipeline.on('state', …)` (or
-`slot.on('status', …)` which is the mirrored slot-level event) and avoid
-hand-rolling transitions from `buffering`/`playing`.
+UI consumers should subscribe once to `player.on('state', …)` and avoid
+hand-rolling transitions from `buffering` / `playing`.
 
 ---
 
 ## WebRTC + WS-FLV fallback
 
-`WebRtcRendererPipeline` runs the SDP/ICE handshake directly against a
+`WebRtcRendererPipeline` runs the SDP / ICE handshake directly against a
 `RTCPeerConnection`. When the browser cannot receive HEVC, or all ICE restart
 attempts are exhausted, the pipeline spins up an `MpegtsRendererPipeline`
 against a `SourceOptions.fallback` URL:
 
 ```ts
-const source: SourceOptions = {
+player.play({
   protocol: 'webrtc',
   url: 'webrtc://demo.zlm.example/index/api/webrtc?app=live&stream=cam01',
-  signaling: 'zlm-sdk',                 // or 'whep'
+  signaling: 'zlm-sdk',
   preferredCodec: 'h265',
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-  iceDisconnectGraceMs: 5000,            // soft timeout before ICE restart
-  maxIceRestartAttempts: 2,              // then automatic fallback
+  iceDisconnectGraceMs: 5000,
+  maxIceRestartAttempts: 2,
   firstFrameTimeoutMs: 8000,
-  fallback: {
-    protocol: 'ws-flv',                  // mandatory: ws-flv / http-flv / https-flv
-    url: 'wss://demo.zlm.example/live/cam01.flv',
-  },
-};
+  fallback: { protocol: 'ws-flv', url: 'wss://demo.zlm.example/live/cam01.flv' },
+});
 ```
 
 The pipeline automatically:
@@ -385,8 +601,8 @@ The pipeline automatically:
 - Detects browser HEVC capability and falls back to MSE if `preferredCodec === 'h265'`
   and the browser does not advertise HEVC support.
 - Performs up to `maxIceRestartAttempts` ICE restarts (each jittered by `slotId`).
-- Emits `state: reconnecting` between attempts and `state: error` when recovery
-  is exhausted (or `state: reconnecting → playing` when the fallback succeeds).
+- Emits `state: reconnecting` between attempts and `state: error` when recovery is
+  exhausted (or `state: reconnecting → playing` when the fallback succeeds).
 - Maps HTTP 401/403 from the signaling endpoint to `WEBRTC_SIGNALING_AUTH_FAILED`
   (severity = `'fatal'`) so operators can route the alert to the auth subsystem.
 
@@ -394,28 +610,56 @@ The pipeline automatically:
 
 ## Reconnect staggering
 
-When many channels reconnect at once (e.g. an upstream server restart), naive
-exponential backoff would synchronize every retry, recreating the storm. The
-package ships a deterministic per-slot jitter helper:
+When many Players reconnect at once (e.g. an upstream server restart), naive
+exponential backoff would synchronise every retry, recreating the storm:
 
 ```ts
 import { slotIdJitterMs } from 'hq-video-player';
 
 const baseDelay = 2000 * Math.pow(2, attempts);
-const jitter = slotIdJitterMs(slot.slotId);  // 0..500 ms
+const jitter = slotIdJitterMs(player.slotId);  // 0..500 ms
 const delay = baseDelay + jitter;
 ```
 
 `slotIdJitterMs` is FNV-1a 32-bit over the slotId string — same slotId always
-yields the same offset, so retries remain stable across reconnects. With default
-bounds (base 2s × attempt, +500ms jitter), 32 simultaneous channels spread their
-retries across roughly 2.0–2.5 s × 4 attempts = up to 10 s wall-clock spread.
+yields the same offset, so retries remain stable across reconnects.
 
-The jitter is applied at three call sites:
+Applied at three call sites:
 
 - `WebSocketFlvTransport.scheduleReconnect` — for WS-FLV / HTTP-FLV.
 - `WebRtcRendererPipeline.scheduleReconnectOrFail` — for non-HEVC reconnects.
 - `WebRtcRendererPipeline.restartIceOrFail` — for ICE-restart retry timing.
+
+---
+
+## Upgrading from 0.2.x
+
+0.3.0 moves the public API from static-class `hqVideoPlayer` to instance-based
+`Player`. The old API remains available as `@deprecated` compat shim.
+
+| 0.2.x | 0.3.0 |
+| --- | --- |
+| `hqVideoPlayer.configure(opts)` | `new Player({ ...opts })` |
+| `hqVideoPlayer.bindVideoChannel(video, src, opt)` | `new Player({ container, source })` + `player.play()` |
+| `hqVideoPlayer.bindCanvasChannel(canvas, src, opt)` | `new Player({ container, source })` + `player.play()` |
+| `hqVideoPlayer.connect()` | iterate `players[]` → `player.play(src)` / `player.resume()` |
+| `hqVideoPlayer.pause()` | iterate `players[]` → `player.pause()` |
+| `hqVideoPlayer.clear()` | iterate `players[]` → `player.destroy()` |
+| `hqVideoPlayer.create(opts)` | `new Player(opts)` |
+| `slot.on('status', …)` | `player.on('state', …)` (also kept as `status`) |
+| `slot.on('error', …)` | `player.on('error', ({ code, message }) => …)` |
+| `slot.getStats()` | `player.getStats()` |
+| `slot.getPipeline().on('configured', …)` | `player.on('stats', …)` already carries backend |
+
+The compat shim is scheduled for removal in **0.4.0**.
+
+Migration steps:
+
+1. Replace `import { hqVideoPlayer } from 'hq-video-player'` with `import { Player } from 'hq-video-player'`.
+2. Replace `bindVideoChannel(videoEl, source, opts)` with `new Player({ container, source, ...opts }).play()`.
+3. Replace `slot.on('error', err => …)` with `player.on('error', ({ code, message }) => …)`.
+4. Replace `slot.getStats()`, `slot.getPipeline()`, etc. with `player.getStats()` / `player.getBackend()`.
+5. Control bar / screenshot / record / watermark come built-in with `Player`; no custom UI needed.
 
 ---
 
@@ -441,9 +685,9 @@ To publish:
 npm run publish:dry-run
 
 # 2. Cut a version and publish to npm
-npm run publish:patch      # 0.2.0 → 0.2.1
-npm run publish:minor      # 0.2.0 → 0.3.0
-npm run publish:major      # 0.2.0 → 1.0.0
+npm run publish:patch      # 0.3.0 → 0.3.1
+npm run publish:minor      # 0.3.0 → 0.4.0
+npm run publish:major      # 0.3.0 → 1.0.0
 
 # 3. Beta channel
 npm run tag:beta
@@ -465,6 +709,9 @@ expected `dist/` layout, .npmignore policy and `npm view` examples.
 - [ ] Audio decode / playback.
 - [ ] A/V sync.
 - [ ] Long-running memory tests (24h × 32 channels).
+- [ ] 0.4.0: remove the `hqVideoPlayer` compat shim.
+- [ ] 0.5.0: ABR (adaptive bitrate), CEA-608/708 subtitles.
+- [ ] 0.6.0: 5+ skin themes, customisable keyboard bindings.
 
 ---
 

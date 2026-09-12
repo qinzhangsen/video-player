@@ -1,8 +1,8 @@
 # hq-video-player（中文）
 
 > 面向浏览器、可承载 32/64 通道的监控墙级视频播放器。
-> 结构化错误码、确定性重连抖动、ZLMediaKit WebRTC + WS-FLV/MSE，
-> WebCodecs / WASM 后备渲染 —— 全部封装在极简的 API 之下。
+> 单路实例化 `Player`（jessibuca 风格）+ 结构化错误码 + 确定性重连抖动 +
+> ZLMediaKit WebRTC + WS-FLV/MSE + WebCodecs / WASM 后备渲染 —— 全部封装在极简的 API 之下。
 
 [![npm](https://img.shields.io/npm/v/hq-video-player.svg)](https://www.npmjs.com/package/hq-video-player)
 [![license](https://img.shields.io/npm/l/hq-video-player.svg)](./LICENSE)
@@ -12,39 +12,44 @@
 
 ## 主要特性
 
-- **多协议播放** — 通过同一套 API 支持 `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`。
-- **五种渲染后端** — MSE（mpegts.js）、WebCodecs 硬解 / 软解、FFmpeg-WASM、ZLMediaKit WebRTC。
-- **结构化错误码** — 所有传输层 / 渲染管线失败都会被标记为 `ErrorCode` 枚举
+- **单路实例化 Player** —— `new Player({ container })` 即可拿到完整的播放器实例，每个
+  实例独立生命周期、独立控制条、独立状态。键盘快捷键（空格/m/f/方向键）开箱即用。
+- **完整 UI 套件** —— 自动管理 DOM、控制条 + hover 显示/隐藏、loading/buffering/error/no-signal
+  浮层、截图（PNG/JPEG）、录像（webm/mp4）、旋转、缩放、水印（文本/图片）。
+- **多协议播放** —— 通过同一套 API 支持 `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`。
+- **五种渲染后端** —— MSE（mpegts.js）、WebCodecs 硬解 / 软解、FFmpeg-WASM、ZLMediaKit WebRTC。
+- **结构化错误码** —— 所有传输层 / 渲染管线失败都会被标记为 `ErrorCode` 枚举
   （如 `WS_FLV_HTTP_403`、`WEBRTC_ICE_FAILED`、`WEBRTC_SIGNALING_AUTH_FAILED` …）并附
   严重级别，使告警与自动恢复逻辑可以基于意图分支，而不是正则匹配。
-- **权威状态机** — 渲染管线统一发出 `{ status, error }` 事件；消费者只需订阅一次，
-  无需再手动从 `buffering` / `playing` 中推导转换逻辑。
-- **每槽位错峰重连** — 当 32 路以上同时重连时，每个槽位的重试窗口会按其 `slotId` 的
-  FNV-1a 哈希进行偏移，避免雪崩式并发重连。
-- **ZLMediaKit WebRTC 回退** — 不具备 WebRTC HEVC 能力的 H.265 接收端会自动回退到
-  WS-FLV + MSE。
+- **权威状态机** —— 渲染管线统一发出 `state` 事件；Player 镜像后转发为 jessibuca 风格的
+  `state` / `status` 事件，消费方只需订阅一次。
+- **每槽位错峰重连** —— 当 32+ 个 Player 实例同时重连时，每个实例的重试窗口会按
+  `slotId` 的 FNV-1a 哈希进行偏移，避免雪崩式并发重连。
+- **ZLMediaKit WebRTC 回退** —— 不具备 WebRTC HEVC 能力的 H.265 接收端会自动回退到
+  WS-FLV + MSE。N 个 Player 实例共享 1 个 transport worker + 1 个 decoder worker。
 
 ## 目录
 
 1. [安装](#安装)
-2. [快速上手](#快速上手)
-3. [示例大全](#示例大全)
-   - [WS-FLV + TransportWorker](#ws-flv--transportworker-原生传输)
-   - [MSE (mpegts.js) 低延迟直播](#mse-mpegtsjs-低延迟直播推荐)
-   - [WebCodecs (HW / SW) Canvas 渲染](#webcodecs-hw--sw-canvas-渲染)
-   - [WASM (FFmpeg) 软解兜底](#wasm-ffmpeg-软解兜底)
-   - [WebRTC + MSE 自动回退](#webrtc--mse-自动回退)
-   - [32 路监控墙压测](#32-路监控墙压测示例)
-   - [低延迟配置对比](#低延迟配置对比)
-   - [后端选择决策树](#后端选择决策树)
-4. [配置项](#配置项)
-5. [API 参考](#api-参考)
-6. [错误码](#错误码)
-7. [状态机](#状态机)
-8. [WebRTC + WS-FLV 回退](#webrtc--ws-flv-回退)
-9. [重连错峰](#重连错峰)
-10. [构建与发布](#构建与发布)
-11. [路线图](#路线图)
+2. [单路 Player 快速上手](#单路-player-快速上手)
+3. [单路 Player 全功能示例](#单路-player-全功能示例)
+   - [截图](#截图)
+   - [录像](#录像)
+   - [旋转 / 缩放](#旋转--缩放)
+   - [水印](#水印)
+   - [静音 / 音量](#静音--音量)
+   - [全屏 / 键盘快捷键](#全屏--键盘快捷键)
+   - [WebRTC + 自动回退](#webrtc--自动回退)
+4. [多路墙（多 Player 实例）](#多路墙多-player-实例)
+5. [Player 配置项](#player-配置项)
+6. [Player API & 事件](#player-api--事件)
+7. [错误码](#错误码)
+8. [状态机](#状态机)
+9. [WebRTC + WS-FLV 回退](#webrtc--ws-flv-回退)
+10. [重连错峰](#重连错峰)
+11. [从 0.2.x 升级](#从-02x-升级)
+12. [构建与发布](#构建与发布)
+13. [路线图](#路线图)
 
 ---
 
@@ -61,663 +66,400 @@ npm install hq-video-player
 
 ```ts
 // ESM
-import { hqVideoPlayer } from 'hq-video-player';
+import { Player } from 'hq-video-player';
+import 'hq-video-player/style.css';
 
 // CommonJS
-const { hqVideoPlayer } = require('hq-video-player');
-
-// 默认样式表（ESM 下自动应用，CJS 下按需导入）
-import 'hq-video-player/style.css';
+const { Player } = require('hq-video-player');
 ```
 
-打包好的 CSS 位于 `hq-video-player/style.css`，随 npm 包一起发布。
+打包好的 CSS 位于 `hq-video-player/style.css`，随 npm 包一起发布。**Player 的所有 UI
+样式（控制条 / 浮层 / 水印 / 状态徽章）都已打包进该 CSS**，无需额外引入。
 
 ---
 
-## 快速上手
+## 单路 Player 快速上手
 
 ```ts
-import { hqVideoPlayer, ErrorCode } from 'hq-video-player';
-import 'hq-video-player/style.css';
+import { Player } from 'hq-video-player';
 
-// 1. 可选的全局配置
-hqVideoPlayer.configure({
-  decoderBackend: 'auto',      // 'auto' | 'mse' | 'webrtc' | 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg'
+// 1. 创建实例。container 接受 CSS selector 或 HTMLElement。
+const player = new Player({
+  container: '#app',
+  isLive: true,
+  useMSE: true,           // jessibuca 兼容字段
+  useWCS: true,
   decoderMode: 'auto',
-  fitMode: 'contain',
-  autoStart: false,
+  loadingText: '加载中',
+  heartbeat: 2000,
+  timeout: 5000,
 });
 
-// 2. 为每个通道绑定一个 <video> 元素
-const videoEl = document.querySelector<HTMLVideoElement>('video#cam-01')!;
-const slot = hqVideoPlayer.bindVideoChannel(videoEl, {
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/cam01.flv',
-  autoReconnect: true,
-  maxReconnectAttempts: 5,
-  reconnectDelayMs: 2000,
-}, {
-  slotId: 'cam-01',
-  decoderBackend: 'mse',
-});
+// 2. 启动播放(自动跟随 URL 协议推断)
+player.play('wss://demo.zlm.example/live/cam01.flv');
 
-// 3. 监听结构化的状态转换与错误
-slot.on('status', (status) => console.log('state ->', status));
-slot.on('error', (err) => {
-  // err.message 形如 `[CODE] 描述`；请使用结构化的 lastError 进行分支判断
-  const stats = slot.getStats();
-  if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
-    alertTenantOfAuthFailure();
-  }
-});
-
-// 4. 启动所有已绑定的槽位
-hqVideoPlayer.connect();
+// 3. 听事件
+player.on('play', () => console.log('playing'));
+player.on('error', ({ code, message }) => console.error(code, message));
+player.on('stats', (stats) => console.log(stats.decoder?.fps ?? 0, 'fps'));
 ```
 
-对于 Canvas 后端（WebCodecs / WASM）：
-
-```ts
-const canvasEl = document.querySelector<HTMLCanvasElement>('canvas#cam-02')!;
-hqVideoPlayer.bindCanvasChannel(canvasEl, {
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/cam02.flv',
-}, {
-  slotId: 'cam-02',
-  decoderBackend: 'webcodecs-hw',
-  decoderMode: 'hardware',
-});
-```
-
-完整的压测示例（`/demo.html`）将 32 个槽位拼成 8×4 网格，配合
-`requestVideoFrameCallback` 计算每路帧率，并附 `PerformanceObserver` 长任务面板。
+3 行代码即可得到一个含控制条 + 加载/缓冲/错误浮层 + 键盘快捷键的完整播放器。
 
 ---
 
-## 示例大全
+## 单路 Player 全功能示例
 
-本节用 6 段可运行示例覆盖所有 5 种渲染后端 + 监控墙压测。每个示例都给出
-**完整代码 + 低延迟配置 + 错误处理 + 适用场景**，可按需拷贝。
+本节覆盖 Player 提供的所有交互能力。每个片段都可以单独运行。
 
-### WS-FLV + TransportWorker（原生传输）
-
-WS-FLV 是 ZLMediaKit / SRS / nginx-rtmp 等流媒体服务器最常用的出流协议。本包
-**未自带 WS-FLV 解复用**：当 `decoderBackend` 不是 `'mse'` 时，`MonitorSlot` 会自动
-创建 `TransportWorkerClient`，由 worker 线程接收二进制帧、解出 `VideoConfig` / `VideoPacket`
-并喂给下游管线。这意味着 WS-FLV 是**所有非 MSE 后端的统一传输层**——下面 WebCodecs
-与 WASM 示例都基于这条路径。
+### 截图
 
 ```ts
-import { hqVideoPlayer, ErrorCode } from 'hq-video-player';
+// 点击后从当前帧拍一张 PNG,自动下载;返回详细负载
+const result = await player.screenshot('cam01');
+//   { blob, url, width, height, capturedAt }
+```
 
-// 1. 通道一：原生传输给 WebCodecs HW 硬解
-const slot1 = hqVideoPlayer.bindVideoChannel(
-  document.querySelector<HTMLVideoElement>('#cam01')!,
-  {
+底层用 `<video>` 走 `ctx.drawImage(video)`，`<canvas>` 走 `canvas.toBlob('image/png')`，
+无需关心当前后端;Player 内部已经选好。
+
+### 录像
+
+```ts
+// 开始录像(MediaRecorder;产物 webm 或 mp4,取决于浏览器支持)
+player.startRecord('cam01');
+// ... 任意长度 ...
+// 停止并下载
+const handle = await player.stopRecord();
+// handle: { blob, url, durationMs, bytesRecorded, suggestedFilename }
+```
+
+录像中 Player 控制条上的"录制"按钮会自动变红闪烁;`recordProgress` 事件可选监听。
+
+### 旋转 / 缩放
+
+```ts
+player.setRotate(90);    // 0/90/180/270
+player.setRotate((player.getRotate() + 90) % 360);  // 一键循环旋转
+
+player.setScale(1.5);    // 1.0 = 原始,最大 4.0
+```
+
+旋转/缩放通过 CSS transform 实现,不影响底层解码/渲染管线。
+
+### 水印
+
+```ts
+// 文本水印,可指定位置 + 字号 + 透明度 + 定时刷新
+player.setWatermark({
+  text: 'CAM-01 · 大厅',
+  fontSize: 14,
+  color: 'rgba(255,255,255,0.7)',
+  alpha: 0.7,
+  posx: 0.02,            // 0..1 左对齐
+  posy: 0.96,            // 0..1 底对齐
+  intervalMs: 1000,      // 每秒刷新一次
+  textGenerator: () => `CAM-01 · ${new Date().toLocaleTimeString()}`,
+});
+player.clearWatermark();
+```
+
+URL 图片水印(`url`)优先级高于 `text`,可同时设置。
+
+### 静音 / 音量
+
+```ts
+player.mute();                // 静音
+player.unmute();              // 取消静音
+player.setVolume(0.5);        // 音量 0..1
+player.toggleMute();          // 一键切换
+```
+
+每次变化都会触发 `volume` 事件:`{ volume, muted }`。
+
+### 全屏 / 键盘快捷键
+
+```ts
+await player.fullscreen();
+await player.quitFullscreen();
+player.isFullscreen();        // 当前是否全屏
+```
+
+开启 `keyboard: true`（默认）后，玩家内可识别以下键：
+
+| 键位 | 行为 |
+| --- | --- |
+| `space` | 播放 / 暂停 |
+| `m` | 静音 / 取消静音 |
+| `f` | 进入 / 退出全屏 |
+| `←/→` | 音量 -5% / +5% |
+| `Esc` | 退出全屏 |
+
+注意：键盘事件只在容器获得焦点或鼠标悬停时触发，避免抢全局。
+
+### WebRTC + 自动回退
+
+```ts
+const player = new Player({
+  container: '#webrtc-cam',
+  useMSE: true, useWCS: true,           // 启用 MSE + WebCodecs 双栈
+  decoderMode: 'auto',
+});
+
+player.play({
+  protocol: 'webrtc',
+  url: 'webrtc://demo.zlm.example/index/api/webrtc?app=live&stream=cam01',
+  signaling: 'zlm-sdk',
+  preferredCodec: 'h265',
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  firstFrameTimeoutMs: 8000,
+  fallback: {
     protocol: 'ws-flv',
     url: 'wss://demo.zlm.example/live/cam01.flv',
-
-    // —— 重连 ——
-    autoReconnect: true,
-    maxReconnectAttempts: 5,         // 0 = 无限
-    reconnectDelayMs: 2000,          // 基础退避；本包还会按 slotId 加 0~500ms 抖动
   },
-  {
-    slotId: 'cam-01',
-    decoderBackend: 'webcodecs-hw',
-  },
-);
+});
 
-// 2. 监听 transport 错误（worker 上报的二进制错误）
-slot1.on('error', (err) => {
-  const stats = slot1.getStats();
-  switch (stats.lastError?.code) {
-    case ErrorCode.WS_FLV_HANDSHAKE_FAILED:
-      // WebSocket 握手失败（URL 拼错 / TLS 证书异常）
-      console.error('WS 握手失败，请检查 URL 与证书');
-      break;
-    case ErrorCode.WS_FLV_HTTP_403:
-    case ErrorCode.WS_FLV_HTTP_404:
-      // 鉴权 / 资源不存在 —— **致命**，永远不会再自动重连
-      pageOperator({ slot: 'cam-01', code: stats.lastError!.code });
-      break;
-    case ErrorCode.WS_FLV_NETWORK_TIMEOUT:
-      // 网络超时——自动退避重连中
-      console.warn('网络超时，自动重连中...');
-      break;
-    case ErrorCode.WS_FLV_RECONNECT_EXHAUSTED:
-      // 重试耗尽——降级到 WASM 软解兜底
-      console.error('重连耗尽，准备切兜底');
-      break;
+player.on('state', (status) => console.log(status));
+player.on('error', ({ code }) => {
+  if (code === 'WEBRTC_HEVC_UNSUPPORTED') {
+    // 用户浏览器不支持 H.265,管线已自动切换到 MSE
   }
 });
 ```
 
-**低延迟配置要点**
-
-- `binaryType = 'arraybuffer'` —— `WebSocketFlvTransport` 已硬编码，避免 `Blob` 转换
-  增加一次内存拷贝与延迟。
-- `reconnectDelayMs` 配 1000~3000ms 较合适；本包内置 `slotIdJitterMs(slotId)` 会再加
-  0~500ms 的**确定性抖动**（同一 slotId 永远得到同一偏移），避免 32 路同时重连形成
-  雪崩。
-- 如果上游是 RTMP/HLS，需要先在 ZLMediaKit 配置 `http-flv`/`ws-flv` 出流。
-
-**适用场景**
-
-- 多协议统一接入的监控墙主路径。
-- 与 MSE / WebCodecs / WASM 任一解码后端组合，是最灵活的栈。
-
 ---
 
-### MSE (mpegts.js) 低延迟直播（推荐）
+## 多路墙（多 Player 实例）
 
-`decoderBackend: 'mse'` 会启用 `MpegtsRendererPipeline` —— 基于 mpegts.js 的完整
-WS-FLV → fMP4 → MediaSource 管线。**管线自己管理传输**（`ownsTransport = true`），
-因此 `MonitorSlot` 不会创建 `TransportWorkerClient`，所有事情在主线程 + mpegts.js
-内部 Worker 中完成。
-
-```ts
-import { hqVideoPlayer } from 'hq-video-player';
-
-// 单路：MSE 接管传输 + 解码 + 渲染（最简形态）
-const video = document.querySelector<HTMLVideoElement>('#main')!;
-const slot = hqVideoPlayer.bindVideoChannel(video, {
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/main.flv',
-  autoReconnect: true,
-  maxReconnectAttempts: 5,
-  reconnectDelayMs: 1500,
-}, {
-  slotId: 'main',
-  decoderBackend: 'mse',         // 关键：触发 mpegts.js 管线
-  decoderMode: 'auto',
-  fitMode: 'contain',
-});
-
-// 必须显式 mute，否则浏览器会拦截自动播放
-video.muted = true;
-
-slot.on('status', (status) => {
-  console.log(`[${slot.slotId}] status → ${status}`);
-});
-slot.on('error', (err) => {
-  console.error(`[${slot.slotId}] error:`, err.message);
-});
-
-// 启动
-hqVideoPlayer.connect();
-```
-
-**低延迟参数（mpegts.js Config 内部已配置好）**
-
-| 参数 | 当前值 | 含义 |
-| --- | --- | --- |
-| `enableWorker` | `true` | FLV 解复用放 Worker，主线程几乎无开销。 |
-| `enableWorkerForMSE` | `true` | `appendBuffer` 走 Worker，避免主线程 SourceBuffer 抖动。 |
-| `enableStashBuffer` | `false` | 直播低延迟模式；不开抗网络抖动缓冲。 |
-| `liveBufferLatencyChasing` | `true` | 自动追"目标延迟"。 |
-| `liveBufferLatencyMinRemain` | `0.1` | 最小剩余缓冲 = **100ms**（越低延迟越激进）。 |
-| `liveBufferLatencyMaxLatency` | `0.5` | 最大允许缓冲 = **500ms**，超过会主动丢旧帧。 |
-| `autoCleanupSourceBuffer` | `true` | 自动清理旧 GOP，避免内存膨胀。 |
-| `deferLoadAfterSourceOpen` | `true` | 等 `MediaSource` open 后再喂数据，避免 race。 |
-
-> **延迟分布**：上述配置下端到端延迟稳定在 **300~700ms**（网络 50ms + 解码 50ms
-> + SourceBuffer 余量 200~500ms）。如需更低延迟，可把 `liveBufferLatencyMaxLatency`
-> 降到 `0.2`，但对网络抖动更敏感。
-
-**H.265 能力探测**
+N 路监控墙 = N 个独立 Player 实例。所有实例**共享同一个 transport worker + decoder
+worker**（由 `TransportWorkerHub.instance()` / `DecoderWorkerHub.instance()` 提供）。
+也就是说 64 路 Player ≠ 64 个 Worker。
 
 ```ts
-import { isCodecSupportedByMSE, supportsWebRtcHevc } from 'hq-video-player';
+import { Player } from 'hq-video-player';
 
-// 上线前批量探测：浏览器到底能不能 MSE 直解 H.265
-const h264 = isCodecSupportedByMSE({ codec: 'avc1.640028' }); // 1080p 高码率档
-const h265 = isCodecSupportedByMSE({ codec: 'hvc1.1.6.L153.B0' });
-const webrtcHevc = supportsWebRtcHevc();
+// 1. 准备 N 个 DOM 挂点
+const grid = document.getElementById('grid')!;
+const urls = Array.from({ length: 32 }, (_, i) => `wss://.../cam${i.toString().padStart(2, '0')}.flv`);
 
-console.table({ h264, h265, webrtcHevc });
-// 老 Edge / 部分 Linux Chrome: h265=false → 自动回退到 WebCodecs/WASM
-```
-
-**适用场景**
-
-- **首选**：H.264 / H.265 直播流，CPU 占用最低。
-- 需要浏览器原生硬件解码 + GPU 合成（`<video>` 元素）。
-- 64 路监控墙在 Chromium 上的事实标准。
-
----
-
-### WebCodecs (HW / SW) Canvas 渲染
-
-`decoderBackend: 'webcodecs-hw'` 或 `'webcodecs-sw'` 启用 `WebCodecsRendererPipeline`：
-WebSocket-FLV 二进制帧 → worker 解复用 → `VideoDecoder`（硬件或软件） → `VideoFrame`
-→ WebGL2 上传到 `<canvas>`。适合需要把画面**叠加到自定义 UI**、做水印 / OSD / 多图层
-合成的场景。
-
-```ts
-import { hqVideoPlayer } from 'hq-video-player';
-
-const canvas = document.querySelector<HTMLCanvasElement>('#cam02')!;
-canvas.width = 1920;
-canvas.height = 1080;
-
-// —— 方式 A：canvas 渲染（默认） ——
-const slot = hqVideoPlayer.bindCanvasChannel(canvas, {
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/cam02.flv',
-  autoReconnect: true,
-  maxReconnectAttempts: 5,
-  reconnectDelayMs: 2000,
-}, {
-  slotId: 'cam-02',
-  decoderBackend: 'webcodecs-hw',   // 'hardware' | 'software' | 'auto'
-  decoderMode: 'hardware',          // 强制 HW；'auto' 让 DecoderProbe 探测
-  fitMode: 'contain',
-});
-
-// —— 方式 B：useVideoRender=true 时改用 <video> 元素 ——
-// （jessibuca 兼容行为：offscreen canvas + captureStream 推给 <video>）
-const video = document.querySelector<HTMLVideoElement>('#cam02-video')!;
-const slotVideo = hqVideoPlayer.bindVideoChannel(video, source, {
-  slotId: 'cam-02-video',
-  decoderBackend: 'webcodecs-hw',
-  decoderMode: 'auto',
-  useVideoRender: true,             // 关键：把 VideoFrame 推给 <video>
-});
-
-// —— 拿到原始 VideoFrame 做二次处理（OSD / 人脸框 / 截图等）——
-slot.on('frame', ({ frame, pts, duration }) => {
-  // frame 是 WebCodecs VideoFrame，可直接：
-  //   - ctx.drawImage(frame, ...)         画到另一个 canvas
-  //   - frame.copyTo(buffer)             导出到内存
-  //   - frame.displayWidth / displayHeight
-  // 注意：frame.close() 由管线自动调用，**不要自己 close**
-  drawOverlay(frame.displayWidth, frame.displayHeight, pts);
-});
-```
-
-**HW / SW 选择策略**
-
-```ts
-import { chooseBackend, probeConfigSupport } from 'hq-video-player';
-
-// 上线前一次性探测
-const probe = await probeConfigSupport({
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/cam02.flv',
-});
-console.log(probe);
-// {
-//   mseH264: true,
-//   mseHevc: false,
-//   webcodecsH264Hw: true,
-//   webcodecsHevcHw: true,
-//   webcodecsH264Sw: true,
-//   webcodecsHevcSw: true,
-//   wasmAvc: true,
-//   wasmHevc: true,
-// }
-
-// 自动选择（与 configure({decoderBackend:'auto'}) 行为一致）
-const backend = await chooseBackend({ codec: 'hvc1.1.6.L153.B0', preferCanvas: true });
-console.log(backend);  // 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg' | 'mse'
-```
-
-**适用场景**
-
-- H.265 流 + 老 Linux Chrome（无 MSE HEVC）→ WebCodecs 软解兜底。
-- 需要在画面上叠加自定义 UI（车牌 / 人脸框 / OSD 时间戳）。
-- 需要拿到 `VideoFrame` 做截图 / 抽帧 / 转码到其他地方。
-
----
-
-### WASM (FFmpeg) 软解兜底
-
-`decoderBackend: 'wasm-ffmpeg'` 启用 `WasmRendererPipeline`：FFmpeg.wasm 在
-**DecoderWorker** 中做 H.264/H.265 软解，输出 I420 `VideoFrame`，再由 WebGL2 shader
-上传到 `<canvas>`。这是最后的兜底——任何 GPU/驱动问题都不会卡住业务。
-
-```ts
-import { hqVideoPlayer } from 'hq-video-player';
-
-// 1. WASM 软解——必须指定 decoderUrl / wasmUrl
-hqVideoPlayer.configure({
-  decoderBackend: 'wasm-ffmpeg',
-  decoderAssets: {
-    decoderUrl: '/static/ffmpeg/decoder.js',     // ffmpeg-core.js 入口
-    wasmUrl: '/static/ffmpeg/ffmpeg-core.wasm',  // ffmpeg-core.wasm
-  },
-  autoStart: false,
-});
-
-// 2. 单路绑定（必须 canvas，WASM 不支持 <video> 目标）
-const canvas = document.querySelector<HTMLCanvasElement>('#fallback')!;
-const slot = hqVideoPlayer.bindCanvasChannel(canvas, {
-  protocol: 'ws-flv',
-  url: 'wss://demo.zlm.example/live/cam03.flv',
-  autoReconnect: true,
-  maxReconnectAttempts: 3,         // WASM 软解 CPU 重，重连保守一点
-  reconnectDelayMs: 3000,
-}, {
-  slotId: 'cam-03-wasm',
-  decoderBackend: 'wasm-ffmpeg',
-  decoderAssets: {
-    decoderUrl: '/static/ffmpeg/decoder.js',
-    wasmUrl: '/static/ffmpeg/ffmpeg-core.wasm',
-  },
-});
-
-// 3. 听 stats 监控 CPU 压力
-setInterval(() => {
-  const s = slot.getStats();
-  console.log(`[${s.slotId}] fps=${s.decoder?.fps.toFixed(1)} dropped=${s.decoder?.dropped}`);
-  if (s.decoder && s.decoder.fps < 10) {
-    console.warn('WASM 软解 fps 偏低，建议降码率或切 HW');
+// 2. 步进启动:每 250 ms 启动 4 路,错峰降低突发流量
+const players: Player[] = [];
+const STEP = 4;
+let i = 0;
+const next = () => {
+  if (i >= urls.length) return;
+  for (let k = 0; k < STEP && i < urls.length; k++, i++) {
+    const slot = document.createElement('div');
+    slot.style.cssText = 'position:relative; width:100%; height:100%;';
+    grid.appendChild(slot);
+    const player = new Player({
+      container: slot,
+      source: { protocol: 'ws-flv', url: urls[i]!, autoReconnect: true },
+      decoderBackend: 'mse',
+      controls: false,                  // 压测场景隐藏控制条
+      keyboard: false,
+      muted: true,
+    });
+    player.play(urls[i]!);
+    player.on('stats', (s) => updateTile(s, i));
+    players.push(player);
   }
-}, 5000);
+  setTimeout(next, 250);
+};
+next();
 ```
 
-**注意**
+完整的压测示例（`/src/main.ts`）将 32 个 Player 拼成 8×4 网格，配合
+`requestVideoFrameCallback` 计算每路帧率，并附 `PerformanceObserver` 长任务面板。
 
-- **WASM 软解 CPU 重**：单路 1080p H.264 在中等笔记本上吃 ~25% 单核。32 路 WASM
-  不可行，**仅作单路/双路兜底**。
-- 必须提供 `decoderUrl` / `wasmUrl`，Worker 内部用 `importScripts` 加载。
-- `WasmRendererPipeline` 只支持 `target.kind === 'canvas'`，`bindVideoChannel` 会抛
-  错。canvas 大小由调用方决定（管线内部 `resize` 时同步 canvas.width/height）。
+需要注意：
 
-**适用场景**
-
-- 1~4 路兜底（其他后端失败时降级到此）。
-- 需要支持非常老的浏览器（无 WebCodecs）。
-- H.265 流在不支持 HW 解码的环境下保证能播。
+- 同一页面同时存在的 Player 数受 `TransportWorkerHub.MAX_SLOTS = 64` 限制
+  （decoder hub 是 36）。`Player` 构造时会检查是否已超限。
+- 每个 Player 持有自己的 MonitorSlot 实例,但所有 MonitorSlot 共享 worker。
+- `destroy()` 必须被调用,否则 Player 的 ResizeObserver / heartbeat / keyboard
+  listener 不会解绑,会出现内存泄漏。
 
 ---
 
-### WebRTC + MSE 自动回退
+## Player 配置项
 
-`decoderBackend: 'webrtc'` 启用 `WebRtcRendererPipeline`：浏览器原生 `RTCPeerConnection`
-+ ZLMediaKit WHEP / ZLM SDK 信令。当 ICE 失败或浏览器不支持 HEVC 时，**自动回退到
-MSE + WS-FLV**，业务侧无感。
+完整字段参见 [PlayerOptions.ts](./src/core/PlayerOptions.ts)。下面是 jessibuca 兼容 +
+本包扩展的并集：
 
-```ts
-import { hqVideoPlayer, supportsWebRtcHevc } from 'hq-video-player';
+### 容器 / 形态
 
-// 1. 检测浏览器是否支持 WebRTC HEVC（避免无谓握手）
-const hevcOk = await supportsWebRtcHevc();
-console.log('WebRTC HEVC supported:', hevcOk);
-
-// 2. 一段配置搞定：WebRTC 优先，失败回退 MSE
-const slot = hqVideoPlayer.bindVideoChannel(
-  document.querySelector<HTMLVideoElement>('#webrtc-cam')!,
-  {
-    protocol: 'webrtc',
-    url: 'webrtc://demo.zlm.example/index/api/webrtc?app=live&stream=cam01',
-    roomId: 'cam01',
-
-    // —— 信令 ——
-    signaling: 'zlm-sdk',                  // ZLM 标准 POST /index/api/webrtc
-    // signaling: 'whep',                  // 或 WHEP 草案（IETF）
-
-    // —— 编码偏好 ——
-    preferredCodec: hevcOk ? 'h265' : 'h264',
-
-    // —— ICE ——
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      // { urls: 'turn:turn.example:3478', username: 'u', credential: 'p' },
-    ],
-    iceDisconnectGraceMs: 5000,            // ICE 断开到重启的软超时
-    maxIceRestartAttempts: 2,              // 之后自动 fallback
-
-    // —— 首帧超时 ——
-    firstFrameTimeoutMs: 8000,
-
-    // —— 鉴权透传 ——
-    headers: {
-      'Authorization': 'Bearer <token>',
-    },
-
-    // —— 关键：回退源 ——
-    fallback: {
-      protocol: 'ws-flv',
-      url: 'wss://demo.zlm.example/live/cam01.flv',
-    },
-  },
-  {
-    slotId: 'webrtc-cam',
-    decoderBackend: 'webrtc',              // 失败时自动切到 'mse'
-  },
-);
-
-// 3. 监听 fallback 事件
-const pipeline = slot.getPipeline();
-pipeline.on('fallback', ({ from, to, code, message }) => {
-  console.warn(`[${slot.slotId}] 后端切换: ${from} → ${to}, code=${code}, message=${message}`);
-  // UI: 显示"低延迟模式已切换到兼容模式"
-});
-
-// 4. 听状态转换
-slot.on('status', (status) => {
-  // 'reconnecting' → ICE 正在重启；'playing' → 恢复；'frozen' → 首帧超时
-  console.log(`[${slot.slotId}] state → ${status}`);
-});
-```
-
-**低延迟配置要点**
-
-- **不要给 WebRTC 加额外的缓冲**——浏览器原生 RTP jitter buffer 已经够用。
-- `preferredCodec: 'h265'` 时若浏览器无 HEVC 能力，会跳过 WebRTC 直接走 fallback。
-- `fallback` 必须为 `ws-flv` / `http-flv` / `https-flv`；其他协议不允许。
-- 信令端点返回 401/403 → 映射为 `WEBRTC_SIGNALING_AUTH_FAILED`（致命，severity=`fatal`），
-  **不会** 自动 fallback（鉴权问题回退也救不了）。
-
-**适用场景**
-
-- 端到端延迟最低（**100~300ms**）的实时视频。
-- 需要与 ZLMediaKit 推流端互通。
-- 主路 WebRTC + 兜底 WS-FLV，保证业务连续性。
-
----
-
-### 32 路监控墙压测示例
-
-完整代码见仓库根目录的 [`demo.html`](./demo.html)。核心逻辑摘要：
-
-```ts
-import { hqVideoPlayer } from 'hq-video-player';
-
-hqVideoPlayer.configure({
-  decoderBackend: 'auto',
-  fitMode: 'contain',
-  autoStart: false,
-  decoderAssets: {
-    decoderUrl: '/static/decoder.js',
-    wasmUrl: '/static/decoder.wasm',
-  },
-});
-
-// 拼 32 个 video + 批量绑定
-const slots = Array.from({ length: 32 }, (_, i) => {
-  const id = `cam-${String(i + 1).padStart(2, '0')}`;
-  const el = document.querySelector<HTMLVideoElement>(`#${id}`)!;
-  return hqVideoPlayer.bindVideoChannel(el, {
-    protocol: 'ws-flv',
-    url: `wss://demo.zlm.example/live/${id}.flv`,
-    autoReconnect: true,
-    maxReconnectAttempts: 5,
-    reconnectDelayMs: 2000,
-  }, { slotId: id });
-});
-
-// 一次启动所有 32 路（错峰抖动由本包内置）
-hqVideoPlayer.connect();
-
-// 性能面板：使用 requestVideoFrameCallback 统计每路实际渲染 fps
-const stats = new Map<string, number>();
-for (const slot of slots) {
-  const video = slot.video!;
-  video.requestVideoFrameCallback((_now, meta) => {
-    const last = stats.get(slot.slotId) ?? meta.mediaTime;
-    const fps = 1 / Math.max(0.001, meta.mediaTime - last);
-    stats.set(slot.slotId, meta.mediaTime);
-    // ...更新 UI
-  });
-}
-
-// 长任务监控（DevTools PerformanceObserver）
-const po = new PerformanceObserver((list) => {
-  for (const e of list.getEntries()) {
-    if (e.duration > 50) console.warn(`long task ${e.duration.toFixed(0)}ms`, e);
-  }
-});
-po.observe({ entryTypes: ['longtask'] });
-```
-
----
-
-### 低延迟配置对比
-
-| 后端 | 端到端延迟 | CPU (单路 1080p) | 适用通道数 | 关键配置 |
-| --- | --- | --- | --- | --- |
-| **WebRTC** | **100~300ms** | 中（浏览器原生） | ≤32 | `preferredCodec`、`fallback` |
-| **MSE (mpegts.js)** | 300~700ms | 低 | ≤64 | `liveBufferLatencyMaxLatency=0.5`（已内置） |
-| **WebCodecs HW** | 300~500ms | 低 | ≤32 | `decoderMode:'hardware'`、`useVideoRender` |
-| **WebCodecs SW** | 500~900ms | 中 | ≤16 | `decoderMode:'software'` |
-| **WASM FFmpeg** | 800ms~2s | **高** | ≤4（兜底） | `decoderUrl`/`wasmUrl` |
-
-**降低 MSE 延迟的极限手段**（已在内部默认配置）
-
-```ts
-// 想再激进一点：把 maxLatency 降到 0.2s，但风险是网络抖动下会"卡顿"
-// 这只能通过 fork MpegtsRendererPipeline.ts 修改 config，无法运行时调整
-```
-
----
-
-### 后端选择决策树
-
-```text
-                        ┌─ 协议是 WebRTC？
-                        │   └─► 'webrtc'（首选 + 必填 fallback）
-                        │
-                        ├─ 浏览器支持 MSE H.265？
-                        │   ├─ 是 → 'mse'（最优，CPU 最低）
-                        │   └─ 否 ↓
-                        │
-                        ├─ 浏览器支持 WebCodecs HW？
-                        │   ├─ 是 → 'webcodecs-hw'（次优，GPU 上传）
-                        │   └─ 否 ↓
-                        │
-                        ├─ 浏览器支持 WebCodecs SW？
-                        │   ├─ 是 → 'webcodecs-sw'
-                        │   └─ 否 ↓
-                        │
-                        └─► 'wasm-ffmpeg'（兜底，CPU 重，≤4 路）
-```
-
-`decoderBackend: 'auto'` 时本包按上述顺序自动尝试探测；如果你希望**强制某条路径**，
-把 `'auto'` 改成具体值即可。
-
----
-
-## 配置项
-
-### `hqVideoPlayer.configure(opts)`
-
-| 选项 | 类型 | 默认值 | 说明 |
+| 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `decoderBackend` | `RenderBackend \| 'auto'` | `'auto'` | 新绑定的默认渲染后端。 |
-| `decoderMode` | `DecoderMode` | `'auto'` | 仅 WebCodecs 生效。 |
-| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | 新绑定的默认适配模式。 |
-| `autoStart` | `boolean` | `true` | `bindVideoChannel` 时是否自动启动。 |
-| `decoderAssets` | `DecoderAssetOptions` | `{}` | `wasm-ffmpeg` 后端所需的 WASM 资源 URL。 |
+| `container` | `string \| HTMLElement` | **(必填)** | CSS selector 或 `HTMLElement`。 |
+| `width` / `height` | `number` | 容器尺寸 | 初始视频窗口；跟随 root.clientWidth。 |
+| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | 与 MonitorSlot.setFitMode 一致。 |
 
-### `SourceOptions`
+### 协议 / 后端
 
-```ts
-interface SourceOptions {
-  protocol: 'ws-flv' | 'ws-h264' | 'ws-h265' | 'http-flv' | 'hls' | 'webrtc' | 'webtransport';
-  url: string;
-  roomId?: string;
-  iceServers?: RTCIceServer[];          // 仅 WebRTC
-  autoReconnect?: boolean;               // 默认 true
-  maxReconnectAttempts?: number;         // 默认 5（0 表示无限）
-  reconnectDelayMs?: number;             // 默认 2000（每个槽位额外抖动最多 +500ms）
-  signaling?: 'zlm-sdk' | 'whep';       // 仅 WebRTC
-  preferredCodec?: 'h264' | 'h265';      // 仅 WebRTC
-  fallback?: SourceOptions;              // 仅 WebRTC，必须为 ws-flv / http-flv / https-flv
-  receiveAudio?: boolean;
-  iceDisconnectGraceMs?: number;         // 默认 5000
-  maxIceRestartAttempts?: number;        // 默认 2
-  firstFrameTimeoutMs?: number;          // 默认 8000
-  headers?: Record<string, string>;      // 透传给信令 fetch
-}
-```
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `useMSE` | `boolean` | `true` | jessibuca 兼容字段。开启则允许 MSE 后端。 |
+| `useWCS` | `boolean` | `true` | jessibuca 兼容字段。开启则允许 WebCodecs 后端。 |
+| `useWebGPU` | `boolean` | `false` | jessibuca 字段，目前不区分 GPU 探测，留作扩展。 |
+| `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | 见下 | 显式覆盖；优先级最高。 |
+| `decoderMode` | `'auto' \| 'hardware' \| 'software'` | `'auto'` | WebCodecs 专用。 |
+| `wcsUseVideoRender` | `boolean` | `false` | WebCodecs 模式下输出 `<video>`（jessibuca wcsUseVideoRender）。 |
 
-### 渲染后端
+后端解析优先级：`decoderBackend` 显式值 > `(useMSE, useWCS)` > `'auto'`。
+
+- 两者都为 `true` → `'auto'`，按 MSE → WebCodecs HW → WebCodecs SW → WASM 顺序探测；
+- 仅 `useMSE` → `'mse'`；
+- 仅 `useWCS` → `'webcodecs-hw'`；
+- 都为 `false` → `'wasm-ffmpeg'`（兜底）。
+
+### 媒体行为
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `source` | `SourceOptions \| string` | — | 初始播放源；如果 `autoplay=true`，构造后立即 play。 |
+| `autoplay` | `boolean` | `false` | 部分浏览器会拦截带声音的自动播放。 |
+| `isLive` | `boolean` | `true` | 是否直播（影响 reconnectDelayMs / firstFrameTimeoutMs 默认值）。 |
+| `videoBuffer` | `number` | `0.2` | MSE / WebCodecs 额外缓冲（秒）。 |
+| `muted` | `boolean` | `true` | jessibuca 默认静音；中国境内浏览器均不会拦截。 |
+| `volume` | `number` | `1` | 初始音量 0..1。 |
+
+### 心跳 / 超时
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `heartbeat` | `number` | `2000` | 心跳间隔（ms），`0` 禁用。 |
+| `timeout` | `number` | `5000` | 心跳超时（ms），超时后切到 `no-signal` 浮层。 |
+| `showBandwidth` | `boolean` | `false` | 顶部叠加 fps / bitrate 信息条。 |
+| `rotate` | `number` | `0` | 0/90/180/270 旋转（CSS transform）。 |
+| `scale` | `number` | `1` | 视频缩放倍数，1..4。 |
+
+### UI 控制条
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `controls` | `boolean` | `true` | 是否显示控制条。 |
+| `autoHideControls` | `boolean` | `true` | mouseout 后自动隐藏。 |
+| `controlAutoHideDelayMs` | `number` | `2500` | 自动隐藏延迟（ms）。 |
+| `showLogo` | `boolean` | `false` | 是否显示角标 logo。 |
+| `logoUrl` | `string` | — | 自定义 logo URL；空则不显示。 |
+| `loadingText` | `string` | `'加载中' / 'Loading…'` | loading 浮层主文案。 |
+
+### 录像 / 截图
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `screenshot(name?)` | `Promise<PlayerScreenshotResult>` | — | 拍照。返回 `{ blob, url, width, height, capturedAt }`。 |
+| `startRecord(name?)` | `PlayerRecordHandle \| null` | — | 开启录像；返回句柄。 |
+| `stopRecord()` | `Promise<PlayerRecordResult \| null>` | — | 停止并下载。 |
+
+### 水印
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `watermark` | `PlayerWatermarkOptions` | — | 启动时叠加的水印。可后续 `setWatermark()` 改写。 |
+
+### 行为开关
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `keyboard` | `boolean` | `true` | 启用键盘快捷键。 |
+| `debug` | `boolean` | `false` | 控制台输出 listener 异常。 |
+| `zIndex` | `number` | `100` | 容器 z-index。 |
+| `decoder` | `{ decoderUrl?, wasmUrl? }` | — | wasm-ffmpeg 后端的 decoder 资源。 |
+
+### 渲染后端速查
 
 | `decoderBackend` | 管线是否自带传输？ | 渲染目标 | 适用场景 |
 | --- | --- | --- | --- |
-| `'mse'`（mpegts.js） | 是（`ownsTransport = true`） | `HTMLVideoElement` | Chromium / Firefox 下 CPU 占用最低；具备能力的浏览器可原生解码 H.265。 |
-| `'webrtc'`（ZLMediaKit） | 是 | `HTMLVideoElement` | 端到端延迟最低；需 HTTPS 或 localhost。 |
-| `'webcodecs-hw'` | 否 | `HTMLCanvasElement`（或通过 `useVideoRender` 使用 `<video>`） | WebGL 合成；Chromium / Firefox 硬件解码。 |
-| `'webcodecs-sw'` | 否 | `HTMLCanvasElement` | 强制软解。 |
-| `'wasm-ffmpeg'` | 否 | `HTMLCanvasElement` | 兜底软解；需要 `decoderUrl` / `wasmUrl`。 |
-| `'auto'` | n/a | 目标自适应 | MSE → WebCodecs HW → WebCodecs SW → WASM。 |
+| `'mse'`（mpegts.js） | 是（`ownsTransport = true`） | `<video>` | Chromium / Firefox 下 CPU 占用最低；具备能力的浏览器可原生 H.265。 |
+| `'webrtc'`（ZLMediaKit） | 是 | `<video>` | 端到端延迟最低（100~300ms）；需 HTTPS / localhost。 |
+| `'webcodecs-hw'` | 否 | `<canvas>`（或 `<video>` via `wcsUseVideoRender`） | WebGL 合成；Chromium / Firefox 硬件解码。 |
+| `'webcodecs-sw'` | 否 | `<canvas>` | 强制软解。 |
+| `'wasm-ffmpeg'` | 否 | `<canvas>` | 兜底软解；需要 `decoderUrl` / `wasmUrl`。 |
+| `'auto'` | — | — | MSE → WebCodecs HW → WebCodecs SW → WASM。 |
 
 ---
 
-## API 参考
-
-### `hqVideoPlayer`（静态类）
-
-- `hqVideoPlayer.configure(opts)` — 设置新绑定的全局默认值。
-- `hqVideoPlayer.bindVideoChannel(video, source, opts?)` → `MonitorSlot`。
-- `hqVideoPlayer.bindCanvasChannel(canvas, source, opts?)` → `MonitorSlot`。
-- `hqVideoPlayer.connect()` — 启动所有已绑定的槽位。
-- `hqVideoPlayer.pause()` — 关闭传输层，保留渲染器。
-- `hqVideoPlayer.resume()` — `connect` 的别名。
-- `hqVideoPlayer.clear()` — 移除全部槽位并释放资源。
-- `hqVideoPlayer.setFitMode(mode)` — 修改所有槽位的适配模式。
-- `hqVideoPlayer.getSlotIds()` → `string[]`。
-- `hqVideoPlayer.getSlot(slotId)` → `MonitorSlot | undefined`。
-
-### `MonitorSlot`
+## Player API & 事件
 
 ```ts
-new MonitorSlot({
-  slotId: 'cam-01',
-  video: myVideoElement,           // 或 canvas: myCanvasElement
-  source: { protocol: 'ws-flv', url: '...' },
-  decoderBackend: 'mse',           // 可选，覆盖全局配置
-  decoderMode: 'auto',
-  fitMode: 'contain',
-  autoStart: false,
-  decoderAssets: { decoderUrl, wasmUrl },
-});
+// 生命周期
+play(url: string | SourceOptions)
+pause(): void
+resume(): void
+destroy(): void
+isDestroyed(): boolean
 
-slot.on('status', (status) => { /* 'idle' | 'connecting' | 'buffering' | 'playing' | 'reconnecting' | 'paused' | 'frozen' | 'error' | 'no-signal' */ });
-slot.on('stats',  (stats)  => { /* 见 SlotStats */ });
-slot.on('error',  (err)    => { /* Error，message 形如 `[CODE] 描述`；结构化信息见 stats.lastError */ });
-slot.on('videoConfig', (config) => { /* 解封装器上报的 VideoConfig */ });
-slot.on('frame',  ({ frame, pts, duration }) => { /* Canvas 管线的裸 VideoFrame */ });
+// 视频控制
+fullscreen(): Promise<void>
+quitFullscreen(): Promise<void>
+isFullscreen(): boolean
 
-slot.start();
-slot.pause();
-slot.resume();
-slot.destroy();
+// 拍照 / 录像
+screenshot(name?: string): Promise<PlayerScreenshotResult | null>
+startRecord(name?: string): PlayerRecordHandle | null
+stopRecord(): Promise<PlayerRecordResult | null>
 
-slot.getStats();        // SlotStats，内含 lastError
-slot.getSource();       // SourceOptions 拷贝
-slot.getPipeline();     // 底层 RenderPipeline（高级用法）
-slot.getDecoderBackend();
-slot.setFitMode(mode);
-slot.resize({ w, h });
+// 音频
+setVolume(volume: number): void
+getVolume(): number
+mute(): void
+unmute(): void
+toggleMute(): void
+isMuted(): boolean
+
+// 旋转 / 缩放
+setRotate(deg: number): void
+getRotate(): number
+setScale(scale: number): void
+getScale(): number
+
+// 水印
+setWatermark(options: PlayerWatermarkOptions | null): void
+clearWatermark(): void
+
+// 状态查询
+getStatus(): SlotStatus
+getStats(): SlotStats
+getSource(): SourceOptions | null
+getBackend(): RenderBackend
+
+// 事件订阅（返回 unsubscribe）
+on<E>(event: E, listener: PlayerEventListener<E>): () => void
+off<E>(event: E, listener: PlayerEventListener<E>): void
 ```
 
-### `SlotStats`
+### 事件列表
+
+| 事件 | 触发时机 | payload |
+| --- | --- | --- |
+| `play` | play() 调用 | `void` |
+| `pause` | pause() 调用或状态切到 paused | `void` |
+| `frame` | 一帧被绘制（高频，默认不监听） | `{ pts }` |
+| `error` | 任何 ErrorCode | `{ code: ErrorCode, message, cause? }` |
+| `stats` | stats 更新（1~2 Hz） | `PlayerStatsPayload`（继承 `SlotStats` + `currentSource`） |
+| `state` | 状态字符串变化（jessibuca 风格） | `SlotStatus` |
+| `status` | 同上（兼容老 API 命名） | `SlotStatus` |
+| `fullscreen` | 进入 / 退出全屏 | `{ fullscreen }` |
+| `volume` | 音量 / 静音变化 | `{ volume, muted }` |
+| `screenshot` | 截图完成 | `{ blob, url, width, height, capturedAt }` |
+| `recordStart` | 录像开始 | `{ suggestedFilename, active, bytesRecorded }` |
+| `recordProgress` | 录像中段进度（可选） | 同上 |
+| `recordStop` | 录像停止，blob 准备好 | `{ blob, url, durationMs, bytesRecorded, suggestedFilename }` |
+| `watermark` | 水印 set / clear | `{ watermark: opts \| null }` |
+| `rotate` | `setRotate()` 调用 | `{ rotate }` |
+| `scale` | `setScale()` 调用 | `{ scale }` |
+| `timeout` | heartbeat 判定为 no-signal | `{ code: ErrorCode, message }` |
+| `destroy` | destroy() 调用 | `void` |
+
+### PlayerStatsPayload
 
 ```ts
+interface PlayerStatsPayload extends SlotStats {
+  currentSource: SourceOptions | null;
+}
+
 interface SlotStats {
   slotId: string;
   status: SlotStatus;
@@ -726,7 +468,7 @@ interface SlotStats {
   decoder?: DecoderStats;
   lastFramePts: number;
   lastFrameAt: number;
-  lastError?: PipelineError;       // 在（重）连成功时被清空
+  lastError?: PipelineError;
 }
 
 interface PipelineError {
@@ -737,39 +479,22 @@ interface PipelineError {
 }
 ```
 
-### 渲染管线事件
+### 键盘快捷键
 
-```ts
-pipeline.on('state', ({ status, error }) => { /* 权威状态 */ });
-pipeline.on('configured', ({ backend }) => {});
-pipeline.on('playing', () => {});
-pipeline.on('buffering', () => {});
-pipeline.on('frame', ({ pts, duration }) => {});
-pipeline.on('fallback', ({ from, to, code, message }) => {});   // 自管理管线的回退事件
-pipeline.on('error', ({ code, severity, fatal, message, detail }) => {});
-```
-
-### 底层辅助
-
-```ts
-import {
-  ErrorCode,
-  classifyError,    // (code) => 'fatal' | 'recoverable' | 'warning'
-  slotIdJitterMs,   // (slotId, max?) => 毫秒数；同一 slotId 总返回相同偏移
-  supportsWebRtcHevc,
-  isCodecSupportedByMSE,
-  createRenderPipeline,
-  autoChoose,
-} from 'hq-video-player';
-```
+| 键 | 默认行为 |
+| --- | --- |
+| `space` | 播放 / 暂停 |
+| `m` | 静音 / 取消静音 |
+| `f` | 进入 / 退出全屏 |
+| `←` / `→` | 音量 -5% / +5% |
+| `Esc` | 退出全屏 |
 
 ---
 
 ## 错误码
 
-所有通过 `state.error`、`slot.stats.lastError` 或 `transport.error` 抛出的失败都携带
-类型化的 `ErrorCode` 值。完整列表由 `error-code.ts` 导出，并作为 `ErrorCode` 常量从
-包根再次导出。
+所有通过 `player.on('error', …)` 收到的失败都携带类型化的 `ErrorCode` 值。完整列表由
+`error-code.ts` 导出，并作为 `ErrorCode` 常量从包根再次导出。
 
 ### 分类
 
@@ -779,47 +504,39 @@ import {
 | `WEBRTC_*` | 17 | `WebRtcRendererPipeline`，涵盖信令、ICE、回退、重连。 |
 | 通用 | 4 | `TARGET_INVALID`、`PROTOCOL_UNSUPPORTED`、`MEDIA_SOURCE_UNSUPPORTED`、`PIPELINE_DISPOSED`。 |
 
-### 严重性分类
+### 严重性
 
-`classifyError(code)` 返回以下三者之一：
+`classifyError(code)` 返回：
 
-- `'fatal'` — 永远不会自动重试。例如 `WS_FLV_HTTP_403`、`WS_FLV_HTTP_404`、
-  `WEBRTC_SIGNALING_AUTH_FAILED`、`WEBRTC_RECONNECT_EXHAUSTED`、
-  `WS_FLV_RECONNECT_EXHAUSTED`，以及能力缺失类（`WEBRTC_HEVC_UNSUPPORTED`、
-  `MEDIA_SOURCE_UNSUPPORTED`）。
+- `'fatal'` — 例如 `WS_FLV_HTTP_403` / `WS_FLV_HTTP_404` / `WEBRTC_SIGNALING_AUTH_FAILED` /
+  资源耗尽 / 能力缺失（`WEBRTC_HEVC_UNSUPPORTED`、`MEDIA_SOURCE_UNSUPPORTED`）。永远不会自动重试。
 - `'recoverable'` — 管线会自动重试；告警仍可能有用。
-- `'warning'` — 功能降级但不一定会自动恢复，例如 `WS_FLV_EOF_UNEXPECTED`、
-  `WS_FLV_DECODE_ERROR`。
+- `'warning'` — 例如 `WS_FLV_EOF_UNEXPECTED` / `WS_FLV_DECODE_ERROR`。降级但不一定会自动恢复。
 
 ### 常见用法
 
 ```ts
-import { ErrorCode, classifyError, type PipelineError } from 'hq-video-player';
+import { ErrorCode, classifyError } from 'hq-video-player';
 
-slot.on('error', (err) => {
-  const code = err.message.match(/^\[(\w+)\]/)?.[1] as ErrorCode | undefined;
-  if (!code) return;
+player.on('error', ({ code, message }) => {
   if (classifyError(code) === 'fatal') {
-    pageOperator({ slot: slot.slotId, code, message: err.message });
+    pageOperator({ slot: player.slotId, code, message });
   }
 });
 
-// 或者直接使用 stats 中的结构化字段：
-const stats = slot.getStats();
-if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
-  rotateTenantCredentials();
-}
+player.on('stats', (stats) => {
+  if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
+    rotateTenantCredentials();
+  }
+});
 ```
-
-完整的发布流程见 [`PUBLISHING.md`](./PUBLISHING.md)，错误码的权威定义见
-`src/shared/error-code.ts`。
 
 ---
 
 ## 状态机
 
-管线在每次状态转换时统一发出权威的 `state` 事件。`SlotStats.status` 会同步镜像最新
-状态。
+管线在每次状态转换时统一发出权威的 `state` 事件，Player 把它镜像到 `state` / `status`
+事件并维护 `SlotStats.status`。
 
 ```text
        idle ──► connecting ──► buffering ──► playing
@@ -838,75 +555,93 @@ if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
 | `idle` | 已绑定但尚未启动。 | 否 |
 | `connecting` | 正在建立连接或信令握手。 | 否 |
 | `buffering` | 连接成功，尚未解码出第一帧。 | 否 |
-| `playing` | 已解码至少一帧。 | 否（成功后会被清空） |
-| `reconnecting` | 连接已断开，退避与抖动已就位。 | 是 |
-| `paused` | 通过 `slot.pause()` / `hqVideoPlayer.pause()` 被用户暂停。 | 否 |
-| `frozen` | 看门狗触发（首帧超时或数据空闲 > `firstFrameTimeoutMs × 2`）。 | 通常是 |
+| `playing` | 已解码至少一帧。 | 否（成功后被清空） |
+| `reconnecting` | 连接已断开，退避 + 抖动已就位。 | 是 |
+| `paused` | 用户调用 `pause()` / `destroy()` 之外的暂停。 | 否 |
+| `frozen` | heartbeat 触发 `no-signal` 后由管线复检切换过来。 | 通常是 |
 | `error` | 致命错误，恢复已耗尽。 | 是（fatal） |
-| `no-signal` | `playing` 后超过 5 秒无帧。 | 偶尔 |
+| `no-signal` | heartbeat 在 `playing` 后未在 `timeout` 时间内收到新帧。 | 偶尔 |
 
-UI 侧只需订阅一次 `pipeline.on('state', …)`（或 `slot.on('status', …)`，即槽位级别的
-镜像事件），避免再从 `buffering` / `playing` 手工推导状态转换。
+UI 侧只需订阅一次 `player.on('state', …)`，避免再从 `buffering` / `playing` 手工推导。
 
 ---
 
 ## WebRTC + WS-FLV 回退
 
-`WebRtcRendererPipeline` 直接基于 `RTCPeerConnection` 完成 SDP/ICE 握手。当浏览器
-无法接收 HEVC，或所有 ICE 重启都已耗尽时，管线会在 `SourceOptions.fallback` 上拉起
-一条 `MpegtsRendererPipeline`：
+`WebRtcRendererPipeline` 直接基于 `RTCPeerConnection` 完成 SDP/ICE 握手。当浏览器无法接收
+HEVC，或所有 ICE 重启都已耗尽时，管线会在 `SourceOptions.fallback` 上拉起一条
+`MpegtsRendererPipeline`：
 
 ```ts
-const source: SourceOptions = {
+player.play({
   protocol: 'webrtc',
   url: 'webrtc://demo.zlm.example/index/api/webrtc?app=live&stream=cam01',
-  signaling: 'zlm-sdk',                 // 或 'whep'
+  signaling: 'zlm-sdk',
   preferredCodec: 'h265',
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-  iceDisconnectGraceMs: 5000,            // ICE 重启前的软超时
-  maxIceRestartAttempts: 2,              // 之后自动回退
+  iceDisconnectGraceMs: 5000,
+  maxIceRestartAttempts: 2,
   firstFrameTimeoutMs: 8000,
-  fallback: {
-    protocol: 'ws-flv',                  // 必填：ws-flv / http-flv / https-flv
-    url: 'wss://demo.zlm.example/live/cam01.flv',
-  },
-};
+  fallback: { protocol: 'ws-flv', url: 'wss://demo.zlm.example/live/cam01.flv' },
+});
 ```
 
-管线会自动完成：
-
-- 当 `preferredCodec: 'h265'` 时设置 HEVC 编码偏好。
-- 当浏览器未声明 HEVC 能力且 `preferredCodec === 'h265'` 时，自动回退到 MSE。
-- 最多执行 `maxIceRestartAttempts` 次 ICE 重启（每次按 `slotId` 抖动）。
-- 每次重试之间发出 `state: reconnecting`；恢复耗尽时发出 `state: error`；回退成功时
-  发出 `state: reconnecting → playing`。
-- 把信令端点的 HTTP 401/403 映射为 `WEBRTC_SIGNALING_AUTH_FAILED`（严重性为 `'fatal'`），
-  方便运维将告警路由到鉴权子系统。
+管线会自动：设置 HEVC 编码偏好、检测浏览器 HEVC 能力并 fallback、ICE restart 与抖动、
+把信令端点的 HTTP 401/403 映射为 `WEBRTC_SIGNALING_AUTH_FAILED`（severity = `'fatal'`），
+详见 [`src/renderer/WebRtcRendererPipeline.ts`](./src/renderer/WebRtcRendererPipeline.ts)。
 
 ---
 
 ## 重连错峰
 
-当大量通道同时重连时（例如上游服务器重启），朴素的指数退避会让所有重试时间对齐，
-从而形成新的风暴。本包内置确定性的每槽位抖动助手：
+Player 内置心跳 + 错峰重连。当大量 Player 实例同时重连时（例如上游服务器重启）：
 
 ```ts
-import { slotIdJitterMs } from 'hq-video-player';
-
 const baseDelay = 2000 * Math.pow(2, attempts);
-const jitter = slotIdJitterMs(slot.slotId);  // 0..500 ms
+const jitter = slotIdJitterMs(player.slotId);  // 0..500 ms
 const delay = baseDelay + jitter;
 ```
 
-`slotIdJitterMs` 是对 slotId 字符串做 FNV-1a 32 位哈希——同一 slotId 永远得到同一个
-偏移，因此多次重连之间抖动保持稳定。在默认边界（基础 2s × 重试次数、+500ms 抖动）下，
-32 路同时重连的重试窗口会铺开到大约 2.0–2.5 s × 4 次重试 = 最多 10 s 的真实时间分布。
+`slotIdJitterMs` 是对 `slotId` 字符串做 FNV-1a 32 位哈希——同一 slotId 永远得到同一个偏移，
+因此多次重连之间抖动保持稳定。
 
 抖动应用于以下三个调用点：
 
 - `WebSocketFlvTransport.scheduleReconnect` — WS-FLV / HTTP-FLV。
 - `WebRtcRendererPipeline.scheduleReconnectOrFail` — 非 HEVC 重连。
 - `WebRtcRendererPipeline.restartIceOrFail` — ICE 重启的重试间隔。
+
+---
+
+## 从 0.2.x 升级
+
+0.3.0 的主入口从静态类 `hqVideoPlayer` 迁移到实例化 `Player`。老 API 仍以 `@deprecated`
+形式保留为 compat shim：
+
+| 0.2.x | 0.3.0 推荐 |
+| --- | --- |
+| `hqVideoPlayer.configure(opts)` | `new Player({ ...opts })` |
+| `hqVideoPlayer.bindVideoChannel(v, src, opt)` | `new Player({ container: v, source: src })` + `player.play()` |
+| `hqVideoPlayer.bindCanvasChannel(c, src, opt)` | `new Player({ container: c, source: src })` + `player.play()` |
+| `hqVideoPlayer.connect()` | 遍历 `players[]` 调 `player.play(src)` 或 `player.resume()` |
+| `hqVideoPlayer.pause()` | 遍历 `players[]` 调 `player.pause()` |
+| `hqVideoPlayer.clear()` | 遍历 `players[]` 调 `player.destroy()` |
+| `hqVideoPlayer.create(opts)` | `new Player(opts)` |
+| `slot.on('status', …)` | `player.on('state', …)`（同时也保留 `on('status')`） |
+| `slot.on('error', …)` | `player.on('error', ({ code, message }) => …)` |
+| `slot.getStats()` | `player.getStats()` |
+| `slot.getPipeline().on('configured', …)` | `player.on('stats', …)`（已包含 backend） |
+
+兼容 shim（`hqVideoPlayer` 静态类）将保留到 **0.4.0**，让存量代码有充足迁移窗口。0.4.0
+之后会移除。
+
+迁移步骤：
+
+1. 把 `import { hqVideoPlayer } from 'hq-video-player'` 替换为 `import { Player } from 'hq-video-player'`。
+2. 把 `bindVideoChannel(videoEl, source, opts)` 替换为 `new Player({ container, source, ...opts }).play()`。
+3. 把 `slot.on('error', ...)` 替换为 `player.on('error', ({ code, message }) => ...)`。
+4. 把 `slot.getStats()` 等老方法对应改为 `player.getStats()`。
+5. UI 控制条 / 截图 / 录像 / 水印 等功能改由 Player 内置 UI 直接提供。
 
 ---
 
@@ -932,9 +667,9 @@ npm run build:package
 npm run publish:dry-run
 
 # 2. 升级版本号并发布到 npm
-npm run publish:patch      # 0.2.0 → 0.2.1
-npm run publish:minor      # 0.2.0 → 0.3.0
-npm run publish:major      # 0.2.0 → 1.0.0
+npm run publish:patch      # 0.3.0 → 0.3.1
+npm run publish:minor      # 0.3.0 → 0.4.0
+npm run publish:major      # 0.3.0 → 1.0.0
 
 # 3. Beta 通道
 npm run tag:beta
@@ -956,6 +691,9 @@ npm run tag:beta
 - [ ] 音频解码 / 播放。
 - [ ] 音视频同步。
 - [ ] 长时间内存压力测试（24h × 32 通道）。
+- [ ] 0.4.0：移除 `hqVideoPlayer` compat shim。
+- [ ] 0.5.0：自适应码率 (ABR)、字幕轨道 (CEA-608/708)。
+- [ ] 0.6.0：5+ 种皮肤主题、可自定义快捷键。
 
 ---
 
