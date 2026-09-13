@@ -1,6 +1,6 @@
 /**
- * Bit reader for codec-specific data parsing (SPS, etc.).
- * Big-endian, MSB first.
+ * 用于解析编码相关数据（如 SPS）的位读取器。
+ * 大端序，最高有效位优先。
  */
 // SPS 是按位编码的，使用 MSB 顺序读取可以避免手工移位造成边界错误。
 
@@ -9,8 +9,8 @@ export class BitReader {
   private bitsAvail: number;
 
   constructor(buffer: ArrayBufferLike, byteOffset = 0, byteLength?: number) {
-    // Cast to ArrayBuffer for DataView — we never share across threads,
-    // so SAB widening from callers is benign here.
+    // 转换为 ArrayBuffer 供 DataView 使用；这里不会跨线程共享，
+    // 因此调用方传入 SAB 时的类型放宽不会带来问题。
     this.view = new DataView(buffer as ArrayBuffer, byteOffset, byteLength);
     this.bitsAvail = (byteLength ?? this.view.byteLength) * 8;
   }

@@ -3,10 +3,10 @@
  *
  * 实现要点:
  * - <video>:HTMLVideoElement.videoWidth/Height 为真实像素,ctx.drawImage(video, ...);
- *   注意 video 必须满足 readyState >= 2 才能 drawImage(currentTime too)
+ *   注意 video 必须满足 readyState >= 2 才能 drawImage（currentTime 也一样）。
  * - <canvas>:直接 canvas.toBlob(...) 即可(不需要先 drawImage,因为 canvas 已经在显示视频)。
  *
- * 返回 PlayerScreenshotResult;外部负责 revokeObjectURL。
+ * 返回 PlayerScreenshotResult；由外部负责调用 revokeObjectURL。
  */
 
 import type { PlayerScreenshotResult } from '../core/PlayerEvents';

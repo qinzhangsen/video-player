@@ -1,9 +1,8 @@
 /**
- * Annex-B byte-stream utilities for AVC / HEVC NALUs.
+ * AVC / HEVC NALU 的 Annex-B 字节流工具。
  *
- * WebCodecs VideoDecoder accepts Annex-B (description contains SPS/PPS in
- * length-prefixed form); the FLV demuxer sometimes emits sequence headers
- * already in Annex-B, so we need a tiny parser to recover individual NALUs.
+ * WebCodecs VideoDecoder 接受 Annex-B（description 中的 SPS/PPS 使用长度前缀格式）；
+ * FLV 解复用器有时会直接输出 Annex-B 格式的序列头，因此需要一个小型解析器提取独立 NALU。
  *
  * 仅暴露当前路径下被实际使用的 split / isAnnexB;其余工具(长度前缀↔Annex-B 双向转换)
  * 在引入 WebCodecs↔WASM 桥接或 H.264 RTP 解复用时再加,避免在公共包中堆死代码。
@@ -13,9 +12,9 @@ import { ANNEX_B_START_CODE_3, ANNEX_B_START_CODE_4 } from './nalu';
 const ANNEX_B_START_CODE_MIN_LEN = 3;
 
 /**
- * Locate all NALU start codes in an Annex-B byte stream.
- * Returns offsets where [0x00 0x00 0x00 0x01] or [0x00 0x00 0x01] begin,
- * and the start code length (3 or 4).
+ * 定位 Annex-B 字节流中的所有 NALU 起始码。
+ * 返回 [0x00 0x00 0x00 0x01] 或 [0x00 0x00 0x01] 的起始偏移，
+ * 以及起始码长度（3 或 4）。
  */
 function findAnnexBNaluStartOffsets(data: Uint8Array): Array<{ offset: number; startCodeLen: 3 | 4 }> {
   const result: Array<{ offset: number; startCodeLen: 3 | 4 }> = [];
@@ -40,8 +39,8 @@ function findAnnexBNaluStartOffsets(data: Uint8Array): Array<{ offset: number; s
 }
 
 /**
- * Split an Annex-B byte stream into individual NALUs (without start codes).
- * Returns an empty array if no start code is present.
+ * 将 Annex-B 字节流拆分为独立 NALU（不包含起始码）。
+ * 如果不存在起始码，则返回空数组。
  */
 export function splitAnnexB(data: Uint8Array): Uint8Array[] {
   const offsets = findAnnexBNaluStartOffsets(data);
@@ -59,7 +58,7 @@ export function splitAnnexB(data: Uint8Array): Uint8Array[] {
 }
 
 /**
- * Detect whether a buffer starts with an Annex-B start code (3 or 4 bytes).
+ * 检测缓冲区是否以 Annex-B 起始码（3 或 4 字节）开头。
  */
 export function isAnnexB(data: Uint8Array): boolean {
   if (data.length < ANNEX_B_START_CODE_MIN_LEN) return false;

@@ -1,12 +1,12 @@
 /**
- * hqVideoPlayer (兼容 shim):把 0.3.0 之前"静态类"风格的调用翻译成新的 Player 实例。
+ * hqVideoPlayer（兼容 shim）：把 0.3.0 之前“静态类”风格的调用翻译成新的 Player 实例。
  *
  * 历史:
  * - 0.1.x / 0.2.x 的 API 是 `hqVideoPlayer.bindVideoChannel(...)` + `hqVideoPlayer.connect()` /
  *   `pause()` 等全局槽位管理。
  * - 0.3.0 起,推荐使用 `new Player(...)` + `player.play(url)`;每个 Player 独立生命周期。
  *
- * shim 行为:
+ * shim 行为：
  * - `hqVideoPlayer.create(opts)` 返回一个新 Player 实例(主路径迁移入口);该方法不保留注册表。
  * - 旧 API:
  *     `bindVideoChannel / bindCanvasChannel / connect / pause / resume / clear /
@@ -49,7 +49,7 @@ let globalDecoderAssets: DecoderAssetOptions = {};
 let globalAutoStart = true;
 
 export class hqVideoPlayer {
-  private constructor() { /* static only */ }
+  private constructor() { /* 仅提供静态方法 */ }
 
   /**
    * 主路径迁移入口:返回一个新的 Player 实例。
@@ -140,7 +140,7 @@ export class hqVideoPlayer {
     host.style.inset = '0';
     host.style.display = 'none';
     let root: HTMLElement = host;
-    try { root = resolveContainer(host, 1); } catch { /* ignore */ }
+    try { root = resolveContainer(host, 1); } catch { /* 忽略 */ }
     root.appendChild(canvas);
     const player = new Player({
       container: root,
@@ -191,10 +191,10 @@ export class hqVideoPlayer {
   static setFitMode(mode: VideoFitMode): void {
     globalFitMode = mode;
     for (const player of playerRegistry.values()) {
-      // 当前 Player 暂未暴露 setFitMode,但底层 slot 可用:
+      // 当前 Player 暂未暴露 setFitMode，但底层 slot 可用：
       try {
         player.slot.setFitMode(mode);
-      } catch { /* ignore */ }
+      } catch { /* 忽略 */ }
     }
   }
 

@@ -1,6 +1,6 @@
 /**
- * H265 (HEVC) SPS parsing and codec string construction.
- * Reference: ISO/IEC 23008-2 Section 7.3.2.2 (SPS) + ISO/IEC 14496-15 for codec string format.
+ * 解析 H265（HEVC）SPS 并构造 codec 字符串。
+ * 参考标准：ISO/IEC 23008-2 第 7.3.2.2 节（SPS）及 ISO/IEC 14496-15 codec 字符串格式。
  */
 // HEVC 除 SPS 外还需要 VPS/PPS；这里同时构造 hvc1 字符串和 HVCC 描述块。
 
@@ -22,9 +22,9 @@ export function parseHevcSps(sps: Uint8Array): HevcSpsInfo {
   if (sps.length < 4) throw new RangeError('parseHevcSps: SPS too short');
   const rbsp = removeEmulationPreventionBytes(sps.subarray(2));
   const br = new BitReader(rbsp.buffer, rbsp.byteOffset, rbsp.byteLength);
-  br.readU(4); // sps_video_parameter_set_id
+  br.readU(4); // SPS 视频参数集 ID（sps_video_parameter_set_id）
   const maxSubLayersMinus1 = br.readU(3);
-  br.readU(1); // sps_temporal_id_nesting_flag
+  br.readU(1); // SPS 时间层嵌套标志（sps_temporal_id_nesting_flag）
 
   const generalProfileSpace = br.readU(2);
   const generalTierFlag = br.readU(1);
@@ -49,7 +49,7 @@ export function parseHevcSps(sps: Uint8Array): HevcSpsInfo {
     if (subLevelPresent[i]) br.skip(8);
   }
 
-  br.readUE(); // sps_seq_parameter_set_id
+  br.readUE(); // SPS 序列参数集 ID（sps_seq_parameter_set_id）
   const chromaFormatIdc = br.readUE();
   if (chromaFormatIdc === 3) br.skip(1);
   const picWidthInLumaSamples = br.readUE();
@@ -101,8 +101,8 @@ function removeEmulationPreventionBytes(data: Uint8Array): Uint8Array {
 }
 
 export function buildHevcCodecString(s: HevcSpsInfo): string {
-  // RFC 6381 serializes profile compatibility in profile-number bit order,
-  // which is the reverse of the SPS bitstream representation.
+  // RFC 6381 按 profile 编号的位顺序序列化 profile 兼容性，
+  // 这与 SPS 比特流中的表示顺序相反。
   const profile = s.generalProfileIdc.toString(10);
   const compat = reverseBits32(s.generalProfileCompatibilityFlags).toString(16);
   const tierLevel = `${s.generalTierFlag ? 'H' : 'L'}${s.generalLevelIdc}`;
@@ -132,10 +132,10 @@ function formatConstraintBytes(value: bigint): string {
 }
 
 /**
- * Build HEVCDecoderConfigurationRecord for WebCodecs.decoderConfig.description.
- * Spec: ISO/IEC 14496-15 Section 8.3.2.1
+ * 为 WebCodecs.decoderConfig.description 构造 HEVCDecoderConfigurationRecord。
+ * 规范：ISO/IEC 14496-15 第 8.3.2.1 节。
  *
- * Simplified: contains only one array of nalus (vps/sps/pps) at array_completeness=1.
+ * 简化实现：仅包含一个 NALU 数组（VPS/SPS/PPS），array_completeness=1。
  */
 export function buildHevcDescription(
   vps: Uint8Array,
@@ -144,9 +144,8 @@ export function buildHevcDescription(
   info: HevcSpsInfo,
   lengthSizeMinusOne = 3,
 ): ArrayBuffer {
-  // 22-byte ISO/IEC 14496-15 HEVCDecoderConfigurationRecord header.
-  // We mostly leave reserved fields zero — WebCodecs only requires
-  // configurationVersion, codec identification, and lengthSizeMinusOne.
+  // ISO/IEC 14496-15 HEVCDecoderConfigurationRecord 的 22 字节头部。
+  // 保留字段大多置零；WebCodecs 只要求 configurationVersion、codec 标识和 lengthSizeMinusOne。
   const header = new Uint8Array(22);
   header[0] = 1;
   header[1] = (info.generalProfileSpace << 6) | (info.generalTierFlag << 5) | info.generalProfileIdc;
@@ -171,7 +170,7 @@ export function buildHevcDescription(
   header[20] = 0;
   header[21] = 0x0c | (lengthSizeMinusOne & 0x03);
 
-  // numOfArrays (1 byte) + 3 arrays (VPS, SPS, PPS)
+  // numOfArrays（1 字节）+ 3 个数组（VPS、SPS、PPS）
   const numArrays = 3;
   let arrSize = 1;
   for (const n of [vps, sps, pps]) arrSize += 1 + 2 + 2 + n.length;

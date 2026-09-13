@@ -22,6 +22,7 @@ import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
 import { WasmRendererPipeline } from './WasmRendererPipeline';
 import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
 import { WebRtcRendererPipeline } from './WebRtcRendererPipeline';
+import { AudioEngine } from '../audio/AudioEngine';
 import type { SourceOptions } from '../shared/protocol';
 import { type RenderBackend, type RenderPipeline, type RenderTarget } from './types';
 
@@ -30,16 +31,22 @@ export interface CreatePipelineOptions {
   backend: RenderBackend | 'auto';
   target: RenderTarget;
   assets?: DecoderAssetOptions;
-  /** WebCodecs 专用:auto | hardware | software */
+  /** WebCodecs 专用：auto | hardware | software。 */
   decoderMode?: DecoderMode;
   /** WebCodecs 专用:把 VideoFrame 转给 <video>(jessibuca wcsUseVideoRender) */
   useVideoRender?: boolean;
+  /** MSE 直播延迟目标（秒）。 */
+  videoBuffer?: number;
+  /** 是否为直播流。 */
+  isLive?: boolean;
   source?: SourceOptions;
+  /** 所有后端共用的音频输出与控制层。 */
+  audio?: AudioEngine;
 }
 
 export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipeline {
   if (opts.source?.protocol === 'webrtc') {
-    return new WebRtcRendererPipeline();
+    return new WebRtcRendererPipeline({ slotId: opts.slotId, audio: opts.audio ?? new AudioEngine() });
   }
   if (opts.backend === 'auto') {
     return autoChoose(opts);
@@ -50,13 +57,19 @@ export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipelin
 export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
   const slotId = opts.slotId;
   const assets = opts.assets ?? {};
+  const audio = opts.audio ?? new AudioEngine();
   switch (backend) {
     case 'mse':
-      return new MpegtsRendererPipeline({ slotId });
+      return new MpegtsRendererPipeline({
+        slotId,
+        videoBuffer: opts.videoBuffer,
+        isLive: opts.isLive,
+        audio,
+      });
     case 'webrtc':
-      return new WebRtcRendererPipeline({ slotId });
+      return new WebRtcRendererPipeline({ slotId, audio });
     case 'wasm-ffmpeg':
-      return new WasmRendererPipeline(slotId, assets);
+      return new WasmRendererPipeline(slotId, assets, audio);
     case 'webcodecs-hw':
     case 'webcodecs-sw':
       return new WebCodecsRendererPipeline({
@@ -64,6 +77,7 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
         assets,
         decoderMode: opts.decoderMode ?? (backend === 'webcodecs-hw' ? 'hardware' : 'software'),
         useVideoRender: opts.useVideoRender ?? false,
+        audio,
       });
     default: {
       const _exhaustive: never = backend;
@@ -76,14 +90,21 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
  * 自动选择后端:仅依据当前环境,不需要 codec config(配置会在 feedVideoConfig 时到达)。
  */
 export function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
-  if (opts.source?.protocol === 'webrtc') return new WebRtcRendererPipeline();
-  // 1. MSE:仅在 target 是 video 时候选,且环境支持 MediaSource + mpegts.js
+  if (opts.source?.protocol === 'webrtc') {
+    return new WebRtcRendererPipeline({ slotId: opts.slotId, audio: opts.audio ?? new AudioEngine() });
+  }
+  // 1. MSE：仅在 target 是 video 且环境支持 MediaSource + mpegts.js 时选择
   if (opts.target.kind === 'video' && typeof MediaSource !== 'undefined') {
     if (canMpegtsRun()) {
-      return new MpegtsRendererPipeline();
+      return new MpegtsRendererPipeline({
+        slotId: opts.slotId,
+        videoBuffer: opts.videoBuffer,
+        isLive: opts.isLive,
+        audio: opts.audio ?? new AudioEngine(),
+      });
     }
   }
-  // 2. WebCodecs(默认 hardware,可由 decoderMode 控制)
+  // 2. WebCodecs（默认 hardware，可由 decoderMode 控制）
   if (typeof VideoDecoder !== 'undefined') {
     const mode = opts.decoderMode ?? 'auto';
     if (mode === 'software') {
@@ -92,11 +113,11 @@ export function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): Render
     return new WebCodecsRendererPipeline({ ...opts, decoderMode: 'hardware' });
   }
   // 3. WASM 兜底
-  return new WasmRendererPipeline(opts.slotId, opts.assets ?? {});
+  return new WasmRendererPipeline(opts.slotId, opts.assets ?? {}, opts.audio ?? new AudioEngine());
 }
 
 /**
- * mpegts.js 是否能在当前浏览器里跑起来?
+ * mpegts.js 是否能在当前浏览器中运行？
  * - isSupported():基础检查(MediaSource + Web Worker + WebSocket)。
  */
 function canMpegtsRun(): boolean {

@@ -301,7 +301,6 @@ next();
 | --- | --- | --- | --- |
 | `useMSE` | `boolean` | `true` | jessibuca 兼容字段。开启则允许 MSE 后端。 |
 | `useWCS` | `boolean` | `true` | jessibuca 兼容字段。开启则允许 WebCodecs 后端。 |
-| `useWebGPU` | `boolean` | `false` | jessibuca 字段，目前不区分 GPU 探测，留作扩展。 |
 | `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | 见下 | 显式覆盖；优先级最高。 |
 | `decoderMode` | `'auto' \| 'hardware' \| 'software'` | `'auto'` | WebCodecs 专用。 |
 | `wcsUseVideoRender` | `boolean` | `false` | WebCodecs 模式下输出 `<video>`（jessibuca wcsUseVideoRender）。 |
@@ -319,8 +318,8 @@ next();
 | --- | --- | --- | --- |
 | `source` | `SourceOptions \| string` | — | 初始播放源；如果 `autoplay=true`，构造后立即 play。 |
 | `autoplay` | `boolean` | `false` | 部分浏览器会拦截带声音的自动播放。 |
-| `isLive` | `boolean` | `true` | 是否直播（影响 reconnectDelayMs / firstFrameTimeoutMs 默认值）。 |
-| `videoBuffer` | `number` | `0.2` | MSE / WebCodecs 额外缓冲（秒）。 |
+| `isLive` | `boolean` | `true` | 是否按直播模式配置 MSE 后端。 |
+| `videoBuffer` | `number` | `0.2` | MSE 直播延迟目标（秒）。 |
 | `muted` | `boolean` | `true` | jessibuca 默认静音；中国境内浏览器均不会拦截。 |
 | `volume` | `number` | `1` | 初始音量 0..1。 |
 

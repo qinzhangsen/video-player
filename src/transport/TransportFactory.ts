@@ -4,8 +4,7 @@
  * 已实现:
  * - ws-flv / ws-h264 / ws-h265 → WebSocketFlvTransport(三者都走 FLV demuxer,差异在 sequence header)
  *
- * 占位:
- * - webrtc → WebRtcTransport(实现尚未完成,connect() 会立即抛出明确错误)
+ * WebRTC 由 WebRtcRendererPipeline 自管理,不会经过本工厂。
  *
  * 待实现:
  * - http-flv → HttpFlvTransport(fetch + ReadableStream)
@@ -15,14 +14,12 @@
 
 import type { ITransport } from './ITransport';
 import { WebSocketFlvTransport } from './ws/WebSocketFlvTransport';
-import { WebRtcTransport } from './webrtc/WebRtcTransport';
 import type { SourceOptions, SourceProtocol } from '../shared/protocol';
 
 export class TransportFactory {
   /**
-   * @param slotId Stable per-slot identifier. Used by transports to derive
-   *               deterministic reconnect jitter so 32 channels don't
-   *               reconnect in lock-step after a server hiccup.
+   * @param slotId 稳定的槽位标识。传输层据此计算确定性的重连抖动，
+   *               避免 32 路通道在服务器故障后同时重连。
    */
   static create(opts: SourceOptions, slotId: string): ITransport {
     switch (opts.protocol) {
@@ -31,7 +28,7 @@ export class TransportFactory {
       case 'ws-h265':
         return new WebSocketFlvTransport(opts.url, slotId, opts);
       case 'webrtc':
-        return new WebRtcTransport(opts.url, slotId, opts);
+        throw new Error('WebRTC must use WebRtcRendererPipeline instead of TransportFactory');
       case 'http-flv':
       case 'hls':
       case 'webtransport':

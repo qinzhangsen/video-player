@@ -16,6 +16,7 @@
  */
 
 import mpegts from 'mpegts.js';
+import { AudioEngine } from '../audio/AudioEngine';
 import type { SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import {
@@ -32,9 +33,13 @@ interface PlaceholderConfig {
   fill: string;
 }
 
-/** Stable per-slot identifier; used by the connection watchdog for jittered retries. */
+/** 稳定的槽位标识；连接看门狗用它计算带抖动的重试延迟。 */
 export interface MpegtsRendererPipelineOptions {
   slotId?: string;
+  /** 直播延迟目标（秒）。 */
+  videoBuffer?: number;
+  isLive?: boolean;
+  audio?: AudioEngine;
 }
 
 export class MpegtsRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
@@ -50,6 +55,9 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   private player: mpegts.Player | null = null;
   private video: HTMLVideoElement | null = null;
   private readonly slotId: string;
+  private readonly videoBuffer: number;
+  private readonly isLive: boolean;
+  private readonly audio: AudioEngine;
 
   private fitMode: 'contain' | 'stretch' = 'contain';
 
@@ -76,9 +84,12 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   constructor(opts: MpegtsRendererPipelineOptions = {}) {
     super();
     this.slotId = opts.slotId ?? 'mse-unknown';
+    this.videoBuffer = Math.min(Math.max(opts.videoBuffer ?? 0.2, 0.05), 30);
+    this.isLive = opts.isLive ?? true;
+    this.audio = opts.audio ?? new AudioEngine();
   }
 
-  // ---------- lifecycle ----------
+  // ---------- 生命周期 ----------
 
   async attach(target: RenderTarget): Promise<void> {
     if (this.disposed) throw new Error('MpegtsRendererPipeline: disposed');
@@ -92,7 +103,9 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.video.autoplay = true;
     this.video.controls = false;
     this.video.disablePictureInPicture = true;
-    try { this.video.load(); } catch { /* ignore */ }
+    try { this.video.load(); } catch { /* 忽略 */ }
+    this.audio.attachNativeMedia(this.video);
+    this.audio.setDefaultPath('native');
     this.attached = true;
     this.setState('idle');
   }
@@ -102,11 +115,12 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.unload();
     const v = this.video;
     if (v) {
-      try { v.pause(); } catch { /* ignore */ }
-      try { v.removeAttribute('src'); } catch { /* ignore */ }
-      try { v.load(); } catch { /* ignore */ }
+      try { v.pause(); } catch { /* 忽略 */ }
+      try { v.removeAttribute('src'); } catch { /* 忽略 */ }
+      try { v.load(); } catch { /* 忽略 */ }
     }
     this.video = null;
+    this.audio.detachNativeMedia(v ?? undefined);
     this.attached = false;
   }
 
@@ -149,27 +163,30 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     const mediaDataSource: mpegts.MediaDataSource = {
       type: 'flv',
       url: source.url,
-      isLive: true,
+      isLive: this.isLive,
       cors: true,
       withCredentials: false,
-      hasAudio: false, // 当前 demo 链接仅含视频;若以后需要音频,改成 source.hasAudio ?? true 并同步 av 轨道
+      hasAudio: source.receiveAudio ?? false,
       hasVideo: true,
     };
 
     const config: mpegts.Config = {
       enableWorker: true,           // 解复用放进 Worker,降低主线程抖动
       enableWorkerForMSE: true,     // SourceBuffer 喂数据也走 Worker
-      enableStashBuffer: false,      // 直播开 stash buffer 抗网络抖动;低延迟场景可以 false
+      // 音视频直播也保留一个小型 IO stash，吸收 WebSocket 到包抖动。
+      // 最终延迟仍由 liveBufferLatency* 限制和追赶。
+      enableStashBuffer: true,
       stashInitialSize: 256,        // KB
-      isLive: true,
-      liveBufferLatencyChasing: true,
-      liveBufferLatencyMinRemain: 0.1,
-      liveBufferLatencyMaxLatency: 0.5,
+      isLive: this.isLive,
+      liveBufferLatencyChasing: this.isLive,
+      liveBufferLatencyMinRemain: this.videoBuffer / 2,
+      liveBufferLatencyMaxLatency: this.videoBuffer,
       // H.265 + MSE 在某些浏览器上 MSE 不收,先试一次;不行再走 WebCodecs/WASM。
       autoCleanupSourceBuffer: true,
       autoCleanupMaxBackwardDuration: 30,
       autoCleanupMinBackwardDuration: 10,
-      fixAudioTimestampGap: false,  // 纯视频不需要
+      // 音频开启后补齐不连续的时间戳间隙，避免 AAC 断续和音画同步抖动。
+      fixAudioTimestampGap: true,
       deferLoadAfterSourceOpen: true,
     };
 
@@ -196,8 +213,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       }
     });
     player.on(mpegts.Events.ERROR, (errType, errDetail, errInfo) => {
-      // errType ∈ ErrorTypes (NETWORK_ERROR / MEDIA_ERROR / OTHER_ERROR)
-      // errDetail ∈ ErrorDetails (NETWORK_TIMEOUT / MEDIA_FORMAT_ERROR / MEDIA_CODEC_UNSUPPORTED ...)
+      // errType 属于 ErrorTypes（NETWORK_ERROR / MEDIA_ERROR / OTHER_ERROR）
+      // errDetail 属于 ErrorDetails（NETWORK_TIMEOUT / MEDIA_FORMAT_ERROR / MEDIA_CODEC_UNSUPPORTED 等）
       // errInfo 含 { errCode, errMsg, url, ... }
       const info = (errInfo ?? {}) as { errCode?: number; errMsg?: string; url?: string };
       const code = classifyMpegtsError(errType as string, errDetail as string, info.errCode);
@@ -237,14 +254,14 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     if (!this.player) return;
     const p = this.player;
     this.player = null;
-    try { p.pause(); } catch { /* ignore */ }
-    try { p.unload(); } catch { /* ignore */ }
-    try { p.detachMediaElement(); } catch { /* ignore */ }
-    try { p.destroy(); } catch { /* ignore */ }
+    try { p.pause(); } catch { /* 忽略 */ }
+    try { p.unload(); } catch { /* 忽略 */ }
+    try { p.detachMediaElement(); } catch { /* 忽略 */ }
+    try { p.destroy(); } catch { /* 忽略 */ }
     this.clearWatchdog();
   }
 
-  // ---------- input (no-op for self-managed pipelines) ----------
+  // ---------- 输入（自管理管线为空操作） ----------
 
   // mpegts.js 自己解复用,所以这几个方法都是 no-op;但必须保留实现以满足 RenderPipeline 接口。
   feedVideoConfig(_config: VideoConfig): void { /* mpegts.js 内部处理 */ }
@@ -252,7 +269,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   feedAudioConfig(_config: AudioConfig): void { /* mpegts.js 内部处理 */ }
   feedAudioPacket(_packet: AudioPacket): void { /* mpegts.js 内部处理 */ }
 
-  // ---------- render ----------
+  // ---------- 渲染 ----------
 
   resize(size: { w: number; h: number }): void {
     if (!this.video) return;
@@ -280,7 +297,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     return { ...this.stats };
   }
 
-  // ---------- internals ----------
+  // ---------- 内部实现 ----------
 
   private applyObjectFit(): void {
     if (!this.video) return;
@@ -325,8 +342,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   /**
-   * Authoritative state emission. Routes through `state` (new) and the legacy
-   * `buffering` / `playing` channels so existing UI keeps working.
+   * 发出权威状态事件。通过新的 `state` 和旧版 `buffering` / `playing` 通道分发，
+   * 以保持现有 UI 正常工作。
    */
   private setState(next: RenderStatus, error?: import('../shared/error-code').PipelineError): void {
     if (this.state === next && !error) return;
@@ -361,9 +378,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   /**
-   * After a fatal error we let the caller drive recovery; meanwhile arm a
-   * watchdog so a hung player doesn't keep the slot at `error` forever if
-   * the surrounding hqVideoPlayer decides to retry.
+   * 发生致命错误后由调用方驱动恢复；同时启动看门狗，
+   * 避免外围 hqVideoPlayer 决定重试时卡死的播放器永远停留在 `error`。
    */
   private scheduleFirstFrameWatch(): void {
     this.clearWatchdog();
@@ -402,7 +418,7 @@ function placeholderColor(status: RenderStatus): string {
 }
 
 /**
- * Best-effort mapping from mpegts.js error codes to our internal enum.
+ * 尽力将 mpegts.js 错误码映射为内部枚举。
  * mpegts.js 不保证 errCode 跨版本稳定,所以这里优先匹配 errDetail 字符串,
  * 仅当无法识别时回退到 errCode 数字。
  */

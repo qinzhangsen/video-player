@@ -21,7 +21,7 @@
  * ```
  *
  * 内部:
- * - 维护一个 MonitorSlot 实例(MSE 路径 self-managed,WebCodecs/WASM 路径由 Player 持有 video/canvas)。
+ * - 维护一个 MonitorSlot 实例（MSE 路径自管理传输，WebCodecs/WASM 路径由 Player 持有 video/canvas）。
  * - PlayerInternals 跟踪状态/心跳/录像,跨多个状态。
  * - UI 子模块(Container/ControlBar/Overlays/Screenshot/Recorder/Watermark)按需创建。
  *
@@ -78,7 +78,7 @@ export class Player {
   readonly container: PlayerContainer;
   readonly overlays: PlayerOverlays;
   readonly controlBar: PlayerControlBar | null;
-  readonly slot: MonitorSlot;
+  slot: MonitorSlot;
   private readonly listeners = new Map<PlayerEventName, Set<AnyListener>>();
   private readonly state: PlayerInternalsState;
   private readonly options: ResolvedPlayerCoreOptions;
@@ -100,7 +100,8 @@ export class Player {
     const container = new PlayerContainer({
       root,
       controls: opts.controls !== false,
-      showLogo: false,
+      showLogo: Boolean(opts.showLogo),
+      logoUrl: opts.logoUrl,
       language,
       zIndex,
     });
@@ -116,7 +117,6 @@ export class Player {
     const volume = opts.volume ?? 1;
     const muted = opts.muted !== false;
     const startInternals = createPlayerInternals(slotId, {
-      isLive: opts.isLive ?? true,
       heartbeat: opts.heartbeat ?? 2000,
       timeout: opts.timeout ?? 5000,
       muted,
@@ -130,7 +130,7 @@ export class Player {
     this.state = startInternals;
     this.watermark = new PlayerWatermark(this.container.watermarkContainer);
 
-    // 控制条:always/auto 取决于 controls 配置
+    // 控制条：always/auto 取决于 controls 配置
     this.controlBar = opts.controls !== false
       ? new PlayerControlBar({
         container: this.container.controlBarContainer,
@@ -139,12 +139,16 @@ export class Player {
         showScale,
         showWatermark,
         showDestroy,
+        autoHide: opts.autoHideControls !== false,
         autoHideMs: opts.controlAutoHideDelayMs ?? 2500,
         onCommand: (cmd, value) => this.handleControlCommand(cmd, value),
         initial: { muted, volume, state: 'idle' },
       })
       : null;
-    this.container.setControls(opts.controls !== false, opts.controls === false ? 'hidden' : 'auto');
+    this.container.setControls(
+      opts.controls !== false,
+      opts.controls === false ? 'hidden' : (opts.autoHideControls === false ? 'always' : 'auto'),
+    );
     this.container.setRotate(opts.rotate ?? 0);
     this.container.setScale(opts.scale ?? 1);
 
@@ -204,10 +208,12 @@ export class Player {
       loadingText: opts.loadingText ?? (language === 'zh-CN' ? '加载中' : 'Loading…'),
       muted,
       volume,
+      audioMode: opts.audioMode ?? 'auto',
       keyboard: opts.keyboard !== false,
       debug: Boolean(opts.debug),
       zIndex,
       decoder: opts.decoder,
+      errorFormatter: opts.errorFormatter,
       source: typeof opts.source === 'string' ? { protocol: 'ws-flv', url: opts.source } : opts.source,
     };
     this.options = resolvedCoreOptions;
@@ -217,7 +223,7 @@ export class Player {
     if (resolvedCoreOptions.source) {
       source = resolvedCoreOptions.source;
     } else {
-      // Placeholder 占位,play(url) 会覆盖。
+      // Placeholder 占位，play(url) 会覆盖。
       source = { protocol: 'ws-flv', url: '' };
     }
     this.state.source = source;
@@ -235,6 +241,11 @@ export class Player {
       autoStart: false, // 由 Player.play() 显式控制
       decoderAssets: opts.decoder,
       transportHub,
+      videoBuffer: resolvedCoreOptions.videoBuffer,
+      isLive: resolvedCoreOptions.isLive,
+      muted,
+      volume,
+      audioMode: resolvedCoreOptions.audioMode,
     };
     this.slot = new MonitorSlot(slotOpts);
 
@@ -256,7 +267,7 @@ export class Player {
       // 异步启动,避免阻塞构造
       queueMicrotask(() => {
         if (!this.destroyed && !this.playStarted) {
-          try { this.play(typeof opts.source === 'string' ? opts.source : (opts.source?.url || '')); } catch { /* ignore */ }
+          try { this.play(typeof opts.source === 'string' ? opts.source : (opts.source?.url || '')); } catch { /* 忽略 */ }
         }
       });
     }
@@ -291,10 +302,15 @@ export class Player {
     this.overlays.show('loading');
     this.controlBar?.setState('connecting');
     try {
+      if (this.slot.getSource().protocol !== source.protocol) {
+        this.rebuildSlotForProtocol(source);
+      } else {
+        this.slot.replaceSource(source);
+      }
       this.slot.start();
     } catch (err) {
-      // 当前 source 与后端不兼容时(例如 user pass a ws-flv url to a wasm slot),
-      // 内部 Record 仍可能被 MonitorSlot 接受。这里 surface error。
+      // 当前 source 与后端不兼容时（例如把 ws-flv URL 传给 wasm 槽位），
+      // 内部 Record 仍可能被 MonitorSlot 接受，这里直接暴露错误。
       const code = ErrorCode.PROTOCOL_UNSUPPORTED;
       this.emitError(code, err instanceof Error ? err.message : String(err));
     }
@@ -380,7 +396,7 @@ export class Player {
       PlayerRecorder.start(
         target,
         this.state.record,
-        () => { /* recorder progress callback - bytes aggregated inside */ },
+        () => { /* 录像进度回调，字节数在内部累计 */ },
       );
     } catch (err) {
       // 即使降级到默认 mime,MediaRecorder 仍可能抛错;回退 try。
@@ -433,10 +449,7 @@ export class Player {
   setVolume(volume: number): void {
     const v = Math.max(0, Math.min(1, volume));
     this.state.volume = v;
-    if (!this.state.muted) {
-      const video = this.container.getVideoElement();
-      if (video) video.volume = v;
-    }
+    this.slot.setVolume(v);
     this.controlBar?.setVolume(v);
     this.emitVolume();
   }
@@ -446,16 +459,14 @@ export class Player {
 
   mute(): void {
     this.state.muted = true;
-    const video = this.container.getVideoElement();
-    if (video) video.muted = true;
+    this.slot.setMuted(true);
     this.controlBar?.setMuted(true);
     this.emitVolume();
   }
 
   unmute(): void {
     this.state.muted = false;
-    const video = this.container.getVideoElement();
-    if (video) video.muted = false;
+    this.slot.setMuted(false);
     this.controlBar?.setMuted(false);
     this.emitVolume();
   }
@@ -527,9 +538,12 @@ export class Player {
     // slot.on('stats') 镜像 stats(加入 currentSource)
     this.slot.on('stats', (stats) => {
       this.state.lastStats = { ...stats };
+      if (this.options.showBandwidth) {
+        this.container.setBandwidth(formatBandwidth(stats));
+      }
       this.emit('stats', this.toPlayerStats(stats));
     });
-    // slot.on('error') → emit('error')
+    // 将 slot.on('error') 转发为 emit('error')。
     this.slot.on('error', (err) => {
       // err.message 形如 `[CODE] rest`;解析回 code
       const m = /^\[([A-Z_0-9]+)\]\s*(.*)$/.exec(err.message);
@@ -563,9 +577,10 @@ export class Player {
     else if (status === 'no-signal') level = 'no-signal';
     else if (status === 'idle') level = 'loading';
     if (level === 'error' && this.state.lastError) {
+      const message = this.formatErrorMessage(this.state.lastError.code, this.state.lastError.message);
       this.overlays.show('error', {
         code: this.state.lastError.code,
-        message: this.state.lastError.message,
+        message,
         reconnectable: true,
       });
     } else {
@@ -580,7 +595,7 @@ export class Player {
       case 'play':
         if (this.state.lastStats.status === 'paused') this.resume();
         else if (this.state.source) {
-          // 已经在播时按下 play 按钮 toggle 暂停
+          // 已经在播放时按下 play 按钮即可切换为暂停
           if (this.state.lastStats.status === 'playing') this.pause();
           else this.play(this.state.source);
         }
@@ -622,7 +637,7 @@ export class Player {
         this.destroy();
         break;
       default:
-        // noop
+        // 无操作
         break;
     }
   }
@@ -652,6 +667,78 @@ export class Player {
     this.emit('error', payload);
   }
 
+  /**
+   * 不同协议可能要求不同的渲染目标（例如 WebRTC 必须使用 video，裸 H.264 自动路径使用 canvas）。
+   * 因此跨协议换源时重建槽位和管线；同协议换 URL 则由 MonitorSlot 原地重启。
+   */
+  private rebuildSlotForProtocol(source: SourceOptions): void {
+    this.slot.destroy();
+
+    const useVideo = this.requiresVideoTarget(source);
+    let video = this.container.getVideoElement();
+    let canvas = this.container.getCanvasElement();
+    if (useVideo && !video) {
+      canvas = null;
+      this.container.setCanvasElement(null);
+      video = document.createElement('video');
+      video.muted = this.state.muted;
+      video.volume = this.state.volume;
+      video.playsInline = true;
+      video.autoplay = false;
+      video.disablePictureInPicture = true;
+      this.container.setVideoElement(video);
+    } else if (!useVideo && !canvas) {
+      video = null;
+      this.container.setVideoElement(null);
+      canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      this.container.setCanvasElement(canvas);
+    }
+
+    this.slot = new MonitorSlot({
+      slotId: this.slotId,
+      source,
+      video: video ?? undefined,
+      canvas: canvas ?? undefined,
+      size: { w: this.options.width, h: this.options.height },
+      decoderBackend: this.options.decoderBackend === 'auto' ? undefined : this.options.decoderBackend,
+      decoderMode: this.options.decoderMode,
+      useVideoRender: this.options.useVideoRender,
+      fitMode: this.options.fitMode,
+      autoStart: false,
+      decoderAssets: this.options.decoder,
+      transportHub: TransportWorkerHub.instance(),
+      videoBuffer: this.options.videoBuffer,
+      isLive: this.options.isLive,
+      muted: this.state.muted,
+      volume: this.state.volume,
+      audioMode: this.options.audioMode ?? 'auto',
+    });
+    this.mountListeners();
+  }
+
+  private requiresVideoTarget(source: SourceOptions): boolean {
+    if (source.protocol === 'webrtc') return true;
+    if (this.options.decoderBackend === 'mse' || this.options.decoderBackend === 'webrtc') return true;
+    if (this.options.decoderBackend === 'webcodecs-hw' || this.options.decoderBackend === 'webcodecs-sw') {
+      return this.options.useVideoRender;
+    }
+    if (this.options.decoderBackend === 'auto') {
+      return source.protocol === 'ws-flv' || source.protocol === 'http-flv';
+    }
+    return false;
+  }
+
+  private formatErrorMessage(code: ErrorCode, message: string): string {
+    try {
+      return this.options.errorFormatter?.({ code, message }) ?? message;
+    } catch (err) {
+      if (this.options.debug) console.error('[Player] errorFormatter threw', err);
+      return message;
+    }
+  }
+
   private emitVolume(): void {
     this.emit('volume', { volume: this.state.volume, muted: this.state.muted });
   }
@@ -659,7 +746,7 @@ export class Player {
   private installKeyboard(): void {
     if (this.options.keyboard === false) return;
     const handler = (e: KeyboardEvent) => {
-      // 仅在容器获得焦点或 mouse over 时响应(避免抢全局)。
+      // 仅在容器获得焦点或鼠标悬停时响应（避免抢占全局快捷键）。
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
       if (e.code === 'Space') {
@@ -729,6 +816,21 @@ export class Player {
 // ----------------------------------------------------------------------
 // 工具函数
 // ----------------------------------------------------------------------
+
+function formatBandwidth(stats: SlotStats): string | null {
+  const parts: string[] = [];
+  const fps = stats.decoder?.fps;
+  if (typeof fps === 'number' && Number.isFinite(fps)) {
+    parts.push(`FPS ${fps.toFixed(1)}`);
+  }
+  const bitrate = stats.transport?.bitrateBps;
+  if (typeof bitrate === 'number' && Number.isFinite(bitrate) && bitrate > 0) {
+    const unit = bitrate >= 1_000_000 ? 'Mbps' : 'Kbps';
+    const value = bitrate >= 1_000_000 ? bitrate / 1_000_000 : bitrate / 1_000;
+    parts.push(`${value.toFixed(1)} ${unit}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
 
 function detectSource(url: string): SourceOptions {
   const lower = url.toLowerCase();

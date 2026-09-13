@@ -10,6 +10,8 @@
  */
 
 import { TransportWorkerClient } from './TransportWorkerClient';
+import { AudioEngine } from '../audio/AudioEngine';
+import type { AudioMode } from '../audio/types';
 import { createRenderPipeline } from '../renderer/RendererPipelineFactory';
 import type { RenderBackend, RenderPipeline, RenderTarget } from '../renderer/types';
 import type { SourceOptions, DecoderAssetOptions } from '../shared/protocol';
@@ -23,24 +25,32 @@ export type SlotStatus = SlotStats['status'];
 
 export interface SlotOptions {
   slotId: string;
-  /** Existing canvas target, kept for backwards compatibility. */
+  /** 为向后兼容保留的现有 canvas 目标。 */
   canvas?: HTMLCanvasElement;
-  /** Jessibuca-compatible WCS target. */
+  /** 兼容 Jessibuca 的 WCS 目标。 */
   video?: HTMLVideoElement;
   source: SourceOptions;
-  /** Optional width/height for canvas (defaults to canvas client size) */
+  /** canvas 的可选宽高（默认为 canvas 客户端尺寸）。 */
   size?: { w: number; h: number };
-  /** Decoding/render backend: 'auto' | 'mse' | 'webrtc' | 'wasm-ffmpeg' | 'webcodecs-hw' | 'webcodecs-sw' */
+  /** 解码/渲染后端：'auto' | 'mse' | 'webrtc' | 'wasm-ffmpeg' | 'webcodecs-hw' | 'webcodecs-sw'。 */
   decoderBackend?: RenderBackend | 'auto';
   /** WebCodecs 专用:'auto' | 'hardware' | 'software' */
   decoderMode?: 'auto' | 'hardware' | 'software';
   /** WebCodecs 专用:把 VideoFrame 推给 <video>(jessibuca wcsUseVideoRender) */
   useVideoRender?: boolean;
-  /** How the decoded frame is fitted inside the render target. */
+  /** 解码帧在渲染目标中的适配方式。 */
   fitMode?: VideoFitMode;
+  /** MSE 直播延迟目标（秒）。 */
+  videoBuffer?: number;
+  /** 是否为直播流。 */
+  isLive?: boolean;
   autoStart?: boolean;
   decoderAssets?: DecoderAssetOptions;
   transportHub?: TransportWorkerHub;
+  /** 播放器初始音频状态；MSE/WebRTC 原生音轨与 WASM PCM 共用此出口。 */
+  muted?: boolean;
+  volume?: number;
+  audioMode?: AudioMode;
 }
 
 type Listener<T> = (data: T) => void;
@@ -54,14 +64,15 @@ interface SlotEvents {
 }
 
 /**
- * A single video slot: transport (worker) → render pipeline (decode + render).
- * This is the building block of the multi-channel wall.
+ * 单个视频槽位：传输（Worker）→ 渲染管线（解码 + 渲染）。
+ * 这是多通道视频墙的基本单元。
  */
 export class MonitorSlot {
   readonly slotId: string;
   readonly canvas: HTMLCanvasElement | null;
   readonly video: HTMLVideoElement | null;
   readonly pipeline: RenderPipeline;
+  readonly audio: AudioEngine;
 
   /**
    * ownsTransport=true 的管线(例如 mpegts.js)自己管理 WebSocket / FLV 字节 / 解复用,
@@ -97,6 +108,12 @@ export class MonitorSlot {
     this.decoderBackend = opts.decoderBackend ?? 'auto';
     this.autoStart = opts.autoStart ?? true;
     this.decoderAssets = opts.decoderAssets;
+    this.audio = new AudioEngine({
+      muted: opts.muted,
+      volume: opts.volume,
+      mode: opts.audioMode,
+      onError: (error) => this.emit('error', error),
+    });
 
     const fitMode = opts.fitMode ?? 'contain';
 
@@ -119,6 +136,9 @@ export class MonitorSlot {
       decoderMode: opts.decoderMode ?? 'auto',
       useVideoRender: opts.useVideoRender ?? false,
       source: opts.source,
+      videoBuffer: opts.videoBuffer,
+      isLive: opts.isLive,
+      audio: this.audio,
     });
     void this.pipeline.attach(target);
 
@@ -171,13 +191,13 @@ export class MonitorSlot {
       this.stats.lastFrameAt = performance.now();
     });
     this.pipeline.on('state', ({ status, error }) => {
-      // Authoritative state machine — pipelines own this, the slot reflects it.
+      // 权威状态机由管线维护，槽位只负责反映状态。
       this.setStatus(status, error);
     });
     this.pipeline.on('error', (err) => {
       if (err.fatal) {
-        // A self-managed pipeline has exhausted its own recovery path. Marking
-        // the slot terminal also allows a later resume()/connect() to restart it.
+        // 自管理管线已耗尽自身的恢复路径。将槽位置为终态后，
+        // 后续 resume()/connect() 仍可重新启动管线。
         this.started = false;
       }
       const code = (err.code as ErrorCode) ?? ErrorCode.PIPELINE_DISPOSED;
@@ -190,19 +210,10 @@ export class MonitorSlot {
       this.emit('error', new Error(`[${code}] ${err.message}`));
       this.emit('stats', this.stats);
     });
-    this.pipeline.on('playing', () => {
-      // No-op here; `state: playing` already drove setStatus via the state event.
-      // We keep this listener for backward compatibility with callers that may
-      // subscribe to `playing` directly (e.g. legacy dashboards).
-    });
-    this.pipeline.on('buffering', () => {
-      // Same as above; status changes are surfaced via the `state` event.
-    });
-
     if (this.autoStart) this.start();
   }
 
-  // ---------- public API ----------
+  // ---------- 公开 API ----------
 
   resize(size: { w: number; h: number }): void {
     this.pipeline.resize(size);
@@ -215,6 +226,19 @@ export class MonitorSlot {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.startCurrentSource();
+  }
+
+  /**
+   * 替换播放源。正在播放时由底层传输/管线清理旧连接后重启，
+   * 避免 Player 状态与实际传输源不一致。
+   */
+  replaceSource(source: SourceOptions): void {
+    this.source = source;
+    if (this.started) this.startCurrentSource();
+  }
+
+  private startCurrentSource(): void {
     if (this.transport) {
       this.transport.start(this.source);
     } else if (this.pipeline.load) {
@@ -243,6 +267,15 @@ export class MonitorSlot {
       this.transport.terminate();
     }
     this.pipeline.dispose();
+    this.audio.close();
+  }
+
+  setMuted(muted: boolean): void {
+    this.audio.setMuted(muted);
+  }
+
+  setVolume(volume: number): void {
+    this.audio.setVolume(volume);
   }
 
   on<E extends keyof SlotEvents>(event: E, listener: Listener<SlotEvents[E]>): () => void {
@@ -265,7 +298,7 @@ export class MonitorSlot {
   getDecoderBackend(): RenderBackend | 'auto' { return this.decoderBackend; }
   getPipeline(): RenderPipeline { return this.pipeline; }
 
-  // ---------- internals ----------
+  // ---------- 内部实现 ----------
 
   private setStatus(status: SlotStatus, error?: PipelineError): void {
     if (this.status === status && !error) return;
@@ -274,8 +307,7 @@ export class MonitorSlot {
     if (error) {
       this.stats.lastError = error;
     } else if (status === 'playing' || status === 'buffering') {
-      // Successful transition clears the previous error so dashboards can
-      // distinguish historical vs active failures.
+      // 成功转换后清除之前的错误，便于监控面板区分历史故障和当前故障。
       this.stats.lastError = undefined;
     }
     this.updateHealth();
@@ -313,10 +345,12 @@ export class MonitorSlot {
   }
 
   private onAudioConfig(config: AudioConfig): void {
+    if (!this.source.receiveAudio) return;
     this.pipeline.feedAudioConfig(config);
   }
 
   private onAudioPacket(packet: AudioPacket): void {
+    if (!this.source.receiveAudio) return;
     this.pipeline.feedAudioPacket(packet);
   }
 

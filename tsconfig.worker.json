@@ -31,6 +31,7 @@
     "src/demuxer/**/*",
     "src/decoder/**/*",
     "src/codec/**/*",
+    "src/audio/types.ts",
     "src/shared/**/*"
   ],
   "exclude": ["node_modules", "dist"]

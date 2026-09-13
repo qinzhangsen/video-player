@@ -27,8 +27,7 @@ export type RenderTarget =
   | { kind: 'video'; video: HTMLVideoElement };
 
 /**
- * Re-export of the canonical lifecycle so consumers don't need to import from
- * `shared/stats` just to type a callback.
+ * 重新导出标准生命周期类型，调用方无需仅为标注回调类型而导入 `shared/stats`。
  */
 export type RenderStatus = SlotStatus;
 
@@ -45,8 +44,7 @@ export interface RenderPipelineStats {
 }
 
 /**
- * Structured pipeline error. `severity` defaults to `classifyError(code)`
- * when not provided.
+ * 结构化管线错误。未提供 `severity` 时默认使用 `classifyError(code)` 推导。
  */
 export interface PipelineErrorPayload {
   code: ErrorCode;
@@ -58,15 +56,15 @@ export interface PipelineErrorPayload {
 
 export interface RenderPipelineEvents {
   configured: { backend: RenderBackend };
-  /** A self-managed pipeline selected a lower-compatibility fallback backend. */
+  /** 自管理传输的管线选择了兼容性更低的兜底后端。 */
   fallback: { from: RenderBackend; to: RenderBackend; code: ErrorCode; message: string };
   frame: { pts: number; duration: number };
   buffering: void;
   playing: void;
   /**
-   * Authoritative state-machine emission. Listeners (UI, dashboards) should
-   * subscribe here rather than infer transitions from `buffering` / `playing`.
-   * `error` is set when the transition is caused by a structured error.
+   * 状态机的权威事件。监听方（UI、监控面板）应订阅此事件，
+   * 不要从 `buffering` / `playing` 推断状态转换。
+   * 当转换由结构化错误触发时会设置 `error` 字段。
    */
   state: { status: RenderStatus; error?: PipelineError };
   error: PipelineErrorPayload;
@@ -108,7 +106,7 @@ export interface RenderPipeline {
   resize(size: { w: number; h: number }): void;
   setFitMode(mode: 'contain' | 'stretch'): void;
 
-  /** 显示占位画面(idle / paused / error / no-signal / reconnecting / frozen / buffering) */
+  /** 显示占位画面（idle / paused / error / no-signal / reconnecting / frozen / buffering）。 */
   renderPlaceholder(status: RenderStatus): void;
 
   getStats(): RenderPipelineStats;

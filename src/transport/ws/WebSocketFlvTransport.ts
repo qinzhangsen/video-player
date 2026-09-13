@@ -12,13 +12,13 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
 
   // WebSocket 使用 arraybuffer 接收，避免 Blob 转换带来的额外延迟和内存拷贝。
   readonly url: string;
-  /** Stable slot identifier; drives deterministic reconnect jitter. */
+  /** 稳定的槽位标识；用于计算确定性的重连抖动。 */
   readonly slotId: string;
 
   private ws: WebSocket | null = null;
   private opts: Required<Pick<SourceOptions, 'autoReconnect' | 'maxReconnectAttempts' | 'reconnectDelayMs'>>;
 
-  // stats
+  // 统计信息
   private stats: TransportStats = {
     bytesReceived: 0,
     packetsReceived: 0,
@@ -27,18 +27,18 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
     bitrateBps: 0,
   };
 
-  // reconnect
+  // 重连
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closedByUser = false;
   private openResolve: (() => void) | null = null;
   private openReject: ((err: TransportErrorPayload) => void) | null = null;
 
-  // bitrate smoothing
+  // 比特率平滑
   private lastBytesSampleAt = 0;
   private lastBytesSample = 0;
 
-  /** Maximum per-slot reconnect jitter (ms). Each slot gets a stable hash-derived offset. */
+  /** 每个槽位的最大重连抖动（毫秒），每个槽位获得稳定哈希计算出的偏移。 */
   private readonly jitterMaxMs: number;
 
   constructor(url: string, slotId: string, opts: SourceOptions) {
@@ -90,9 +90,9 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
       };
 
       ws.onerror = () => {
-        // The `error` event precedes `close` with no useful detail. Surface a
-        // generic connect failure here; the eventual `close` event will
-        // decide between `reconnecting` and `error` based on retry budget.
+        // `error` 事件会先于 `close` 发生，且通常没有有用的细节。
+        // 这里先报告通用连接失败，后续 `close` 事件再根据重试预算决定进入
+        // `reconnecting` 还是 `error`。
         const payload = this.makeError(ErrorCode.WS_FLV_CONNECT_FAILED,
           `WebSocket error: ${this.url}`, { url: this.url });
         this.emit('error', payload);
@@ -138,7 +138,7 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
     if (dt >= 1000) {
       const dBytes = this.stats.bytesReceived - this.lastBytesSample;
       const bitrate = (dBytes * 8) / (dt / 1000);
-      // exponential smoothing
+      // 指数平滑
       this.stats.bitrateBps = this.stats.bitrateBps === 0
         ? bitrate
         : 0.8 * this.stats.bitrateBps + 0.2 * bitrate;
@@ -163,13 +163,13 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
     this.stats.reconnectCount++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      this.connect().catch(() => { /* will retry via onclose */ });
+      this.connect().catch(() => { /* onclose 中会重试 */ });
     }, delay);
   }
 
   /**
-   * Build a structured transport error. We deliberately avoid throwing Error
-   * so the chain stays typed end-to-end.
+   * 构造结构化传输错误。这里特意不抛出 Error，
+   * 以便整个链路保持类型化。
    */
   private makeError(code: ErrorCode, message: string, detail?: unknown): TransportErrorPayload {
     return { code, message, detail };

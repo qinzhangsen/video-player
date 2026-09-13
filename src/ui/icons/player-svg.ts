@@ -71,7 +71,7 @@ export function icon(name: IconName, opts: IconOptions = {}): string {
 }
 
 export function loadingSpinner(size = 38, color = '#4ad6ff'): string {
-  // 旋转的圆形 loader(独立于 icon,用于居中 loading 占位)。
+  // 旋转的圆形加载器（独立于图标，用于居中显示加载占位）。
   const stroke = 3;
   return `<svg class="hq-loading-spinner" xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 50 50" aria-hidden="true">
     <circle cx="25" cy="25" r="20" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="${stroke}"/>

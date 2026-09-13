@@ -1,6 +1,6 @@
 /**
- * NALU header utilities for H264 (Annex-B) and H265 (Annex-B).
- * Reference:
+ * H264（Annex-B）和 H265（Annex-B）的 NALU 头工具。
+ * 参考标准：
    - H264: ISO/IEC 14496-10 / ITU-T H.264, Section 7.3.1
    - H265: ISO/IEC 23008-2 / ITU-T H.265, Section 7.3.1.2
  */
@@ -9,7 +9,7 @@
 export const ANNEX_B_START_CODE_3 = new Uint8Array([0x00, 0x00, 0x01]);
 export const ANNEX_B_START_CODE_4 = new Uint8Array([0x00, 0x00, 0x00, 0x01]);
 
-/** H264 forbidden bit + NAL type extraction */
+/** 提取 H264 禁止位和 NAL 类型。 */
 export function parseAvcNaluHeader(byte0: number, _byte1: number) {
   const forbiddenZeroBit = byte0 >>> 7;
   const nalRefIdc = (byte0 >>> 5) & 0x03;
@@ -17,7 +17,7 @@ export function parseAvcNaluHeader(byte0: number, _byte1: number) {
   return { forbiddenZeroBit, nalRefIdc, nalUnitType };
 }
 
-/** H264 NAL unit types we care about */
+/** 关注的 H264 NAL 单元类型。 */
 export enum H264NalUnitType {
   Unspecified = 0,
   SliceNonIdr = 1,
@@ -38,7 +38,7 @@ export enum H264NalUnitType {
   DepthParameterSet = 16,
 }
 
-/** H265 NAL unit types (from first byte) */
+/** H265 NAL 单元类型（取自第一个字节）。 */
 export enum H265NalUnitType {
   TrailN = 0,
   TrailR = 1,
@@ -64,7 +64,7 @@ export enum H265NalUnitType {
   SuffixSei = 40,
 }
 
-/** H265 NAL header is 2 bytes */
+/** H265 NAL 头部长度为 2 字节。 */
 export function parseHevcNaluHeader(byte0: number, byte1: number) {
   const forbiddenZeroBit = byte0 >>> 7;
   const nalUnitType = (byte0 >>> 1) & 0x3f;

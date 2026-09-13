@@ -1,13 +1,13 @@
 /**
  * PlayerOptions:实例化 Player 的全部可配置字段。
  *
- * 设计目标:与 jessibuca 兼容的主字段(useMSE / useWCS / useWebGPU / wcsUseVideoRender / isLive /
+ * 设计目标:与 jessibuca 兼容的主字段(useMSE / useWCS / wcsUseVideoRender / isLive /
  * videoBuffer / heartbeat / timeout / showBandwidth / rotate / debug)加上本包扩展字段
  * (decoderMode、loadingText、controls、watermark、keyboard 等)。
  *
  * 字段说明:
  * - container:必填,接受 CSS selector 字符串或 HTMLElement(jessibuca 也强制要求)。
- * - useMSE/useWCS/useWebGPU:用于协议选择,均映射到 RenderBackend(auto 探测链路)。
+ * - useMSE/useWCS:用于协议选择,均映射到 RenderBackend(auto 探测链路)。
  * - wcsUseVideoRender:true 时 WebCodecs 后端输出走 <video> 元素,代替 canvas。
  * - decoder:wasm-ffmpeg 后端的 decoderUrl/wasmUrl。
  * - source:可选,初始播放源;也可用 `player.play(url)` 后续切换。
@@ -23,6 +23,7 @@
 import type { SourceOptions } from '../shared/protocol';
 import type { DecoderMode } from '../decoder/IDecoder';
 import type { VideoFitMode } from '../core/wall-types';
+import type { AudioMode } from '../audio/types';
 
 export type PlayerContainer = string | HTMLElement;
 
@@ -62,8 +63,6 @@ export interface PlayerOptions {
   useMSE?: boolean;
   /** 是否启用 WebCodecs(WCS)后端。等价于 `decoderBackend === 'webcodecs-hw' | 'webcodecs-sw'`。 */
   useWCS?: boolean;
-  /** WebCodecs 软硬解;默认 'auto'。 */
-  useWebGPU?: boolean; // jessibuca 兼容字段,本包当前不区分 GPU/非 GPU,留作扩展位
   /** WebCodecs 内部 'auto' | 'hardware' | 'software';默认 'auto'。 */
   decoderMode?: DecoderMode;
   /** 强制覆盖 jessibuca 字段组合出的后端选择;优先级最高。 */
@@ -72,9 +71,9 @@ export interface PlayerOptions {
   wcsUseVideoRender?: boolean;
 
   // ---------- 媒体行为 ----------
-  /** 是否为直播(影响 reconnectDelayMs / firstFrameTimeoutMs 默认值)。默认 true。 */
+  /** 是否按直播模式配置 MSE 后端。默认 true。 */
   isLive?: boolean;
-  /** MSE/WCS 的额外缓冲(秒);默认 0.2。 */
+  /** MSE 直播延迟目标(秒);默认 0.2。 */
   videoBuffer?: number;
   /** 注入初始播放源;若提供,Player 构造后立即调用 play()。 */
   source?: SourceOptions | string;
@@ -84,6 +83,8 @@ export interface PlayerOptions {
   muted?: boolean;
   /** 初始音量 0..1;默认 1。 */
   volume?: number;
+  /** 音频路径：auto 按管线选择，native/wasm/disabled 可显式覆盖。 */
+  audioMode?: AudioMode;
 
   // ---------- 心跳 / 超时 ----------
   /** 心跳间隔(ms);0 表示禁用。默认 2000。 */
@@ -165,9 +166,11 @@ export interface ResolvedPlayerCoreOptions {
   loadingText: string;
   muted: boolean;
   volume: number;
+  audioMode: AudioMode;
   keyboard: boolean;
   debug: boolean;
   zIndex: number;
+  errorFormatter?: PlayerOptions['errorFormatter'];
   decoder?: NonNullable<PlayerOptions['decoder']>;
   source?: SourceOptions;
 }
@@ -196,6 +199,9 @@ function wrapRoot(el: HTMLElement, zIndex: number): HTMLElement {
     root = el;
   } else {
     root = document.createElement('div');
+    // 记录由播放器创建的包装节点。destroy() 时必须移除它，否则在同一宿主中
+    // 重新创建 Player 会不断追加 100% 高度的旧节点，新画面最终被宿主裁掉。
+    root.dataset['hqPlayerOwned'] = '1';
     el.appendChild(root);
   }
   root.dataset['hqPlayerRoot'] = '1';

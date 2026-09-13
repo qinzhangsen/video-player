@@ -4,8 +4,8 @@ import type { SourceProtocol } from '@shared/protocol';
 import type { ErrorCode } from '@shared/error-code';
 
 /**
- * Minimal event-emitter surface used by transports.
- * Each `on()` returns an unsubscribe function.
+ * 传输层使用的最小事件发射器接口。
+ * 每次调用 `on()` 都会返回取消订阅函数。
  *
  * `data` 携带从网络收到的原始字节(FLV / TS / 裸 H.264 等),由 demuxer 在
  * transport.worker 内部消费。
@@ -13,9 +13,8 @@ import type { ErrorCode } from '@shared/error-code';
 type Listener<T> = (data: T) => void;
 
 /**
- * Structured transport error. Callers can branch on `code` for alerting and
- * recovery; `detail` carries protocol-specific context (HTTP status, ws close
- * code, etc).
+ * 结构化传输错误。调用方可以根据 `code` 分支执行告警和恢复；
+ * `detail` 携带协议相关上下文（HTTP 状态、WebSocket 关闭码等）。
  */
 export interface TransportErrorPayload {
   code: ErrorCode;
@@ -35,7 +34,7 @@ export interface ITransport {
   readonly type: SourceProtocol;
   readonly latencyHint: 'ultra-low' | 'low' | 'normal';
   readonly url: string;
-  /** Stable slot identifier; used for deterministic reconnect jitter. */
+  /** 稳定的槽位标识；用于计算确定性的重连抖动。 */
   readonly slotId: string;
 
   connect(): Promise<void>;

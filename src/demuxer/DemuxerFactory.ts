@@ -9,7 +9,7 @@ export function createDemuxer(protocol: SourceProtocol): IDemuxer {
       return new FlvDemuxer();
     case 'ws-h264':
     case 'ws-h265':
-      // same FLV parser — codec is determined by sequence header
+      // 使用同一个 FLV 解析器，编码格式由序列头决定。
       return new FlvDemuxer();
     case 'http-flv':
       return new FlvDemuxer();

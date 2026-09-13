@@ -1,5 +1,5 @@
 /**
- * PlayerControlBar:控制条(play/pause/mute/volume/screenshot/record/fullscreen + 可选 rotate/scale/watermark/destroy)。
+ * PlayerControlBar：控制条（播放/暂停/静音/音量/截图/录像/全屏，另有旋转/缩放/水印/销毁）。
  *
  * 行为:
  * - 出现/隐藏:由 host(传入的 HTMLElement)的 :hover / 控制条自身决定;
@@ -38,6 +38,7 @@ export interface PlayerControlBarOptions {
   showScale?: boolean;
   showWatermark?: boolean;
   showDestroy?: boolean;
+  autoHide?: boolean;
   autoHideMs?: number;
   onCommand: (cmd: ControlCommand, value?: unknown) => void;
   /** 外部修改显示字段(state/volume/muted/recording) 的方法 */
@@ -78,6 +79,7 @@ export class PlayerControlBar {
       showScale: opts.showScale ?? false,
       showWatermark: opts.showWatermark ?? false,
       showDestroy: opts.showDestroy ?? false,
+      autoHide: opts.autoHide ?? true,
       autoHideMs: opts.autoHideMs ?? 2500,
       initial,
     };
@@ -131,7 +133,7 @@ export class PlayerControlBar {
     this.container.innerHTML = '';
   }
 
-  // ---------- internals ----------
+  // ---------- 内部实现 ----------
 
   private buildUI(): void {
     const opts = this.options;
@@ -225,7 +227,7 @@ export class PlayerControlBar {
     const onEnter = () => {
       const root = this.container.parentElement;
       if (!root) return;
-      root.dataset['controls'] = 'auto';
+      root.dataset['controls'] = this.options.autoHide ? 'auto' : 'always';
       if (this.autoHideTimer != null) {
         window.clearTimeout(this.autoHideTimer);
         this.autoHideTimer = null;
@@ -234,6 +236,10 @@ export class PlayerControlBar {
     const onLeave = () => {
       const root = this.container.parentElement;
       if (!root) return;
+      if (!this.options.autoHide) {
+        root.dataset['controls'] = 'always';
+        return;
+      }
       // 录制中常驻显示
       if (this.recording) {
         root.dataset['controls'] = 'always';

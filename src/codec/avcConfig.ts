@@ -1,8 +1,8 @@
 /**
- * H264 SPS parsing and codec string construction.
- * Used to derive WebCodecs codec string ("avc1.PPCCLL") from raw SPS NALU.
+ * 解析 H264 SPS 并构造 codec 字符串。
+ * 用于从原始 SPS NALU 生成 WebCodecs codec 字符串（"avc1.PPCCLL"）。
  *
- * Reference: ISO/IEC 14496-10 Section 7.3.3.1
+ * 参考标准：ISO/IEC 14496-10 第 7.3.3.1 节。
  */
 // 从 H264 SPS/PPS 生成 WebCodecs 所需的 codec 字符串和 configuration record。
 
@@ -10,7 +10,7 @@ import { BitReader } from './bitReader';
 
 export interface SpsInfo {
   profileIdc: number;
-  /** Constraint flags byte from SPS byte[1] (constraint_set0..5 + reserved_zero_2bits). */
+  /** SPS byte[1] 中的约束标志字节（constraint_set0..5 + reserved_zero_2bits）。 */
   constraintFlags: number;
   levelIdc: number;
   width: number;
@@ -20,37 +20,36 @@ export interface SpsInfo {
 
 export function parseSps(sps: Uint8Array): SpsInfo {
   if (sps.length < 4) throw new RangeError('parseSps: SPS too short');
-  // SPS RBSP (after the NAL header byte):
-  //   byte 0: profile_idc
-  //   byte 1: constraint_set0..5_flags + reserved_zero_2bits
-  //   byte 2: level_idc
-  //   byte 3+: seq_parameter_set_id (ue), ...
-  // Note: H.264 SPS does NOT have a "profile_compatibility" byte — the byte
-  // between profile_idc and level_idc is the 8-bit constraint_flags field.
-  // SPS syntax is encoded as RBSP after the one-byte NAL header. Remove
-  // emulation-prevention bytes before reading bits; leaving `00 00 03` in the
-  // stream shifts every field after it and can produce invalid dimensions/FPS.
+  // SPS RBSP（NAL 头字节之后）：
+  //   第 0 字节：profile_idc
+  //   第 1 字节：constraint_set0..5_flags + reserved_zero_2bits
+  //   第 2 字节：level_idc
+  //   byte 3+：seq_parameter_set_id（ue）等
+  // 注意：H.264 SPS 没有 "profile_compatibility" 字节，
+  // profile_idc 和 level_idc 之间的字节是 8 位的 constraint_flags 字段。
+  // SPS 语法在单字节 NAL 头之后以 RBSP 编码。读取位之前必须移除防模拟起始码字节；
+  // 如果保留流中的 `00 00 03`，其后的字段会整体错位，可能得到错误的尺寸/FPS。
   const rbsp = removeEmulationPrevention(sps.subarray(1));
   const br = new BitReader(rbsp.buffer, rbsp.byteOffset, rbsp.byteLength);
   const profileIdc = br.readU(8);
   const constraintFlags = br.readU(8);
   const levelIdc = br.readU(8);
-  void constraintFlags; // consumed for completeness; we don't need exact bits for codec string
-  br.readUE(); // seq_parameter_set_id
+  void constraintFlags; // 为完整性读取；构造 codec 字符串不需要具体位值
+  br.readUE(); // 序列参数集 ID（seq_parameter_set_id）
   if (profileIdc === 100 || profileIdc === 110 || profileIdc === 122 || profileIdc === 244 ||
       profileIdc === 44 || profileIdc === 83 || profileIdc === 86 || profileIdc === 118 ||
       profileIdc === 128 || profileIdc === 138 || profileIdc === 139 || profileIdc === 134) {
     const chromaFormatIdc = br.readUE();
     if (chromaFormatIdc === 3) br.skip(1); // separate_colour_plane_flag
-    br.readUE(); // bit_depth_luma_minus8
-    br.readUE(); // bit_depth_chroma_minus8
+    br.readUE(); // 亮度位深减 8（bit_depth_luma_minus8）
+    br.readUE(); // 色度位深减 8（bit_depth_chroma_minus8）
     br.skip(1); // qpprime_y_zero_transform_bypass
     if (br.readU1()) {
-      // scaling matrix presence; skip scaling lists — we don't need exact values for codec string
+      // 存在缩放矩阵；跳过缩放列表，因为构造 codec 字符串不需要精确值。
       const n = chromaFormatIdc !== 3 ? 8 : 12;
       for (let i = 0; i < n; i++) {
         if (br.readU1()) {
-          // lastScale = 8; nextScale = 8; deltaScale = 0
+          // 初始值：lastScale = 8、nextScale = 8、deltaScale = 0
           let lastScale = 8;
           let nextScale = 8;
           if (i < 6) {
@@ -101,7 +100,7 @@ export function parseSps(sps: Uint8Array): SpsInfo {
     const sarPresent = br.readU1();
     if (sarPresent) {
       const aspectRatioIdc = br.readU(8);
-      // Extended_SAR carries two additional 16-bit dimensions.
+      // Extended_SAR 还携带两个 16 位尺寸值。
       if (aspectRatioIdc === 255) br.skip(32);
     }
       const overscanPresent = br.readU1();
@@ -122,7 +121,7 @@ export function parseSps(sps: Uint8Array): SpsInfo {
       if (timingPresent) {
         const fixedFrameRate = br.readU1();
         if (fixedFrameRate) {
-          // num_units_in_tick + time_scale
+          // 时间单位数 + 时间刻度（num_units_in_tick + time_scale）
           const numUnits = br.readU(32);
           const timeScale = br.readU(32);
           if (timeScale > 0 && numUnits > 0) fps = timeScale / (2 * numUnits);
@@ -143,13 +142,13 @@ export function parseSps(sps: Uint8Array): SpsInfo {
 }
 
 export function buildAvcCodecString(sps: SpsInfo): string {
-  // AVC1 codec string format: avc1.PPCCLL
-  //   PP = profile_idc (hex)
-  //   CC = constraint_set0..5 + reserved_zero_2bits byte from SPS (hex)
-  //   LL = level_idc (hex)
-  // The CC byte is the raw byte we read directly from SPS byte[1] — there's no
-  // "profile_compatibility" field in H.264 SPS (ISO/IEC 14496-10 §7.3.3.1).
-  // NOTE: WebCodecs requires the codec string to be lowercase ("avc1.…", not "AVC1.…").
+  // AVC1 codec 字符串格式：avc1.PPCCLL
+  //   PP = profile_idc（十六进制）
+  //   CC = SPS 中 constraint_set0..5 + reserved_zero_2bits 字节（十六进制）
+  //   LL = level_idc（十六进制）
+  // CC 字节直接读取自 SPS byte[1]；H.264 SPS 中没有
+  // "profile_compatibility" 字段（ISO/IEC 14496-10 §7.3.3.1）。
+  // 注意：WebCodecs 要求 codec 字符串使用小写（"avc1.…"，而非 "AVC1.…"）。
   const profileHex = sps.profileIdc.toString(16).padStart(2, '0');
   const constraintHex = (sps.constraintFlags & 0xff).toString(16).padStart(2, '0');
   const levelHex = sps.levelIdc.toString(16).padStart(2, '0');
@@ -157,12 +156,12 @@ export function buildAvcCodecString(sps: SpsInfo): string {
 }
 
 /**
- * Build AVCDecoderConfigurationRecord (length-prefixed SPS + PPS) for WebCodecs VideoDecoder.description.
- * Spec: ISO/IEC 14496-15 Section 5.2.4.1
+ * 为 WebCodecs VideoDecoder.description 构造 AVCDecoderConfigurationRecord（长度前缀的 SPS + PPS）。
+ * 规范：ISO/IEC 14496-15 第 5.2.4.1 节。
  */
 export function buildAvcDescription(sps: Uint8Array, pps: Uint8Array): ArrayBuffer {
-  // configurationVersion=1, AVCProfileIndication, profile_compatibility, AVCLevelIndication,
-  // lengthSizeMinusOne=3 (4 bytes), numOfSPS=1, numOfPPS=1
+  // configurationVersion=1、AVCProfileIndication、profile_compatibility、AVCLevelIndication（配置字段）,
+  // lengthSizeMinusOne=3（4 字节）、numOfSPS=1、numOfPPS=1
   const buf = new Uint8Array(11 + sps.length + pps.length);
   buf[0] = 1; // configurationVersion
   buf[1] = sps[1] ?? 0; // AVCProfileIndication

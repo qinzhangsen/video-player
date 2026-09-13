@@ -1,21 +1,22 @@
 /**
- * ZLM WebRTC renderer with an explicit WS-FLV/MSE fallback.
+ * ZLM WebRTC 渲染管线，支持显式 WS-FLV/MSE 兜底。
  *
- * Standard WebRTC stays browser-native: RTP, jitter buffering and decode are
- * deliberately not routed through the project's FLV demuxer or DecoderWorker.
+ * 标准 WebRTC 保持浏览器原生路径：RTP、抖动缓冲和解码不会经过项目的
+ * FLV 解复用器或 DecoderWorker。
  *
- * State machine (authoritative):
+ * 状态机（权威状态）：
  *   idle → connecting → buffering → playing
  *                ↓               ↓
  *        reconnecting        reconnecting (ICE restart / fallback MSE)
  *                              ↓
  *                            playing | error | frozen
  *
- * Errors are emitted via the structured `state` event (`error` field) and the
- * legacy `error` event; consumers can branch on `code` (see `error-code.ts`).
+ * 错误通过结构化的 `state` 事件（`error` 字段）和旧版 `error` 事件发出；
+ * 调用方可以根据 `code` 分支处理（参见 `error-code.ts`）。
  */
 
 import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
+import { AudioEngine } from '../audio/AudioEngine';
 import type { SourceOptions } from '../shared/protocol';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import {
@@ -39,6 +40,7 @@ interface ZlmAnswer {
 
 export interface WebRtcRendererPipelineOptions {
   slotId?: string;
+  audio?: AudioEngine;
 }
 
 export class WebRtcRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
@@ -46,7 +48,9 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   readonly ownsTransport = true;
 
   private readonly slotId: string;
+  private readonly audio: AudioEngine;
   private video: HTMLVideoElement | null = null;
+  private remoteStream: MediaStream | null = null;
   private target: RenderTarget | null = null;
   private pc: RTCPeerConnection | null = null;
   private mse: MpegtsRendererPipeline | null = null;
@@ -64,7 +68,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private iceRestartAttempts = 0;
   private iceRestartInProgress = false;
   private firstFrameSeen = false;
-  /** Frozen-detection watchdog: if no first frame within timeout, mark `frozen`. */
+  /** 卡顿检测看门狗：超时仍未收到第一帧时标记为 `frozen`。 */
   private frozenWatchdogTimer: number | null = null;
   private removeVideoListeners: Array<() => void> = [];
   private stats: RenderPipelineStats = {
@@ -80,6 +84,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   constructor(opts: WebRtcRendererPipelineOptions = {}) {
     super();
     this.slotId = opts.slotId ?? 'webrtc-unknown';
+    this.audio = opts.audio ?? new AudioEngine();
   }
 
   attach(target: RenderTarget): void {
@@ -94,6 +99,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.video.playsInline = true;
     this.video.controls = false;
     this.video.disablePictureInPicture = true;
+    this.audio.attachNativeMedia(this.video);
+    this.audio.setDefaultPath('native');
     this.applyObjectFit();
     this.setState('idle');
   }
@@ -101,6 +108,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   detach(): void {
     this.unload();
     this.video = null;
+    this.audio.detachNativeMedia();
     this.target = null;
   }
 
@@ -156,10 +164,10 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.removeAllListeners();
   }
 
-  feedVideoConfig(_config: VideoConfig): void { /* self-managed */ }
-  feedVideoPacket(_packet: VideoPacket): void { /* self-managed */ }
-  feedAudioConfig(_config: AudioConfig): void { /* self-managed */ }
-  feedAudioPacket(_packet: AudioPacket): void { /* self-managed */ }
+  feedVideoConfig(_config: VideoConfig): void { /* 管线自行管理 */ }
+  feedVideoPacket(_packet: VideoPacket): void { /* 管线自行管理 */ }
+  feedAudioConfig(_config: AudioConfig): void { /* 管线自行管理 */ }
+  feedAudioPacket(_packet: AudioPacket): void { /* 管线自行管理 */ }
 
   resize(size: { w: number; h: number }): void {
     if (!this.video) return;
@@ -198,7 +206,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     return { ...this.stats };
   }
 
-  // ---------- state machine ----------
+  // ---------- 状态机 ----------
 
   private setState(next: RenderStatus, error?: PipelineError): void {
     if (this.state === next && !error) return;
@@ -223,11 +231,11 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     const err: PipelineError = { code, severity: classifyError(code), message, detail };
     this.lastError = err;
     this.setState('reconnecting', err);
-    // recoverable: do not emit as fatal; UI can decide whether to alert.
+    // recoverable：不要作为 fatal 发出，是否告警由 UI 决定。
     this.emit('error', { code, severity: err.severity, fatal: false, message, detail });
   }
 
-  // ---------- WebRTC orchestration ----------
+  // ---------- WebRTC 编排 ----------
 
   private async startWebRtc(id: number): Promise<void> {
     const source = this.source;
@@ -255,11 +263,13 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
       pc.ontrack = (event) => {
         if (!this.isCurrent(id) || this.pc !== pc) return;
-        // Audio can arrive first. Do not start the video watchdog until the
-        // actual video track has been attached.
+        // 不依赖服务端是否把音视频放进同一个 MediaStream：统一汇总全部远端轨道。
+        const stream = this.remoteStream ?? new MediaStream();
+        if (!stream.getTracks().some((track) => track.id === event.track.id)) stream.addTrack(event.track);
+        this.remoteStream = stream;
+        // 音频可能先到。在真正绑定视频轨道前不要启动视频看门狗。
         if (event.track.kind !== 'video') return;
         this.clearTrackTimer();
-        const stream = event.streams[0] ?? new MediaStream([event.track]);
         video.srcObject = stream;
         void video.play().catch(() => undefined);
         this.installFirstFrameWatch(id);
@@ -423,8 +433,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   /**
-   * Translate a signaling-thrown error into a structured code. Used by
-   * `startWebRtc` and `restartIceOrFail` to enrich `WEBRTC_NEGOTIATION_FAILED`.
+   * 将信令抛出的错误转换为结构化错误码。
+   * 供 `startWebRtc` 和 `restartIceOrFail` 使用，以补充 `WEBRTC_NEGOTIATION_FAILED`。
    */
   private resolveSignalingCode(error: unknown): { code: ErrorCode; message: string } {
     if (error instanceof Error) {
@@ -457,7 +467,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       detail: { fallback: fallback.protocol } });
     this.active = 'mse';
     this.stats = { backend: 'mse', rendered: false, fps: 0, dropped: 0, bufferAheadSec: 0 };
-    const mse = new MpegtsRendererPipeline({ slotId: `${this.slotId}-fallback` });
+    const mse = new MpegtsRendererPipeline({ slotId: `${this.slotId}-fallback`, audio: this.audio });
     this.mse = mse;
     mse.on('configured', (event) => this.emit('configured', event));
     mse.on('frame', (event) => this.emit('frame', event));
@@ -503,7 +513,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     try {
       transceiver.setCodecPreferences([...hevc, ...codecs.filter((item) => !/h265|hevc/i.test(item.mimeType))]);
     } catch {
-      // Codec preference is advisory. Negotiation remains the authoritative test.
+      // codec 偏好仅作提示，最终仍以协商结果为准。
     }
   }
 
@@ -531,13 +541,14 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     pc.ontrack = null;
     pc.oniceconnectionstatechange = null;
     pc.onconnectionstatechange = null;
-    try { pc.close(); } catch { /* ignore */ }
+    try { pc.close(); } catch { /* 忽略 */ }
   }
 
   private clearVideoStream(): void {
     if (!this.video) return;
-    try { this.video.pause(); } catch { /* ignore */ }
+    try { this.video.pause(); } catch { /* 忽略 */ }
     if (this.video.srcObject) this.video.srcObject = null;
+    this.remoteStream = null;
   }
 
   private clearTimers(): void {
@@ -572,8 +583,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   /**
-   * Watchdog: if the pipeline never reaches `playing` after this many seconds
-   * without a first frame, surface `frozen` so UI can show a distinct state.
+   * 看门狗：如果经过指定秒数仍未收到第一帧并进入 `playing`，
+   * 则暴露 `frozen` 状态，让 UI 显示不同提示。
    */
   private installFrozenWatchdog(): void {
     this.clearFrozenWatchdog();
@@ -609,9 +620,9 @@ export function supportsWebRtcHevc(): boolean {
 }
 
 /**
- * Send the offer SDP to the configured signaling endpoint and return the
- * answer. Throws an Error whose `code` attribute is a {@link ErrorCode} value
- * so callers can route it through `emitFatal` / `emitReconnecting`.
+ * 将 offer SDP 发送到配置的信令端点并返回 answer。
+ * 抛出的 Error 的 `code` 属性是 {@link ErrorCode} 值，
+ * 调用方可将其交给 `emitFatal` / `emitReconnecting` 处理。
  */
 async function requestZlmAnswer(
   slotId: string,
@@ -632,8 +643,8 @@ async function requestZlmAnswer(
       return { type: 'answer', sdp: await response.text() };
     }
 
-    // ZLMediaKit's /index/api/webrtc endpoint consumes the raw offer SDP and
-    // returns a JSON object containing the answer SDP.
+    // ZLMediaKit 的 /index/api/webrtc 端点接收原始 offer SDP，
+    // 并返回包含 answer SDP 的 JSON 对象。
     headers.set('Content-Type', 'application/sdp');
     headers.set('Accept', 'application/json');
     response = await fetch(endpoint, {
@@ -655,7 +666,7 @@ async function requestZlmAnswer(
     }
     return { type: answer.type === 'answer' ? 'answer' : 'answer', sdp: answer.sdp };
   } catch (error) {
-    // Re-throw SignalingHttpError as-is; wrap other errors as SIGNALLING_FAILED.
+    // SignalingHttpError 原样抛出；其他错误包装为 SIGNALLING_FAILED。
     if (error instanceof SignalingHttpError) {
       throw error;
     }
@@ -725,7 +736,7 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Map a thrown signaling error to our internal {@link ErrorCode}.
+ * 将信令抛出的错误映射为内部 {@link ErrorCode}。
  */
 export function signalingErrorCode(error: unknown): ErrorCode {
   if (error instanceof SignalingHttpError) return error.signalingCode;

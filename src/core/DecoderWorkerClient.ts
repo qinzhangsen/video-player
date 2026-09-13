@@ -1,12 +1,13 @@
 /**
- * Main-thread side of the decoder Worker.
+ * 解码 Worker 的主线程端。
  *
  * 32 路视频墙下不再"每路一个 Worker"。DecoderWorkerClient 退化为一个"句柄"，
  * 只向共享的 DecoderWorkerHub 注册/注销自身 slotId，实际的 Worker 由 Hub 统一持有。
  * 这样上层（MonitorSlot）无需感知底层是共享 Worker。
  */
 
-import type { VideoConfig, VideoPacket } from '../shared/media';
+import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
+import type { PcmAudioFrame } from '../audio/types';
 import type { DecoderMode, DecoderBackend } from '../decoder/IDecoder';
 import { DecoderWorkerHub } from './DecoderWorkerHub';
 import type { DecoderAssetOptions } from '../shared/protocol';
@@ -14,6 +15,7 @@ import type { DecoderAssetOptions } from '../shared/protocol';
 export interface DecoderWorkerHandlers {
   onConfigured?: (backend: DecoderBackend) => void;
   onFrame?: (frame: VideoFrame, pts: number, dur: number) => void;
+  onAudio?: (frame: PcmAudioFrame) => void;
   onStats?: (info: { fps: number; dropped: number; decodeLatencyMs: number }) => void;
   onError?: (err: { code: string; fatal: boolean; message: string }) => void;
 }
@@ -34,6 +36,14 @@ export class DecoderWorkerClient {
 
   decode(packet: VideoPacket): void {
     this.hub.send({ type: 'decode', slotId: this.slotId, packet }, [packet.data]);
+  }
+
+  configureAudio(config: AudioConfig, outputSampleRate?: number, assets?: DecoderAssetOptions): void {
+    this.hub.send({ type: 'configureAudio', slotId: this.slotId, config, outputSampleRate, assets });
+  }
+
+  decodeAudio(packet: AudioPacket): void {
+    this.hub.send({ type: 'decodeAudio', slotId: this.slotId, packet }, [packet.data]);
   }
 
   async flush(): Promise<void> {

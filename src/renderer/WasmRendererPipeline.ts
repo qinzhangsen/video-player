@@ -17,6 +17,7 @@ import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shar
 import { DecoderWorkerClient, type DecoderWorkerHandlers } from '../core/DecoderWorkerClient';
 import { DecoderWorkerHub } from '../core/DecoderWorkerHub';
 import type { DecoderAssetOptions } from '../shared/protocol';
+import { AudioEngine } from '../audio/AudioEngine';
 import {
   type RenderPipeline,
   type RenderPipelineStats,
@@ -86,7 +87,11 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   private target: RenderTarget | null = null;
   private readonly slotId: string;
   private readonly assets: DecoderAssetOptions;
+  private readonly audio: AudioEngine;
   private decoder: DecoderWorkerClient | null = null;
+  private audioReady = false;
+  private audioGeneration = 0;
+  private pendingAudio: AudioPacket[] = [];
 
   private gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
   private program: WebGLProgram | null = null;
@@ -110,13 +115,14 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
   private disposed = false;
 
-  constructor(slotId: string, assets: DecoderAssetOptions = {}) {
+  constructor(slotId: string, assets: DecoderAssetOptions = {}, audio = new AudioEngine()) {
     super();
     this.slotId = slotId;
     this.assets = assets;
+    this.audio = audio;
   }
 
-  // ---------- lifecycle ----------
+  // ---------- 生命周期 ----------
 
   attach(target: RenderTarget): void {
     if (this.disposed) throw new Error('WasmRendererPipeline: disposed');
@@ -124,6 +130,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       throw new Error('WasmRendererPipeline only supports target.kind === "canvas"');
     }
     this.target = target;
+    this.audio.setDefaultPath('wasm');
     this.initGL(target.canvas);
     this.canvasWidth = target.canvas.width || target.canvas.clientWidth || 1;
     this.canvasHeight = target.canvas.height || target.canvas.clientHeight || 1;
@@ -137,6 +144,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       this.decoder = null;
     }
     this.target = null;
+    this.audio.reset();
     this.destroyGL();
   }
 
@@ -147,7 +155,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     this.removeAllListeners();
   }
 
-  // ---------- input ----------
+  // ---------- 输入 ----------
 
   feedVideoConfig(config: VideoConfig): void {
     if (this.disposed) return;
@@ -162,11 +170,24 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       this.dropped++;
       return;
     }
+    this.audio.setVideoClock(packet.pts);
     this.decoder.decode(packet);
   }
 
-  feedAudioConfig(_config: AudioConfig): void { /* WASM 路径暂不输出音频 */ }
-  feedAudioPacket(_packet: AudioPacket): void { /* noop */ }
+  feedAudioConfig(config: AudioConfig): void {
+    if (this.disposed || !this.decoder) return;
+    void this.configureAudio(config);
+  }
+
+  feedAudioPacket(packet: AudioPacket): void {
+    if (this.disposed || !this.decoder) return;
+    if (!this.audioReady) {
+      this.pendingAudio.push(packet);
+      if (this.pendingAudio.length > 64) this.pendingAudio.shift();
+      return;
+    }
+    this.decoder.decodeAudio(packet);
+  }
 
   resize(size: { w: number; h: number }): void {
     this.canvasWidth = Math.max(1, size.w);
@@ -201,7 +222,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     return { ...this.stats, dropped: this.dropped };
   }
 
-  // ---------- WebGL setup ----------
+  // ---------- WebGL 初始化 ----------
 
   private initGL(canvas: HTMLCanvasElement): void {
     const gl2 = canvas.getContext('webgl2', { premultipliedAlpha: false, preserveDrawingBuffer: false }) as WebGL2RenderingContext | null;
@@ -295,7 +316,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     // WebCodecs VideoFrame.copyTo 的规则:
     //   - 显式 format 只能传 RGBA/RGBX/BGRA/BGRX 这几个 RGB 系列;
     //   - 传 I420 / NV12 / I422 / I444 这类 YUV 格式会直接抛 NotSupportedError
-    //     ("copyTo() doesn't support explicit copy to non-RGB formats");
+    //     （copyTo() 不支持显式复制到非 RGB 格式）。
     //   - 不传 format 时,copyTo 使用 VideoFrame 自身的像素格式(本路径下由 WasmDecoder
     //     new VideoFrame(..., { format: 'I420' }) 创建,天然就是 I420 平面布局)。
     // 旧的写法传了 format: 'I420',导致 copyTo 抛错 → Y 平面没拷完或整帧没拷完 →
@@ -349,7 +370,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     frame.close();
   }
 
-  // ---------- DecoderWorker plumbing ----------
+  // ---------- DecoderWorker 连接 ----------
 
   private buildHandlers(): DecoderWorkerHandlers {
     return {
@@ -358,17 +379,24 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
         this.emit('configured', { backend: backend as RenderPipelineStats['backend'] });
       },
       onFrame: (frame) => {
+        this.audio.setVideoClock(frame.timestamp / 1000);
         this.drawFrame(frame);
         this.emit('frame', { pts: frame.timestamp / 1000, duration: 0 });
       },
+      onAudio: (frame) => this.audio.enqueue(frame),
       onStats: (info) => {
         this.stats.fps = info.fps;
         this.dropped = info.dropped;
       },
       onError: (err) => {
-        // Bridge decoder's free-form `code` string into our structured
-        // ErrorCode enum. Anything we don't recognize falls back to
-        // WS_FLV_DECODE_ERROR (the closest semantic match).
+        if (err.code.startsWith('AUDIO_')) {
+          const code = ErrorCode.WS_FLV_DECODE_ERROR;
+          const severity = classifyError(code);
+          this.emit('error', { code, severity, fatal: false, message: err.message, detail: { originalCode: err.code } });
+          return;
+        }
+        // 将解码器自由格式的 `code` 字符串桥接为结构化的 ErrorCode 枚举。
+        // 无法识别的值回退为 WS_FLV_DECODE_ERROR（语义最接近）。
         const code = mapDecoderErrorCode(err.code);
         const detail = { originalCode: err.code };
         const severity = classifyError(code);
@@ -377,9 +405,26 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       },
     };
   }
+
+  private async configureAudio(config: AudioConfig): Promise<void> {
+    const generation = ++this.audioGeneration;
+    this.audioReady = false;
+    const outputSampleRate = await this.audio.configure(config);
+    if (this.disposed || generation !== this.audioGeneration || !this.decoder) return;
+    if (this.audio.currentPath !== 'wasm') {
+      this.audioReady = true;
+      this.pendingAudio = [];
+      return;
+    }
+    this.decoder.configureAudio(config, outputSampleRate, this.assets);
+    this.audioReady = true;
+    const queued = this.pendingAudio;
+    this.pendingAudio = [];
+    for (const packet of queued) this.decoder.decodeAudio(packet);
+  }
 }
 
-/** Best-effort mapping from decoder-reported string codes to our ErrorCode enum. */
+/** 尽力将解码器报告的字符串错误码映射为 ErrorCode 枚举。 */
 function mapDecoderErrorCode(raw: string): ErrorCode {
   const code = raw.toUpperCase();
   if (code.includes('DECODE')) return ErrorCode.WS_FLV_DECODE_ERROR;

@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
-// MediaStreamTrackGenerator is currently exposed by Chromium/WebCodecs but is
-// not included in every TypeScript DOM lib version used by this project.
+// MediaStreamTrackGenerator 当前由 Chromium/WebCodecs 暴露，
+// 但项目使用的部分 TypeScript DOM 库版本尚未包含它。
 declare global {
   interface MediaStreamTrackGeneratorInit {
     kind: 'audio' | 'video';

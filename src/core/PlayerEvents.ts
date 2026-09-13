@@ -51,7 +51,7 @@ export interface PlayerRecordResult extends PlayerRecordHandle {
 
 /** 音量变化 payload。 */
 export interface PlayerVolumePayload {
-  /** 0..1 */
+  /** 取值范围为 0..1。 */
   volume: number;
   muted: boolean;
 }

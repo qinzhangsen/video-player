@@ -1,5 +1,5 @@
 /**
- * Main-thread side of the transport Worker.
+ * 传输 Worker 的主线程端。
  *
  * 32 路视频墙下不再"每路一个 Worker"。TransportWorkerClient 退化为一个"句柄"，
  * 只向共享的 TransportWorkerHub 注册/注销自身 slotId，实际的 Worker 由 Hub 统一持有。

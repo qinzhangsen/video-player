@@ -2,7 +2,7 @@
  * PlayerContainer:负责 DOM 布局。
  *
  * 职责:
- * - 在传入的 root 上挂一个"舞台"层(stage),将 video/canvas 元素插入其中。
+ * - 在传入的 root 上挂一个“舞台”层（stage），将 video/canvas 元素插入其中。
  * - 提供 overlayContainer / controlBarContainer / watermarkContainer 三个挂点,
  *   由 PlayerOverlays / PlayerControlBar / PlayerWatermark 自己填充内容。
  * - 自适应 ResizeObserver:容器尺寸变化时把内部 video/canvas 调整到对应大小。
@@ -22,6 +22,7 @@ export interface PlayerContainerOptions {
   root: HTMLElement;
   controls: boolean;
   showLogo: boolean;
+  logoUrl?: string;
   language: PlayerLanguage;
   zIndex: number;
 }
@@ -78,8 +79,8 @@ export class PlayerContainer {
     this.bandwidthContainer.style.display = 'none';
     this.root.appendChild(this.bandwidthContainer);
 
-    if (opts.showLogo) {
-      this.setLogo(opts.showLogo ? '' : null);
+    if (opts.showLogo && opts.logoUrl) {
+      this.setLogo(opts.logoUrl);
     }
 
     this.installResizeObserver();
@@ -200,6 +201,7 @@ export class PlayerContainer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    const ownsRoot = this.root.dataset['hqPlayerOwned'] === '1';
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
@@ -219,6 +221,11 @@ export class PlayerContainer {
     delete this.root.dataset['fullscreen'];
     delete this.root.dataset['rotate'];
     delete this.root.dataset['scale'];
+    if (ownsRoot) {
+      // resolveContainer() 为普通 DIV 宿主创建的内部包装节点属于 Player。
+      // 将它一并移除，确保 destroy() 后可以在同一宿主中干净地重新创建。
+      this.root.remove();
+    }
   }
 
   private installResizeObserver(): void {

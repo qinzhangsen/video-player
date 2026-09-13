@@ -29,7 +29,7 @@ export class PlayerRecorder {
       try {
         if (MediaRecorder.isTypeSupported(mime)) return mime;
       } catch {
-        // ignore
+        // 忽略
       }
     }
     return null;

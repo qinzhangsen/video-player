@@ -40,7 +40,7 @@ export interface HeartbeatState {
   timeoutMs: number;
   /** 上次 stats 心跳 */
   lastTickAt: number;
-  /** 上次检测到 rendered frame 的时间(performance.now()) */
+  /** 上次检测到已渲染帧的时间（performance.now()）。 */
   lastFrameAt: number;
   /** 超时定时器 */
   timer: number | null;
@@ -67,7 +67,7 @@ export interface PlayerInternalsState {
 
 export function createPlayerInternals(
   slotId: string,
-  opts: { isLive: boolean; heartbeat: number; timeout: number; muted: boolean; volume: number; rotate: number; scale: number },
+  opts: { heartbeat: number; timeout: number; muted: boolean; volume: number; rotate: number; scale: number },
 ): PlayerInternalsState {
   return {
     slotId,

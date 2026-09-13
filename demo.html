@@ -1,26 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>HQ Video Player — single-channel demo</title>
+    <title>HQ Video Player — 单路播放演示</title>
     <link rel="stylesheet" href="./dist/style.css" />
     <style>
       :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #080b10; color: #dce6f2; }
       * { box-sizing: border-box; }
-      html, body { min-height: 100%; margin: 0; }
-      body { background: #080b10; overflow: hidden; }
+      html, body { width: 100%; height: 100%; margin: 0; }
+      body { min-width: 0; min-height: 0; background: #080b10; overflow: hidden; }
 
-      .demo-shell { display: grid; grid-template-rows: auto 1fr; min-height: 100vh; }
+      .demo-shell { display: grid; grid-template-rows: auto minmax(0, 1fr); width: 100%; height: 100dvh; min-width: 0; min-height: 0; overflow: hidden; }
       .demo-header { display: flex; align-items: baseline; gap: 14px; padding: 16px 22px; border-bottom: 1px solid #202936; background: #10151d; }
       .demo-header h1 { margin: 0; font-size: 17px; letter-spacing: .02em; }
       .demo-header p  { margin: 0; color: #8391a3; font-size: 12px; }
 
-      .demo-content { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 0; }
-      .player-stage { min-width: 0; min-height: 620px; padding: 16px; background: #05070a; }
-      #player-host  { position: relative; width: 100%; height: 100%; min-height: 588px; overflow: hidden; border: 1px solid #273241; background: #020407; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
+      .demo-content { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-width: 0; min-height: 0; overflow: hidden; }
+      .player-stage { min-width: 0; min-height: 0; overflow: hidden; padding: 16px; background: #05070a; }
+      #player-host  { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid #273241; background: #020407; box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
 
-      .demo-panel { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; padding: 16px; border-left: 1px solid #202936; background: #0d1219; }
+      .demo-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 16px; border-left: 1px solid #202936; background: #0d1219; }
       .panel-section { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid #202936; }
       .panel-section:last-child { border-bottom: 0; }
       .panel-section h2 { margin: 0; color: #f1f5fa; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
@@ -51,91 +51,94 @@
       .code-note code { color: #b9eaff; }
 
       @media (max-width: 1000px) {
-        .demo-content { grid-template-columns: 1fr; }
+        html, body { height: auto; min-height: 100%; }
+        body { overflow-x: hidden; overflow-y: auto; }
+        .demo-shell { height: auto; min-height: 100dvh; overflow: visible; }
+        .demo-content { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; overflow: visible; }
         .demo-panel { border-top: 1px solid #202936; border-left: 0; }
-        .player-stage { min-height: 520px; }
-        #player-host { min-height: 488px; }
+        .player-stage { min-height: 0; }
+        #player-host { height: auto; min-height: 0; aspect-ratio: 16 / 9; }
       }
     </style>
   </head>
   <body>
     <div class="demo-shell">
       <header class="demo-header">
-        <h1>HQ Video Player · single-channel demo</h1>
-        <p>jessibuca-style API · control bar · screenshot/record · watermark · keyboard shortcuts</p>
+        <h1>HQ Video Player · 单路播放演示</h1>
+        <p>Jessibuca 风格 API · 播放控制 · 截图/录像 · 水印 · 键盘快捷键</p>
       </header>
 
       <main class="demo-content">
-        <section class="player-stage" aria-label="Single channel player">
+        <section class="player-stage" aria-label="单路视频播放器">
           <div id="player-host"></div>
         </section>
 
         <aside class="demo-panel">
           <section class="panel-section">
-            <h2>1. Stream and backend</h2>
-            <p>Choose a source URL and click <strong>Play</strong>. The Player auto-picks MSE → WebCodecs → WASM, and shows loading/buffering/error overlays.</p>
-            <label>Source URL
-              <input id="source-url" type="url" value="ws://172.168.254.175:10002/haikang/device_2094233992288067584.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264" spellcheck="false" />
+            <h2>1. 视频流与解码后端</h2>
+            <p>输入视频流地址后点击<strong>播放</strong>。播放器会按 MSE → WebCodecs → WASM 的顺序自动选择后端，并显示加载、缓冲和错误状态。</p>
+            <label>视频流地址
+              <input id="source-url" type="url" value="ws://172.30.57.152/live/test.live.flv" spellcheck="false" />
             </label>
-            <label>Backend
+            <label>解码后端
               <select id="backend">
-                <option value="auto" selected>Auto (MSE → WebCodecs → WASM)</option>
-                <option value="mse">MSE (mpegts.js, lowest CPU)</option>
-                <option value="webcodecs-hw">WebCodecs HW</option>
-                <option value="webcodecs-sw">WebCodecs SW</option>
-                <option value="wasm-ffmpeg">WASM (FFmpeg, last resort)</option>
+                <option value="auto" selected>自动（MSE → WebCodecs → WASM）</option>
+                <option value="mse">MSE（mpegts.js，CPU 占用最低）</option>
+                <option value="webcodecs-hw">WebCodecs 硬件解码</option>
+                <option value="webcodecs-sw">WebCodecs 软件解码</option>
+                <option value="wasm-ffmpeg">WASM（FFmpeg 兜底）</option>
               </select>
             </label>
-            <div class="range-row"><label for="volume">Volume</label><span class="range-value" id="volume-value">100%</span></div>
+            <div class="range-row"><label for="volume">音量</label><span class="range-value" id="volume-value">100%</span></div>
             <input id="volume" type="range" min="0" max="100" value="100" />
             <div class="button-row">
-              <button id="play"   class="primary" type="button">Play</button>
-              <button id="pause"  type="button">Pause</button>
+              <button id="play"   class="primary" type="button">播放</button>
+              <button id="pause"  type="button">暂停</button>
             </div>
             <div class="button-row">
-              <button id="mute"   type="button">Mute</button>
-              <button id="unmute" type="button">Unmute</button>
+              <button id="mute"   type="button">静音</button>
+              <button id="unmute" type="button">取消静音</button>
             </div>
           </section>
 
           <section class="panel-section">
-            <h2>2. UI features</h2>
-            <p>Click the in-player control bar or use these buttons. <code>space</code> toggles play/pause, <code>f</code> toggles fullscreen.</p>
+            <h2>2. 播放器功能</h2>
+            <p>可以使用画面内的控制条或下方按钮。按<code>空格键</code>切换播放/暂停，按 <code>F</code> 切换全屏。</p>
             <div class="button-row three">
-              <button id="screenshot" type="button">Screenshot</button>
-              <button id="record"     type="button">Record</button>
-              <button id="fullscreen" type="button">Fullscreen</button>
+              <button id="screenshot" type="button">截图</button>
+              <button id="record"     type="button">录像</button>
+              <button id="fullscreen" type="button">全屏</button>
             </div>
             <div class="button-row">
-              <button id="rotate" type="button">Rotate +90°</button>
-              <button id="scale"  type="button">Scale ×1.5</button>
+              <button id="rotate" type="button">旋转 +90°</button>
+              <button id="scale"  type="button">缩放 ×1.5</button>
             </div>
             <div class="button-row">
-              <button id="watermark"     type="button">Show watermark</button>
-              <button id="clear-watermark" type="button">Clear watermark</button>
+              <button id="watermark"     type="button">显示水印</button>
+              <button id="clear-watermark" type="button">清除水印</button>
             </div>
-            <label>Watermark text (timestamp when blank)
-              <input id="watermark-text" type="text" placeholder="CAM-01 · lobby · {time}" />
+            <label>水印文字（留空时使用当前时间）
+              <input id="watermark-text" type="text" placeholder="摄像头 01 · 大厅 · {time}" />
             </label>
           </section>
 
           <section class="panel-section">
-            <h2>3. Lifecycle</h2>
-            <p>Calling <code>destroy()</code> releases the worker, video element, and DOM container. The Player object is no longer usable afterwards.</p>
+            <h2>3. 生命周期</h2>
+            <p>调用 <code>destroy()</code> 会释放 Worker、视频元素和 DOM 容器；销毁后的 Player 对象不能继续使用。</p>
             <div class="button-row">
-              <button id="destroy"   class="danger" type="button">Destroy player</button>
-              <button id="recreate"  type="button">Recreate</button>
+              <button id="destroy"   class="danger" type="button">销毁播放器</button>
+              <button id="recreate"  type="button">重新创建</button>
             </div>
           </section>
 
           <section class="panel-section">
-            <h2>4. Runtime state</h2>
-            <div id="metrics" class="metrics">Initialising…</div>
+            <h2>4. 运行状态</h2>
+            <div id="metrics" class="metrics">正在初始化…</div>
             <div id="log" class="log" aria-live="polite"></div>
           </section>
 
           <div class="code-note">
-            <p style="margin:0 0 6px 0;">Quick start (3 lines):</p>
+            <p style="margin:0 0 6px 0;">三行代码快速开始：</p>
             <code style="display:block; white-space:pre-wrap;">
 new Player({ container: '#app', isLive: true, useMSE: true }).play('wss://.../cam01.flv');
 player.on('play', () => ...);
@@ -167,30 +170,30 @@ player.on('error', (err, code) => ...);
       }
 
       function renderMetrics() {
-        if (!state.player) { metricsEl.textContent = 'Player is destroyed.'; return; }
+        if (!state.player) { metricsEl.textContent = '播放器已销毁。'; return; }
         const s = state.player.getStats();
-        const decoder = s.decoder ? `${s.decoder.backend} ${s.decoder.fps?.toFixed(1) ?? 0}fps` : 'n/a';
+        const decoder = s.decoder ? `${s.decoder.backend} ${s.decoder.fps?.toFixed(1) ?? 0} 帧/秒` : '暂无';
         metricsEl.textContent = [
-          `status       : ${s.status}`,
-          `health       : ${s.health}`,
-          `decoder      : ${decoder}`,
-          `volume       : ${(state.player.getVolume() * 100).toFixed(0)}%`,
-          `muted        : ${state.player.isMuted()}`,
-          `rotate       : ${state.player.getRotate()}°`,
-          `scale        : ${state.player.getScale().toFixed(2)}×`,
-          `lastError    : ${s.lastError?.code ?? 'none'}`,
+          `播放状态：${s.status}`,
+          `健康状态：${s.health}`,
+          `解码器  ：${decoder}`,
+          `音量    ：${(state.player.getVolume() * 100).toFixed(0)}%`,
+          `是否静音：${state.player.isMuted() ? '是' : '否'}`,
+          `旋转角度：${state.player.getRotate()}°`,
+          `画面缩放：${state.player.getScale().toFixed(2)}×`,
+          `最近错误：${s.lastError?.code ?? '无'}`,
         ].join('\n');
       }
 
       function sourceOptionsFor(url) {
         const lower = url.toLowerCase();
         if (lower.startsWith('ws://') || lower.startsWith('wss://')) {
-          return { protocol: 'ws-flv', url, autoReconnect: true, maxReconnectAttempts: 5, reconnectDelayMs: 2000 };
+          return { protocol: 'ws-flv', url, receiveAudio: true, autoReconnect: true, maxReconnectAttempts: 5, reconnectDelayMs: 2000 };
         }
         if (lower.startsWith('webrtc://')) {
-          return { protocol: 'webrtc', url, signaling: 'zlm-sdk', preferredCodec: 'h264', receiveAudio: false };
+          return { protocol: 'webrtc', url, signaling: 'zlm-sdk', preferredCodec: 'h264', receiveAudio: true };
         }
-        return { protocol: 'http-flv', url, autoReconnect: true, maxReconnectAttempts: 5, reconnectDelayMs: 2000 };
+        return { protocol: 'http-flv', url, receiveAudio: true, autoReconnect: true, maxReconnectAttempts: 5, reconnectDelayMs: 2000 };
       }
 
       function create() {
@@ -198,6 +201,7 @@ player.on('error', (err, code) => ...);
         state.player = new Player({
           container: playerHost,
           isLive: true,
+          videoBuffer: 0.8,
           useMSE: true, useWCS: true,
           decoderBackend: $('backend').value === 'auto' ? 'auto' : $('backend').value,
           decoderMode: 'auto',
@@ -205,6 +209,7 @@ player.on('error', (err, code) => ...);
           autoplay: false,
           muted: state.muted,
           volume: state.volume,
+          audioMode: 'auto',
           rotate: 0,
           scale: 1,
           controls: true,
@@ -214,35 +219,41 @@ player.on('error', (err, code) => ...);
           debug: false,
         });
 
-        state.player.on('play',   () => writeLog('info', 'play'));
-        state.player.on('pause',  () => writeLog('info', 'pause'));
-        state.player.on('fullscreen', ({ fullscreen }) => writeLog('info', `fullscreen=${fullscreen}`));
-        state.player.on('volume', ({ volume, muted }) => writeLog('info', `volume=${(volume * 100) | 0}% muted=${muted}`));
-        state.player.on('rotate', ({ rotate }) => writeLog('info', `rotate=${rotate}°`));
-        state.player.on('scale',  ({ scale }) => writeLog('info', `scale=${scale.toFixed(2)}×`));
-        state.player.on('screenshot', (r) => writeLog('info', `screenshot ${r.width}×${r.height} → downloaded`));
-        state.player.on('recordStart', (h) => writeLog('info', `record started → ${h.suggestedFilename}`));
-        state.player.on('recordStop',  (h) => writeLog('info', `record saved ${(h.bytesRecorded / 1024 / 1024).toFixed(2)}MB / ${(h.durationMs / 1000).toFixed(1)}s → downloaded`));
-        state.player.on('watermark', ({ watermark }) => writeLog('info', `watermark=${watermark ? watermark.text || '(image)' : 'cleared'}`));
-        state.player.on('timeout',  ({ code, message }) => writeLog('warn', `timeout ${code}: ${message}`));
+        state.player.on('play',   () => writeLog('info', '开始播放'));
+        state.player.on('pause',  () => writeLog('info', '已暂停'));
+        state.player.on('fullscreen', ({ fullscreen }) => writeLog('info', fullscreen ? '已进入全屏' : '已退出全屏'));
+        state.player.on('volume', ({ volume, muted }) => {
+          state.volume = volume;
+          state.muted = muted;
+          $('volume').value = String(Math.round(volume * 100));
+          $('volume-value').textContent = `${Math.round(volume * 100)}%`;
+          writeLog('info', `音量=${(volume * 100) | 0}%，静音=${muted ? '是' : '否'}`);
+        });
+        state.player.on('rotate', ({ rotate }) => writeLog('info', `旋转角度=${rotate}°`));
+        state.player.on('scale',  ({ scale }) => writeLog('info', `画面缩放=${scale.toFixed(2)}×`));
+        state.player.on('screenshot', (r) => writeLog('info', `截图 ${r.width}×${r.height} 已下载`));
+        state.player.on('recordStart', (h) => writeLog('info', `开始录像 → ${h.suggestedFilename}`));
+        state.player.on('recordStop',  (h) => writeLog('info', `录像已保存：${(h.bytesRecorded / 1024 / 1024).toFixed(2)}MB / ${(h.durationMs / 1000).toFixed(1)} 秒`));
+        state.player.on('watermark', ({ watermark }) => writeLog('info', `水印=${watermark ? watermark.text || '图片' : '已清除'}`));
+        state.player.on('timeout',  ({ code, message }) => writeLog('warn', `播放超时 ${code}: ${message}`));
         state.player.on('error',    ({ code, message }) => {
           writeLog('error', `${code}: ${message}`);
         });
         state.player.on('stats', () => renderMetrics());
 
-        writeLog('info', 'Player created');
+        writeLog('info', '播放器已创建');
         renderMetrics();
       }
 
       function play() {
         if (!state.player) create();
         const url = $('source-url').value.trim();
-        if (!url) { writeLog('error', 'Empty source URL'); return; }
-        state.player.play(url);
-        writeLog('info', `play ${url}`);
+        if (!url) { writeLog('error', '视频流地址不能为空'); return; }
+        state.player.play(sourceOptionsFor(url));
+        writeLog('info', `正在播放（已启用音频）：${url}`);
       }
 
-      // ----- UI events -----
+      // ----- UI 事件 -----
       $('play').addEventListener('click', play);
       $('pause').addEventListener('click', () => state.player?.pause());
       $('mute').addEventListener('click', () => state.player?.mute());
@@ -258,8 +269,8 @@ player.on('error', (err, code) => ...);
       $('record').addEventListener('click', () => {
         if (!state.player) return;
         if (state.player.getStats().status === 'idle') {
-          // record works only while playing; if not started, just notify.
-          writeLog('warn', 'press Play first, then click Record');
+          // 录像仅在播放时可用；尚未启动时只显示提示。
+          writeLog('warn', '请先播放视频，再点击录像');
           return;
         }
         // 简化:用 player.startRecord/stopRecord 接口;UI 这里 click 切换。
@@ -284,13 +295,13 @@ player.on('error', (err, code) => ...);
         state.player?.setWatermark({ text, fontSize: 14, alpha: 0.7, intervalMs: 1000, textGenerator: () => `${text} ${new Date().toLocaleTimeString()}` });
       });
       $('clear-watermark').addEventListener('click', () => state.player?.clearWatermark());
-      $('destroy').addEventListener('click', () => { state.player?.destroy(); state.player = null; renderMetrics(); writeLog('warn', 'destroy() called'); });
+      $('destroy').addEventListener('click', () => { state.player?.destroy(); state.player = null; renderMetrics(); writeLog('warn', '已调用 destroy() 销毁播放器'); });
       $('recreate').addEventListener('click', () => { create(); });
 
       // 初始化
       $('volume-value').textContent = '100%';
       create();
-      writeLog('info', 'Ready. Press Play to start.');
+      writeLog('info', '准备就绪，请点击“播放”。');
     </script>
   </body>
 </html>

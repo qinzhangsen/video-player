@@ -1,24 +1,24 @@
 /**
- * FLV demuxer.
+ * FLV 解复用器。
  *
- * Parses FLV (Flash Video) container format and emits H264/H265 video + AAC audio packets.
+ * 解析 FLV（Flash Video）容器格式，并输出 H264/H265 视频和 AAC 音频数据包。
  *
- * FLV File Structure:
- *   Header (9 bytes): signature(3) + version(1) + flags(1) + offset(4)
- *   Body: [PreviousTagSize0(4) + Tag...] x N
- *   Tag: TagType(1) + DataSize(3) + Timestamp(3+1) + StreamId(3) + Body(DataSize bytes)
+ * FLV 文件结构：
+ *   头部（9 字节）：signature(3) + version(1) + flags(1) + offset(4)
+ *   主体：[PreviousTagSize0(4) + Tag...] 重复 N 次
+ *   标签：TagType(1) + DataSize(3) + Timestamp(3+1) + StreamId(3) + Body(DataSize 字节)
  *
- * VideoTag body:
- *   FrameType(4 bits in upper nibble of byte 0) + CodecID(4 bits in lower nibble)
- *   if CodecID == 7 (AVC/H264) or 12 (HEVC/H265):
+ * VideoTag 主体：
+ *   FrameType（字节 0 的高 4 位）+ CodecID（低 4 位）
+ *   如果 CodecID == 7（AVC/H264）或 12（HEVC/H265）：
  *     AVCPacketType(1) + CompositionTime(3) + payload
- *       AVCPacketType: 0=sequence header, 1=NALU, 2=end-of-sequence
- *   else: raw video packet
+ *       AVCPacketType：0=序列头，1=NALU，2=序列结束
+ *   否则为原始视频数据包
  *
- * AudioTag body:
- *   SoundFormat(4 bits upper) + SoundRate(2 bits) + SoundSize(1 bit) + SoundType(1 bit)
- *   if SoundFormat == 10 (AAC):
- *     AACPacketType(1) + payload (type 0 = sequence header, type 1 = raw)
+ * AudioTag 主体：
+ *   SoundFormat（高 4 位）+ SoundRate（2 位）+ SoundSize（1 位）+ SoundType（1 位）
+ *   如果 SoundFormat == 10（AAC）：
+ *     AACPacketType(1) + payload（type 0 = 序列头，type 1 = 原始数据）
  */
 
 import { DemuxerEmitter, type IDemuxer } from '../IDemuxer';
@@ -29,33 +29,33 @@ import { parseAdtsHeader, buildAudioSpecificConfig, stripAdtsHeader } from '../.
 import { isAnnexB, splitAnnexB } from '../../codec/annexB';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../../shared/media';
 
-// FLV tag types
+// FLV 标签类型
 const TAG_AUDIO = 0x08;
 const TAG_VIDEO = 0x09;
 const TAG_META = 0x12;
 
-// Video frame types (upper 4 bits of byte 0)
+// 视频帧类型（字节 0 的高 4 位）
 const FRAME_TYPE_KEYFRAME = 1;
 
-// Video codec IDs (lower 4 bits)
+// 视频编码 ID（低 4 位）
 const CODEC_ID_AVC = 7;
 const CODEC_ID_HEVC = 12;
 
-// Audio sound formats (upper 4 bits of byte 0)
+// 音频声音格式（字节 0 的高 4 位）
 const SOUND_AAC = 10;
 
-// AAC packet types
+// AAC 数据包类型
 const AAC_SEQ_HEADER = 0;
 const AAC_RAW = 1;
 
-// AVC packet types
+// AVC 数据包类型
 const AVC_SEQ_HEADER = 0;
 const AVC_NALU = 1;
 const AVC_EOS = 2;
 
 interface SequenceHeaderAvc {
   config: VideoConfig;
-  // store last parsed sequence header for keyframe detection (already covered by FrameType, but we cache codec)
+  // 保存最近解析的序列头用于关键帧检测（FrameType 已覆盖此信息，但这里同时缓存编码格式）。
 }
 
 interface SequenceHeaderAac {
@@ -63,17 +63,17 @@ interface SequenceHeaderAac {
 }
 
 interface InternalState {
-  // last sequence headers
+  // 最近的序列头
   avcSeq?: SequenceHeaderAvc;
   hevcSeq?: SequenceHeaderAvc;
   aacSeq?: SequenceHeaderAac;
-  // pending bytes accumulated
+  // 累积的待处理字节
   pending: Uint8Array;
-  // starting PTS timestamp (FLV has no epoch — anchor on first video tag)
+  // 起始 PTS 时间戳（FLV 没有纪元，以第一个视频标签为基准）。
   ptsAnchor: number | null;
-  // parsed header?
+  // 是否已解析头部？
   hasHeader: boolean;
-  // last measured bytes-per-second for PTS recovery if timestamps reset
+  // 最近测得的每秒字节数，用于时间戳重置后的 PTS 恢复
 }
 
 export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
@@ -85,8 +85,8 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
     hasHeader: false,
   };
 
-  // demuxer-private working buffer
-  private buffer: Uint8Array<ArrayBuffer> = new Uint8Array(new ArrayBuffer(0));
+  // 解复用器内部工作缓冲区
+  private buffer: Uint8Array = new Uint8Array(new ArrayBuffer(0));
 
   reset(): void {
     this.buffer = new Uint8Array(new ArrayBuffer(0));
@@ -99,22 +99,22 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
 
   feed(bytes: Uint8Array): void {
     // 网络分片不保证与 FLV tag 边界一致，因此先追加到缓冲区，再循环解析完整 tag。
-    // 1) append to internal buffer
+    // 1）追加到内部缓冲区
     this.buffer = concat(this.buffer, bytes);
-    // 2) FLV header (9 bytes) on first call
+    // 2）首次调用时处理 FLV 头部（9 字节）
     if (!this.state.hasHeader) {
       if (this.buffer.length < 9) return;
-      // 'F' 'L' 'V' + version(1) + flags(1) + offset(4)
+      // 'F' 'L' 'V' + 版本（1）+ 标志（1）+ 偏移（4）
       if (this.buffer[0] !== 0x46 || this.buffer[1] !== 0x4c || this.buffer[2] !== 0x56) {
         console.error('[demuxer] bad FLV signature:', this.buffer[0]?.toString(16), this.buffer[1]?.toString(16), this.buffer[2]?.toString(16));
         this.emitError(new Error('Not an FLV stream'));
         return;
       }
-      // skip data offset (after 9 header bytes there is PreviousTagSize0 = 4 bytes)
+      // 跳过数据偏移（9 字节头部之后是 4 字节的 PreviousTagSize0）
       const dataOffset = readU32BE(this.buffer, 5);
-      // Keep header bytes for parser
+      // 保留头部信息供解析器使用
       this.state.hasHeader = true;
-      // Trim to after dataOffset (which points just past header). FLV body begins at dataOffset.
+      // 截取 dataOffset 之后的数据（该偏移指向头部末尾），FLV 主体从此处开始。
       if (this.buffer.length > dataOffset) {
         this.buffer = this.buffer.subarray(dataOffset);
       } else {
@@ -122,32 +122,32 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       }
     }
 
-    // 3) loop tags: PreviousTagSize0(4) + Tag(11-byte header + DataSize body)
+    // 3）循环处理标签：PreviousTagSize0（4 字节）+ Tag（11 字节头部 + DataSize 字节主体）
     while (this.buffer.length >= 11 + 4) {
-      // previous tag size
+      // 前一个标签的大小
       const prevTagSize = readU32BE(this.buffer, 0);
       if (prevTagSize === 0 && this.buffer.length === 4) {
-        // stream end
+        // 流结束
         this.buffer = this.buffer.subarray(4);
         continue;
       }
-      // read tag header (offset 4..14 of full FLV tag block: PrevTagSize + TagHeader)
-      // Tag header layout (relative to TagHeader start = this.buffer[4]):
-      //   this.buffer[4]      : TagType
-      //   this.buffer[5..7]   : DataSize (24-bit BE)
-      //   this.buffer[8..10]  : Timestamp (24-bit BE)
-      //   this.buffer[11]     : TimestampExtended (8-bit)
-      //   this.buffer[12..14] : StreamID (24-bit, always 0)
+      // 读取标签头部（完整 FLV 标签块的偏移 4..14：PrevTagSize + TagHeader）。
+      // 标签头部布局（相对于 TagHeader 起点 this.buffer[4]）：
+      //   this.buffer[4]      ：TagType
+      //   this.buffer[5..7]   ：DataSize（24 位大端序）
+      //   this.buffer[8..10]  ：Timestamp（24 位大端序）
+      //   this.buffer[11]     ：TimestampExtended（8 位）
+      //   this.buffer[12..14] ：StreamID（24 位，始终为 0）
       const tagType = this.buffer[4]!;
       const dataSize = readU24BE(this.buffer, 5);
       const ts = (this.buffer[8]! << 16) | (this.buffer[9]! << 8) | this.buffer[10]!;
       const tsExt = this.buffer[11]!;
       const fullTs = (tsExt << 24) | ts;
 
-      const tagBodyOffset = 4 + 11; // 4 (PrevTagSize) + 11 (TagHeader) = byte offset of body in this.buffer
-      const tagTotalLen = tagBodyOffset + dataSize + 4; // body + next PrevTagSize
+      const tagBodyOffset = 4 + 11; // 4（PrevTagSize）+ 11（TagHeader）= 主体在缓冲区中的字节偏移
+      const tagTotalLen = tagBodyOffset + dataSize + 4; // 主体 + 下一个 PrevTagSize
       if (this.buffer.length < tagTotalLen - 4) {
-        // not enough data; need more bytes (subtract 4 because we won't consume the next PrevTagSize yet)
+        // 数据不足，需要等待更多字节（减 4 是因为暂时不消费下一个 PrevTagSize）。
         break;
       }
 
@@ -161,25 +161,25 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
           this.parseAudioTag(body, fullTs);
           break;
         case TAG_META:
-          // ignore metadata for now
+          // 暂时忽略元数据
           break;
         default:
           console.warn(`[demuxer] unknown tag type 0x${tagType.toString(16)} dataSize=${dataSize}`);
           break;
       }
 
-      // advance to next PrevTagSize
+      // 移动到下一个 PrevTagSize
       this.buffer = this.buffer.subarray(tagBodyOffset + dataSize);
     }
   }
 
-  // ---------- video ----------
+  // ---------- 视频 ----------
   private parseVideoTag(body: Uint8Array, ts: number): void {
     if (body.length < 1) return;
     const b0 = body[0]!;
     const frameType = (b0 >>> 4) & 0x0f;
     const codecId = b0 & 0x0f;
-    const isKey = frameType === FRAME_TYPE_KEYFRAME || frameType === 4 /* generated keyframe */ || frameType === 5;
+    const isKey = frameType === FRAME_TYPE_KEYFRAME || frameType === 4 /* 生成的关键帧 */ || frameType === 5;
     if (codecId === CODEC_ID_AVC) {
       if (body.length < 5) return;
       const avcPacketType = body[1]!;
@@ -188,7 +188,7 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       const payload = body.subarray(5);
 
       if (avcPacketType === AVC_SEQ_HEADER) {
-        // payload is AVCDecoderConfigurationRecord (length-prefixed SPS/PPS)
+        // payload 是 AVCDecoderConfigurationRecord（带长度前缀的 SPS/PPS）
         const seq = this.parseAvcSeqHeader(payload);
         this.state.avcSeq = seq;
         this.emit('videoConfig', seq.config);
@@ -197,8 +197,8 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       if (avcPacketType === AVC_EOS) return;
       if (avcPacketType !== AVC_NALU) return;
 
-      // WebCodecs AVC chunks must use the same length-prefixed format as the
-      // AVCDecoderConfigurationRecord supplied in VideoDecoderConfig.description.
+      // WebCodecs 的 AVC 数据块必须使用与 VideoDecoderConfig.description 中
+      // AVCDecoderConfigurationRecord 相同的长度前缀格式。
       const lengthSize = (this.state.avcSeq?.config.lengthSizeMinusOne ?? 3) + 1;
       const nalus = splitLengthPrefixed(payload, lengthSize as 1 | 2 | 4);
       if (nalus.length === 0 || !isCompleteLengthPrefixed(payload, lengthSize as 1 | 2 | 4)) {
@@ -229,14 +229,14 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       const ctsSigned = cts > 0x7fffff ? cts - 0x1000000 : cts;
       const payload = body.subarray(5);
 
-      if (hevcPacketType === 0 /* HEVC_SEQ_HEADER */) {
+      if (hevcPacketType === 0 /* HEVC 序列头 */) {
         const seq = this.parseHevcSeqHeader(payload);
         this.state.hevcSeq = seq;
         this.emit('videoConfig', seq.config);
         return;
       }
-      if (hevcPacketType === 2 /* HEVC_EOS */) return;
-      if (hevcPacketType !== 1 /* HEVC_NALU */) return;
+      if (hevcPacketType === 2 /* HEVC 序列结束 */) return;
+      if (hevcPacketType !== 1 /* HEVC NALU */) return;
 
       const lengthSize = (this.state.hevcSeq?.config.lengthSizeMinusOne ?? 3) + 1;
       const nalus = splitLengthPrefixed(payload, lengthSize as 1 | 2 | 4);
@@ -265,7 +265,7 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
     }
   }
 
-  // ---------- audio ----------
+  // ---------- 音频 ----------
   private parseAudioTag(body: Uint8Array, ts: number): void {
     if (body.length < 1) return;
     const b0 = body[0]!;
@@ -282,7 +282,7 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       return;
     }
     if (aacPacketType !== AAC_RAW) return;
-    // Raw AAC frame usually has ADTS header; some FLV streams omit it.
+    // 原始 AAC 帧通常带有 ADTS 头部，但部分 FLV 流会省略它。
     const adts = parseAdtsHeader(payload);
     let data = payload;
     let sampleRate = 0;
@@ -297,16 +297,16 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       isKeyFrame: false,
       pts: ts,
       dts: ts,
-      duration: 1024 * 1000 / (sampleRate || 48000), // AAC LC frame = 1024 samples
+        duration: 1024 * 1000 / (sampleRate || 48000), // AAC LC 帧 = 1024 个采样
       data: toDedicatedArrayBuffer(data),
     };
     this.emit('audioPacket', packet);
   }
 
   private parseAvcSeqHeader(buf: Uint8Array): SequenceHeaderAvc {
-    // AVCDecoderConfigurationRecord: configurationVersion(1) + AVCProfileIndication(1) +
-    //   profile_compatibility(1) + AVCLevelIndication(1) + reserved(6)+lengthSizeMinusOne(2) +
-    //   reserved(3)+numOfSPS(5) + [sps_len(2) + sps] + numOfPPS(8) + [pps_len(2) + pps]
+    // AVCDecoderConfigurationRecord：configurationVersion（1）+ AVCProfileIndication（1）+
+    //   profile_compatibility（1）+ AVCLevelIndication（1）+ 保留位（6）+ lengthSizeMinusOne（2）+
+    //   保留位（3）+ numOfSPS（5）+ [sps_len（2）+ sps] + numOfPPS（8）+ [pps_len（2）+ pps]
     if (buf.length < 10) throw new Error('AVC seq header too short');
     const lengthSizeMinusOne = buf[4]! & 0x03;
     const numSps = buf[5]! & 0x1f;
@@ -349,13 +349,13 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
   }
 
   private parseHevcSeqHeader(buf: Uint8Array): SequenceHeaderAvc {
-    // Some RTSP-to-FLV gateways put Annex-B VPS/SPS/PPS directly in the sequence tag.
+    // 部分 RTSP 转 FLV 网关会将 Annex-B 格式的 VPS/SPS/PPS 直接放入序列标签。
     const annexBNalus = splitAnnexB(buf);
     if (isAnnexB(buf) && annexBNalus.length > 0) {
       return this.buildHevcSequence(annexBNalus, 3);
     }
 
-    // HEVCDecoderConfigurationRecord: 22 bytes header + [array]*.
+    // HEVCDecoderConfigurationRecord：22 字节头部 + [array]*。
     if (buf.length < 23) throw new Error('HEVC seq header too short');
     const lengthSizeMinusOne = buf[21]! & 0x03;
     const numArrays = buf[22]!;
@@ -410,7 +410,7 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
   }
 
   private parseAacSeqHeader(buf: Uint8Array): SequenceHeaderAac {
-    // AudioSpecificConfig (2 bytes)
+    // AudioSpecificConfig（2 字节）
     if (buf.length < 2) throw new Error('AAC seq header too short');
     const aot = (buf[0]! >>> 3) & 0x1f;
     const sampleRateIdx = ((buf[0]! & 0x07) << 1) | ((buf[1]! >>> 7) & 0x01);
@@ -437,8 +437,8 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
   }
 }
 
-// ---------- helpers ----------
-function concat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
+// ---------- 辅助函数 ----------
+function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   const buf = new ArrayBuffer(a.length + b.length);
   const out = new Uint8Array(buf);
   out.set(a, 0);
@@ -446,7 +446,7 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-/** Copy a Uint8Array view into a fresh, dedicated ArrayBuffer (avoids SharedArrayBuffer widening). */
+/** 将 Uint8Array 视图复制到独立的新 ArrayBuffer（避免 SharedArrayBuffer 类型放宽）。 */
 function toDedicatedArrayBuffer(src: Uint8Array): ArrayBuffer {
   const out = new Uint8Array(src.length);
   out.set(src);

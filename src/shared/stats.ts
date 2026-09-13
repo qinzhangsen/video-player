@@ -1,5 +1,5 @@
 /**
- * Stats / telemetry types.
+ * 统计信息和遥测类型。
  */
 // 统计对象只描述运行状态，不参与播放控制，便于 UI 和监控系统独立消费。
 
@@ -13,10 +13,10 @@ export type DecoderBackendTag =
   | 'webcodecs-sw';
 
 /**
- * Canonical slot lifecycle states.
+ * 标准的槽位生命周期状态。
  *
- * Authoritative transitions are emitted by render pipelines as the `state` event;
- * {@link SlotStats.status} mirrors the latest emission so dashboards can poll.
+ * 渲染管线通过 `state` 事件发出权威状态转换；
+ * {@link SlotStats.status} 镜像最新状态，供监控面板轮询。
  */
 export type SlotStatus =
   | 'idle'
@@ -34,7 +34,7 @@ export interface TransportStats {
   packetsReceived: number;
   reconnectCount: number;
   currentRttMs: number;
-  /** Effective transport-level bitrate (bps, exponentially smoothed) */
+  /** 实际传输层比特率（bps，经过指数平滑）。 */
   bitrateBps: number;
 }
 
@@ -57,8 +57,8 @@ export interface SlotStats {
   status: SlotStatus;
   health: 'healthy' | 'warning' | 'critical';
   /**
-   * Last structured error emitted by the slot. Cleared on a successful
-   * (re)connection so dashboards can distinguish historical errors.
+   * 槽位最近发出的结构化错误。连接成功（或重连成功）后清除，
+   * 便于监控面板区分历史错误。
    */
   lastError?: PipelineError;
 }

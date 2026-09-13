@@ -1,5 +1,5 @@
 /**
- * PlayerOverlays:loading / buffering / error / no-signal 浮层。
+ * PlayerOverlays：loading / buffering / error / no-signal 浮层。
  *
  * 每次状态变化调用一次 show(level, payload),内部互斥显示对应浮层。
  * - loading:中间 spinner + 加载中文案(由 PlayerOptions.loadingText 覆盖)
@@ -81,7 +81,7 @@ export class PlayerOverlays {
     this.currentLevel = 'none';
   }
 
-  // ---------- internals ----------
+  // ---------- 内部实现 ----------
 
   private hideAll(): void {
     this.loadingEl?.remove();

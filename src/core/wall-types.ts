@@ -8,7 +8,7 @@ export type VideoFitMode = 'contain' | 'stretch';
 /** slotId 类型别名:实际就是 string */
 export type SlotId = string;
 
-/** A slot's position in CSS pixels. */
+/** 槽位在 CSS 像素中的位置。 */
 export interface SlotRect {
   slotId: SlotId;
   x: number;

@@ -3,8 +3,8 @@ import type { VideoConfig } from '../shared/media';
 import type { DecoderBackend } from './IDecoder';
 
 /**
- * Probe VideoDecoder.isConfigSupported across HW/SW and codec strings.
- * Used by DecoderManager to choose an appropriate backend.
+ * 针对软硬件后端和不同 codec 字符串探测 VideoDecoder.isConfigSupported。
+ * 供 DecoderManager 选择合适的后端。
  */
 export async function probeConfigSupport(config: VideoConfig): Promise<{
   hw: boolean;
@@ -36,13 +36,16 @@ export async function probeConfigSupport(config: VideoConfig): Promise<{
   return { hw, sw };
 }
 
-export async function chooseBackend(config: VideoConfig, _prefer: DecoderBackend = 'webcodecs-hw'): Promise<DecoderBackend> {
+export async function chooseBackend(config: VideoConfig, prefer: DecoderBackend = 'webcodecs-hw'): Promise<DecoderBackend> {
   const r = await probeConfigSupport(config);
+  if (prefer === 'webcodecs-sw') {
+    if (r.sw) return 'webcodecs-sw';
+    if (r.hw) return 'webcodecs-hw';
+  }
   if (r.hw) return 'webcodecs-hw';
   if (r.sw) return 'webcodecs-sw';
-  // Let the caller choose a non-WebCodecs fallback when neither backend
-  // accepts the exact codec configuration. In particular, some cameras emit
-  // non-standard AVC profile/level bytes that FFmpeg can decode but Chromium
-  // rejects during capability probing.
+  // 两种后端都不接受精确 codec 配置时，由调用方选择非 WebCodecs 的兜底后端。
+  // 某些摄像头会输出非标准 AVC profile/level 字节，FFmpeg 可以解码，
+  // 但 Chromium 会在能力探测阶段拒绝。
   throw new Error(`No decoder backend supports codec ${config.codec} ${config.codedWidth}x${config.codedHeight}`);
 }

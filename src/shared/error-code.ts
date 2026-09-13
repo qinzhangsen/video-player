@@ -1,24 +1,23 @@
 /**
- * Structured error codes for all transport, pipeline and signaling failures.
+ * 覆盖传输、管线和信令故障的结构化错误码。
  *
- * Goals:
- * - Stable, machine-readable identifiers for alerts, dashboards and auto-recovery.
- * - Aligned by source (WS_FLV_*, WEBRTC_*, generic).
- * - Severity is derived via {@link classifyError} so emit sites stay tiny.
+ * 目标：
+ * - 提供稳定且机器可读的标识，用于告警、监控面板和自动恢复。
+ * - 按来源归类（WS_FLV_*、WEBRTC_*、通用错误）。
+ * - 通过 {@link classifyError} 推导严重级别，让事件发出点保持简洁。
  *
- * Naming convention: SCREAMING_SNAKE_CASE, prefixed by source.
- * Add new codes by appending to the const object — TypeScript will surface them
- * to the `ErrorCode` union automatically.
+ * 命名约定：SCREAMING_SNAKE_CASE，并以来源作为前缀。
+ * 新错误码追加到 const 对象末尾，TypeScript 会自动将其加入 `ErrorCode` 联合类型。
  */
 
 export const ErrorCode = {
-  // ---------- generic / pipeline ----------
+  // ---------- 通用 / 管线 ----------
   PIPELINE_DISPOSED: 'PIPELINE_DISPOSED',
   TARGET_INVALID: 'TARGET_INVALID',
   PROTOCOL_UNSUPPORTED: 'PROTOCOL_UNSUPPORTED',
   MEDIA_SOURCE_UNSUPPORTED: 'MEDIA_SOURCE_UNSUPPORTED',
 
-  // ---------- WS-FLV / mpegts.js ----------
+  // ---------- WS-FLV / mpegts.js 错误 ----------
   WS_FLV_CONNECT_FAILED: 'WS_FLV_CONNECT_FAILED',
   WS_FLV_NETWORK_TIMEOUT: 'WS_FLV_NETWORK_TIMEOUT',
   WS_FLV_HTTP_403: 'WS_FLV_HTTP_403',
@@ -30,7 +29,7 @@ export const ErrorCode = {
   WS_FLV_EOF_UNEXPECTED: 'WS_FLV_EOF_UNEXPECTED',
   WS_FLV_RECONNECT_EXHAUSTED: 'WS_FLV_RECONNECT_EXHAUSTED',
 
-  // ---------- WebRTC / ZLM SDK / WHEP ----------
+  // ---------- WebRTC / ZLM SDK / WHEP 错误 ----------
   WEBRTC_UNSUPPORTED: 'WEBRTC_UNSUPPORTED',
   WEBRTC_HEVC_UNSUPPORTED: 'WEBRTC_HEVC_UNSUPPORTED',
   WEBRTC_SIGNALING_FAILED: 'WEBRTC_SIGNALING_FAILED',
@@ -54,10 +53,10 @@ export const ErrorCode = {
 export type ErrorCode = typeof ErrorCode[keyof typeof ErrorCode];
 
 /**
- * Severity classification:
- * - 'fatal'    : caller should surface and stop automatic recovery (auth fail, exhausted retries).
- * - 'recoverable': the pipeline / transport will retry; alerts may still be useful.
- * - 'warning'  : degraded but not necessarily recoverable on its own.
+ * 严重级别分类：
+ * - 'fatal'      ：调用方应提示并停止自动恢复（认证失败、重试耗尽）。
+ * - 'recoverable'：管线或传输层会重试，仍可发出告警。
+ * - 'warning'    ：功能降级，但不一定能自行恢复。
  */
 export type ErrorSeverity = 'warning' | 'recoverable' | 'fatal';
 
@@ -65,27 +64,27 @@ export interface PipelineError {
   code: ErrorCode;
   severity: ErrorSeverity;
   message: string;
-  /** Optional structured payload (HTTP status, ICE state, SDP snippet, etc). */
+  /** 可选的结构化负载（HTTP 状态、ICE 状态、SDP 片段等）。 */
   detail?: unknown;
 }
 
 /**
- * Map a code to its severity. Centralized so callers can opt-out of carrying
- * severity themselves; emits only need to provide `code` + `message`.
+ * 将错误码映射为严重级别。统一处理后，调用方无需自行携带 severity，
+ * 发出事件时只需提供 `code` + `message`。
  */
 export function classifyError(code: ErrorCode): ErrorSeverity {
   switch (code) {
-    // Authentication / authorization: never retry, surface to operator.
+    // 认证/授权失败：不重试，直接提示操作员。
     case ErrorCode.WS_FLV_HTTP_403:
     case ErrorCode.WS_FLV_HTTP_404:
     case ErrorCode.WS_FLV_HTTP_4XX:
     case ErrorCode.WEBRTC_SIGNALING_AUTH_FAILED:
       return 'fatal';
-    // Resource exhaustion: stop, page operator.
+    // 资源耗尽：停止并通知操作员。
     case ErrorCode.WS_FLV_RECONNECT_EXHAUSTED:
     case ErrorCode.WEBRTC_RECONNECT_EXHAUSTED:
       return 'fatal';
-    // Environment / capability gaps: not retryable on the same browser.
+    // 环境或能力不足：在同一浏览器中无法通过重试解决。
     case ErrorCode.PIPELINE_DISPOSED:
     case ErrorCode.TARGET_INVALID:
     case ErrorCode.PROTOCOL_UNSUPPORTED:
@@ -95,11 +94,11 @@ export function classifyError(code: ErrorCode): ErrorSeverity {
     case ErrorCode.WEBRTC_FALLBACK_TARGET_INVALID:
     case ErrorCode.WEBRTC_FALLBACK_PROTOCOL_INVALID:
       return 'fatal';
-    // EOF / decode error on a live stream: worth surfacing, retry may help.
+    // 直播流 EOF / 解码错误：值得提示，重试可能有效。
     case ErrorCode.WS_FLV_EOF_UNEXPECTED:
     case ErrorCode.WS_FLV_DECODE_ERROR:
       return 'warning';
-    // Default: transport / signaling layer will retry on its own.
+    // 默认：由传输或信令层自行重试。
     default:
       return 'recoverable';
   }

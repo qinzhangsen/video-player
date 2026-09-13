@@ -303,7 +303,6 @@ package-specific extensions are listed together.
 | --- | --- | --- | --- |
 | `useMSE` | `boolean` | `true` | jessibuca-compat. Allows MSE backend. |
 | `useWCS` | `boolean` | `true` | jessibuca-compat. Allows WebCodecs backend. |
-| `useWebGPU` | `boolean` | `false` | Reserved for future GPU path. |
 | `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | below | Explicit override (highest priority). |
 | `decoderMode` | `'auto' \| 'hardware' \| 'software'` | `'auto'` | WebCodecs only. |
 | `wcsUseVideoRender` | `boolean` | `false` | WebCodecs output goes to `<video>` (jessibuca wcsUseVideoRender). |
@@ -321,8 +320,8 @@ Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
 | --- | --- | --- | --- |
 | `source` | `SourceOptions \| string` | — | Initial stream; if `autoplay` is true, `play()` fires automatically. |
 | `autoplay` | `boolean` | `false` | Most browsers block autoplay with audio; use `muted: true` too. |
-| `isLive` | `boolean` | `true` | Tweaks default reconnect/first-frame timeouts. |
-| `videoBuffer` | `number` | `0.2` | MSE / WebCodecs extra buffer (seconds). |
+| `isLive` | `boolean` | `true` | Configures the MSE backend for live playback. |
+| `videoBuffer` | `number` | `0.2` | MSE live latency target (seconds). |
 | `muted` | `boolean` | `true` | jessibuca default; sidesteps browser autoplay policies. |
 | `volume` | `number` | `1` | 0..1. |
 

@@ -3,14 +3,14 @@
  *
  * 主入口:Player(jessibuca 风格的实例化单路播放器)。
  * - `new Player({ container })` + `player.play(url)` 是 0.3.0 之后的主路径。
- * - 旧 `hqVideoPlayer` 静态类保留为向后兼容 shim:
+ * - 旧 `hqVideoPlayer` 静态类保留为向后兼容 shim：
  *   - `hqVideoPlayer.create(opts)` → 等价于 `new Player(opts)`,推荐使用;
  *   - `hqVideoPlayer.bindVideoChannel / bindCanvasChannel / connect / pause / clear`
  *     仍然可用,但内部为每个绑定创建一个独立的 Player 实例并保留注册表,
  *     输出已被标记为 `@deprecated`。
  * - `MonitorSlot` / 5 种后端 / ErrorCode / TransportWorkerHub 内部基础设施无改动。
  *
- * 子模块路径:
+ * 子模块路径：
  *   - src/core        :Player / PlayerOptions / PlayerEvents / PlayerInternals / MonitorSlot / hqVideoPlayer
  *   - src/renderer    :RenderPipeline 工厂 + 5 种后端
  *   - src/decoder     :DecoderProbe / IDecoder / WasmDecoder / WebCodecsDecoder
@@ -50,7 +50,7 @@ export { MonitorSlot } from './core/MonitorSlot';
 export type { SlotOptions, SlotStatus } from './core/MonitorSlot';
 export type { SlotRect, VideoFitMode } from './core/wall-types';
 
-// ---------- Render pipeline ----------
+// ---------- 渲染管线 ----------
 export type {
   RenderBackend,
   RenderStatus,
@@ -69,7 +69,7 @@ export {
 } from './renderer/RendererPipelineFactory';
 export { supportsWebRtcHevc } from './renderer/WebRtcRendererPipeline';
 
-// ---------- Decoder backend ----------
+// ---------- 解码后端 ----------
 export type {
   DecoderBackend,
   DecoderMode,
@@ -79,11 +79,11 @@ export type {
 
 export { chooseBackend, probeConfigSupport } from './decoder/DecoderProbe';
 
-// ---------- Transport / Source ----------
+// ---------- 传输 / 数据源 ----------
 export type { SourceOptions, DecoderAssetOptions, SourceProtocol } from './shared/protocol';
 export type { ITransport, ITransportEvents, TransportErrorPayload } from './transport/ITransport';
 
-// ---------- Media ----------
+// ---------- 媒体 ----------
 export type {
   VideoConfig,
   VideoPacket,
@@ -91,15 +91,17 @@ export type {
   AudioPacket,
   VideoCodecString,
 } from './shared/media';
+export { AudioEngine } from './audio/AudioEngine';
+export type { AudioMode, AudioPath, PcmAudioFrame } from './audio/types';
 
-// ---------- Stats ----------
+// ---------- 统计信息 ----------
 export type {
   SlotStats,
   DecoderStats,
   TransportStats,
 } from './shared/stats';
 
-// ---------- Error codes & jitter ----------
+// ---------- 错误码和抖动 ----------
 export {
   ErrorCode,
   classifyError,
@@ -111,7 +113,6 @@ export type {
 } from './shared/error-code';
 export { slotIdJitterMs } from './shared/jitter';
 
-// Consumers may import the stylesheet explicitly when their bundler does not
-// process CSS side effects from the JavaScript entry.
+// 当打包器不会处理 JavaScript 入口的 CSS 副作用时，调用方可以显式导入样式表。
 import './ui/styles/wall.css';
 import './ui/styles/player.css';

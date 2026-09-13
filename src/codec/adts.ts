@@ -1,19 +1,19 @@
 /**
- * AAC ADTS (Audio Data Transport Stream) header parsing.
- * Used to detect AAC packets and derive AudioSpecificConfig.
+ * 解析 AAC ADTS（音频数据传输流）头部。
+ * 用于识别 AAC 数据包并生成 AudioSpecificConfig。
  *
- * ADTS header is 7 bytes (no CRC) or 9 bytes (with CRC).
+ * ADTS 头部长度为 7 字节（无 CRC）或 9 字节（带 CRC）。
  */
 // ADTS 解析结果用于剥离 AAC 头部，并补充采样率、声道数和帧时长信息。
 
 export interface AacAdtsFrame {
   sampleRate: number;
   channelConfig: number;
-  /** 0 = AAC LC, 1 = HE-AAC, etc. */
+  /** 0 = AAC LC，1 = HE-AAC 等。 */
   aot: number;
-  /** Frame length including header */
+  /** 包含头部的帧长度。 */
   frameLength: number;
-  /** Audio data length (frameLength - headerLength) */
+  /** 音频数据长度（frameLength - headerLength）。 */
   dataLength: number;
   hasCrc: boolean;
 }
@@ -27,7 +27,7 @@ const SAMPLE_RATE_TABLE: Record<number, number> = {
 
 const AOT_TABLE: Record<number, number> = {
   1: 1,   // AAC LC
-  2: 0,   // AAC Main
+  2: 0,   // AAC 主档
   3: 2,   // AAC SSR
   5: 5,   // HE-AAC
   29: 29, // HE-AACv2
@@ -60,7 +60,7 @@ export function parseAdtsHeader(buf: Uint8Array): AacAdtsFrame | null {
   };
 }
 
-/** Build AudioSpecificConfig (2 bytes for AAC LC). */
+/** 构造 AudioSpecificConfig（AAC LC 为 2 字节）。 */
 export function buildAudioSpecificConfig(aot: number, sampleRate: number, channels: number): ArrayBuffer {
   const sampleRateIdx = Object.entries(SAMPLE_RATE_TABLE).find(([, v]) => v === sampleRate)?.[0];
   if (!sampleRateIdx) throw new Error(`Unsupported sample rate: ${sampleRate}`);
@@ -71,7 +71,7 @@ export function buildAudioSpecificConfig(aot: number, sampleRate: number, channe
   return buf.buffer;
 }
 
-/** Strip the ADTS header from an AAC frame buffer. */
+/** 从 AAC 帧缓冲区中移除 ADTS 头部。 */
 export function stripAdtsHeader(frame: Uint8Array): Uint8Array {
   const hdr = parseAdtsHeader(frame);
   if (!hdr) return frame;

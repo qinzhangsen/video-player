@@ -71,7 +71,7 @@
     "clean": "rimraf dist",
     "prepublishOnly": "npm run lint && npm run typecheck && npm run build:package",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit",
+    "typecheck": "tsc -b",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "publish:dry-run": "npm publish --dry-run --access public",

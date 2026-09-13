@@ -77,9 +77,8 @@ export class DecoderWorkerHub {
 
   private dispatch(msg: DecoderWorkerOutbound): void {
     const handlers = this.handlers.get(msg.slotId);
-    // A decoder can finish an output callback after its slot has been
-    // unregistered. The transferred frame now belongs to this thread, so it
-    // must be released even though there is no longer a consumer for it.
+    // 槽位注销后，解码器仍可能完成输出回调。转移过来的帧此时归当前线程所有，
+    // 即使没有消费者也必须释放。
     if (!handlers) {
       if (msg.type === 'frame') msg.frame.close();
       return;
@@ -96,7 +95,7 @@ export class DecoderWorkerHub {
         try {
           handlers.onFrame(msg.frame, msg.pts, msg.dur);
         } catch (error) {
-          // Frame delivery failed before a renderer took ownership.
+          // 帧在渲染器接管之前投递失败。
           msg.frame.close();
           handlers.onError?.({
             code: 'FRAME_DELIVERY',
@@ -104,6 +103,14 @@ export class DecoderWorkerHub {
             message: error instanceof Error ? error.message : String(error),
           });
         }
+        break;
+      case 'audioPcm':
+        handlers.onAudio?.({
+          pts: msg.pts,
+          sampleRate: msg.sampleRate,
+          channels: msg.channels,
+          planes: msg.planes,
+        });
         break;
       case 'stats':
         handlers.onStats?.({ fps: msg.fps, dropped: msg.dropped, decodeLatencyMs: msg.decodeLatencyMs });

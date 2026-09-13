@@ -24,7 +24,7 @@ import './ui/styles/wall.css';
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/34020000001320000001_34020000001320000010.live.flv?originTypeStr=rtp_push&audioCodec=G711A&videoCodec=H264';
+const DEFAULT_URL = 'ws://172.30.57.152/live/test.live.flv';
 const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=34020000001320000001_34020000001320000010&type=play&originTypeStr=rtp_push&audioCodec=G711A&videoCodec=H264';
 
 // 网格规格
@@ -283,7 +283,7 @@ interface SlotMeter {
   index: number;
   player: Player | null;
   video: HTMLVideoElement | null;
-  /** requestVideoFrameCallback handle */
+  /** requestVideoFrameCallback 句柄。 */
   rvfcHandle: number | null;
   cancelRvfc: boolean;
   container: HTMLElement;
@@ -325,7 +325,7 @@ function updateProtocolUi(): void {
 function destroyAllMeters(): void {
   for (const m of meters) {
     m.cancelRvfc = true;
-    if (m.player) try { m.player.destroy(); } catch { /* ignore */ }
+    if (m.player) try { m.player.destroy(); } catch { /* 忽略 */ }
   }
   meters = [];
   grid.innerHTML = '';
@@ -376,7 +376,7 @@ function rebuildGrid(): void {
   mCount.textContent = String(currentLayout.count);
 }
 
-// ---------- requestVideoFrameCallback 计每路 fps ----------
+// ---------- requestVideoFrameCallback 统计每路 fps ----------
 
 function attachRvfc(meter: SlotMeter): void {
   const video = meter.video;
@@ -535,7 +535,7 @@ function disconnectAll(): void {
   log('info', '已清空全部通道');
 }
 
-// ---------- longtask observer ----------
+// ---------- longtask 观察器 ----------
 
 if (typeof PerformanceObserver !== 'undefined') {
   try {
@@ -550,7 +550,7 @@ if (typeof PerformanceObserver !== 'undefined') {
   } catch { /* Safari 等长任务 API 不支持 */ }
 }
 
-// ---------- 1 Hz 聚合刷新 + chart ----------
+// ---------- 1 Hz 聚合刷新 + 图表 ----------
 
 function drawChart(): void {
   const ctx = chart.getContext('2d');

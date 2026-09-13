@@ -145,7 +145,7 @@ button:hover {
   color: #4ad6ff;
 }
 
-/* ----- demo: 4 slot side-by-side ----- */
+/* ----- 演示：4 个槽位并排 ----- */
 
 #video-grid {
   display: grid;
@@ -227,7 +227,7 @@ button:hover {
   white-space: pre-wrap;
 }
 
-/* ----- stress test states (32/64 cells) ----- */
+/* ----- 压力测试状态（32/64 个单元格） ----- */
 
 .stress-slot[data-status="reconnecting"] { border-color: #6b5218; animation: stress-pulse 1.4s ease-in-out infinite; }
 .stress-slot[data-status="frozen"] { border-color: #6b5218; }

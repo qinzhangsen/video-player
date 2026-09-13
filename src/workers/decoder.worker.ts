@@ -4,10 +4,12 @@
 
 import { WebCodecsDecoder } from '@decoder/WebCodecsDecoder';
 import { WasmDecoder } from '@decoder/WasmDecoder';
+import { WasmAudioDecoder } from '@decoder/WasmAudioDecoder';
+import { WasmDecoder as WasmVideoDecoder } from '@decoder/WasmDecoder';
 import type { IDecoder } from '@decoder/IDecoder';
 import type { DecoderMode } from '@decoder/IDecoder';
 import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '@shared/messages';
-import type { VideoConfig, VideoPacket } from '@shared/media';
+import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '@shared/media';
 import type { DecoderAssetOptions } from '@shared/protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -15,6 +17,9 @@ declare const self: DedicatedWorkerGlobalScope;
 const decoders = new Map<string, IDecoder>();
 const configuring = new Set<string>();
 const pendingPackets = new Map<string, VideoPacket[]>();
+const audioDecoders = new Map<string, WasmAudioDecoder>();
+const audioConfiguring = new Set<string>();
+const pendingAudioPackets = new Map<string, AudioPacket[]>();
 
 function post(msg: DecoderWorkerOutbound, transfer?: Transferable[]): void {
   self.postMessage(msg, transfer ?? []);
@@ -38,6 +43,20 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
         }
         break;
       }
+      case 'configureAudio': {
+        await configureAudio(msg.slotId, msg.config, msg.outputSampleRate, msg.assets);
+        break;
+      }
+      case 'decodeAudio': {
+        if (audioConfiguring.has(msg.slotId)) {
+          const queue = pendingAudioPackets.get(msg.slotId) ?? [];
+          queue.push(msg.packet);
+          pendingAudioPackets.set(msg.slotId, queue);
+        } else {
+          audioDecoders.get(msg.slotId)?.decode(msg.packet);
+        }
+        break;
+      }
       case 'flush': {
         await decoders.get(msg.slotId)?.flush();
         break;
@@ -49,6 +68,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
         decoders.delete(msg.slotId);
         configuring.delete(msg.slotId);
         pendingPackets.delete(msg.slotId);
+        disposeAudio(msg.slotId);
         break;
       }
       case 'close': {
@@ -57,6 +77,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
         decoders.delete(msg.slotId);
         configuring.delete(msg.slotId);
         pendingPackets.delete(msg.slotId);
+        disposeAudio(msg.slotId);
         break;
       }
     }
@@ -106,6 +127,60 @@ async function configure(slotId: string, config: VideoConfig, mode: DecoderMode,
   }
 }
 
+async function configureAudio(
+  slotId: string,
+  config: AudioConfig,
+  outputSampleRate: number | undefined,
+  assets?: DecoderAssetOptions,
+): Promise<void> {
+  audioConfiguring.add(slotId);
+  let decoder = audioDecoders.get(slotId);
+  if (!decoder) {
+    decoder = new WasmAudioDecoder({
+      assets,
+      module: decoders.get(slotId) instanceof WasmVideoDecoder
+        ? (decoders.get(slotId) as WasmVideoDecoder).getWasmModule() ?? undefined
+        : undefined,
+      onAudio: (frame) => {
+        post({
+          type: 'audioPcm',
+          slotId,
+          pts: frame.pts,
+          sampleRate: frame.sampleRate,
+          channels: frame.channels,
+          planes: frame.planes,
+        }, frame.planes);
+      },
+      onError: (error) => {
+        post({ type: 'error', slotId, code: 'AUDIO_WASM_DECODE', fatal: false, message: error.message });
+      },
+    });
+    audioDecoders.set(slotId, decoder);
+  }
+  try {
+    await decoder.configure(config, outputSampleRate);
+  } finally {
+    audioConfiguring.delete(slotId);
+  }
+  if (audioDecoders.get(slotId) !== decoder) {
+    decoder.close();
+    return;
+  }
+  const queued = pendingAudioPackets.get(slotId);
+  pendingAudioPackets.delete(slotId);
+  if (queued) {
+    for (const packet of queued) decoder.decode(packet);
+  }
+}
+
+function disposeAudio(slotId: string): void {
+  audioConfiguring.delete(slotId);
+  pendingAudioPackets.delete(slotId);
+  const decoder = audioDecoders.get(slotId);
+  audioDecoders.delete(slotId);
+  decoder?.close();
+}
+
 async function createDecoder(config: VideoConfig, mode: DecoderMode, assets?: DecoderAssetOptions): Promise<IDecoder> {
   // software 是显式强制软解；auto/hardware 先探测并创建 WebCodecs。
   if (mode === 'software') {
@@ -149,7 +224,7 @@ function decode(slotId: string, packet: VideoPacket): void {
 
 function wireDecoder(slotId: string, dec: IDecoder): void {
   dec.on('frame', (frame) => {
-    // VideoFrame is Transferable — main thread takes ownership and must close()
+    // VideoFrame 可转移；主线程接管所有权后必须调用 close()。
     post(
       { type: 'frame', slotId, frame, pts: frame.timestamp / 1000, dur: 0 },
       [frame],
