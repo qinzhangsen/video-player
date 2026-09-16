@@ -3,7 +3,7 @@
  *
  * 设计目标:与 jessibuca 兼容的主字段(useMSE / useWCS / wcsUseVideoRender / isLive /
  * videoBuffer / heartbeat / timeout / showBandwidth / rotate / debug)加上本包扩展字段
- * (decoderMode、loadingText、controls、watermark、keyboard 等)。
+ * (decoderMode、muted、volume、audioMode、watermark 等)。
  *
  * 字段说明:
  * - container:必填,接受 CSS selector 字符串或 HTMLElement(jessibuca 也强制要求)。
@@ -11,10 +11,7 @@
  * - wcsUseVideoRender:true 时 WebCodecs 后端输出走 <video> 元素,代替 canvas。
  * - decoder:wasm-ffmpeg 后端的 decoderUrl/wasmUrl。
  * - source:可选,初始播放源;也可用 `player.play(url)` 后续切换。
- * - controls:控制条 UI 开关(默认 true)。
- * - hasAudio/muted/volume/initialVolume:音频控制。
  * - watermark:启动时显示的水印(可后续 setWatermark 改写)。
- * - keyboard:true 时绑定空格/m/f/方向键快捷键(默认 true)。
  *
  * 共享的 Transport/Decoder Worker 由 Player 内部经 TransportWorkerHub.instance() /
  * DecoderWorkerHub.instance() 获取,N 个 Player 实例共享 1 个 Worker 资源开销。
@@ -100,24 +97,6 @@ export interface PlayerOptions {
   /** 视频缩放(1 表示原始;1.5 表示放大 1.5 倍)。默认 1。 */
   scale?: number;
 
-  // ---------- UI 控制条 ----------
-  /** 是否显示控制条;默认 true。 */
-  controls?: boolean;
-  /** 是否自动隐藏控制条(mouseout 后);默认 true(>0 时才隐藏)。 */
-  autoHideControls?: boolean;
-  /** 鼠标离开多少毫秒后自动隐藏控制条;默认 2500。 */
-  controlAutoHideDelayMs?: number;
-  /** 启动时叠加的 logo;false 时不显示。默认 false。 */
-  showLogo?: boolean;
-  /** 自定义 logo URL;为空时不显示 logo。 */
-  logoUrl?: string;
-
-  // ---------- 加载 / 缓冲 / 错误 文案 ----------
-  /** 加载中旋转文字;默认 '加载中' / 'Loading...'。 */
-  loadingText?: string;
-  /** 自定义错误文案生成器;返回 null 时显示默认结构化错误文本。 */
-  errorFormatter?: (err: { code: string; message: string }) => string | null;
-
   // ---------- 解码器资源 ----------
   /** wasm-ffmpeg 后端的 decoder.js / decoder.wasm 路径。 */
   decoder?: {
@@ -128,9 +107,7 @@ export interface PlayerOptions {
   // ---------- 水印 ----------
   watermark?: PlayerWatermarkOptions;
 
-  // ---------- 行为开关 ----------
-  /** 绑定键盘快捷键(空格/m/f/方向键);默认 true。 */
-  keyboard?: boolean;
+  // ---------- 调试 ----------
   /** 调试日志;默认 false。 */
   debug?: boolean;
   /** CSS z-index;默认 100。 */
@@ -158,19 +135,12 @@ export interface ResolvedPlayerCoreOptions {
   showBandwidth: boolean;
   rotate: number;
   scale: number;
-  controls: boolean;
-  autoHideControls: boolean;
-  controlAutoHideDelayMs: number;
-  showLogo: boolean;
-  logoUrl: string;
   loadingText: string;
   muted: boolean;
   volume: number;
   audioMode: AudioMode;
-  keyboard: boolean;
   debug: boolean;
   zIndex: number;
-  errorFormatter?: PlayerOptions['errorFormatter'];
   decoder?: NonNullable<PlayerOptions['decoder']>;
   source?: SourceOptions;
 }

@@ -23,7 +23,7 @@
  * 内部:
  * - 维护一个 MonitorSlot 实例（MSE 路径自管理传输，WebCodecs/WASM 路径由 Player 持有 video/canvas）。
  * - PlayerInternals 跟踪状态/心跳/录像,跨多个状态。
- * - UI 子模块(Container/ControlBar/Overlays/Screenshot/Recorder/Watermark)按需创建。
+ * - 水印通过内部简单实现提供,不依赖UI模块。
  *
  * 共享资源:
  * - 多个 Player 实例共享 TransportWorkerHub.instance() / DecoderWorkerHub.instance()。
@@ -37,6 +37,7 @@ import {
   resolveDecoderBackend,
   type PlayerOptions,
   type ResolvedPlayerCoreOptions,
+  type PlayerWatermarkOptions,
 } from './PlayerOptions';
 import type {
   PlayerEventsMap,
@@ -55,19 +56,13 @@ import {
   type PlayerInternalsState,
 } from './PlayerInternals';
 import { PlayerContainer } from '@ui/PlayerContainer';
-import { PlayerControlBar, type ControlCommand } from '@ui/PlayerControlBar';
-import { PlayerOverlays, type OverlayLevel } from '@ui/PlayerOverlays';
 import { PlayerScreenshot } from '@ui/PlayerScreenshot';
 import { PlayerRecorder } from '@ui/PlayerRecorder';
-import { PlayerWatermark } from '@ui/PlayerWatermark';
 import { TransportWorkerHub } from './TransportWorkerHub';
 import { slotIdJitterMs } from '@shared/jitter';
 import { ErrorCode } from '@shared/error-code';
 import type { SlotStats, SlotStatus } from '@shared/stats';
 import type { PipelineError } from '@shared/error-code';
-import type { PlayerLanguage } from '@ui/i18n/player';
-import { detectLanguage } from '@ui/i18n/player';
-import type { PlayerWatermarkOptions } from './PlayerOptions';
 
 type AnyListener = (data?: unknown) => void;
 
@@ -76,17 +71,19 @@ let playerInstanceCounter = 0;
 export class Player {
   readonly slotId: string;
   readonly container: PlayerContainer;
-  readonly overlays: PlayerOverlays;
-  readonly controlBar: PlayerControlBar | null;
   slot: MonitorSlot;
   private readonly listeners = new Map<PlayerEventName, Set<AnyListener>>();
   private readonly state: PlayerInternalsState;
   private readonly options: ResolvedPlayerCoreOptions;
-  private readonly watermark: PlayerWatermark;
 
   private keyboardHandler: ((e: KeyboardEvent) => void) | null = null;
   private fullscreenUnsub: (() => void) | null = null;
   private stopHeartbeat: (() => void) | null = null;
+
+  // 水印状态
+  private watermarkNode: HTMLElement | null = null;
+  private watermarkTimer: number | null = null;
+  private currentWatermark: PlayerWatermarkOptions | null = null;
 
   private destroyed = false;
 
@@ -96,22 +93,12 @@ export class Player {
     }
     const zIndex = opts.zIndex ?? 100;
     const root = resolveContainer(opts.container, zIndex);
-    const language: PlayerLanguage = detectLanguage();
     const container = new PlayerContainer({
       root,
-      controls: opts.controls !== false,
-      showLogo: Boolean(opts.showLogo),
-      logoUrl: opts.logoUrl,
-      language,
       zIndex,
     });
     const decoderBackend = resolveDecoderBackend(opts);
     const containerHost = root;
-
-    const showRotate = opts.rotate !== undefined && opts.rotate !== 0;
-    const showScale = opts.scale !== undefined && opts.scale !== 1;
-    const showWatermark = Boolean(opts.watermark);
-    const showDestroy = false;
 
     const slotId = `hq-player-${(++playerInstanceCounter).toString(36)}-${slotIdJitterMs(containerHost.id || containerHost.dataset['hqPlayerRoot'] || 'root', 0xfff).toString(36)}`;
     const volume = opts.volume ?? 1;
@@ -128,37 +115,9 @@ export class Player {
     this.slotId = slotId;
     this.container = container;
     this.state = startInternals;
-    this.watermark = new PlayerWatermark(this.container.watermarkContainer);
 
-    // 控制条：always/auto 取决于 controls 配置
-    this.controlBar = opts.controls !== false
-      ? new PlayerControlBar({
-        container: this.container.controlBarContainer,
-        language,
-        showRotate,
-        showScale,
-        showWatermark,
-        showDestroy,
-        autoHide: opts.autoHideControls !== false,
-        autoHideMs: opts.controlAutoHideDelayMs ?? 2500,
-        onCommand: (cmd, value) => this.handleControlCommand(cmd, value),
-        initial: { muted, volume, state: 'idle' },
-      })
-      : null;
-    this.container.setControls(
-      opts.controls !== false,
-      opts.controls === false ? 'hidden' : (opts.autoHideControls === false ? 'always' : 'auto'),
-    );
     this.container.setRotate(opts.rotate ?? 0);
     this.container.setScale(opts.scale ?? 1);
-
-    // 浮层
-    this.overlays = new PlayerOverlays({
-      container: this.container.overlayContainer,
-      language,
-      loadingText: opts.loadingText,
-      onReconnect: () => this.handleReconnect(),
-    });
 
     // 解析目标元素类型
     const useVideoRender = decoderBackend.startsWith('webcodecs') && Boolean(opts.wcsUseVideoRender);
@@ -200,20 +159,13 @@ export class Player {
       showBandwidth: opts.showBandwidth ?? false,
       rotate: opts.rotate ?? 0,
       scale: opts.scale ?? 1,
-      controls: opts.controls !== false,
-      autoHideControls: opts.autoHideControls !== false,
-      controlAutoHideDelayMs: opts.controlAutoHideDelayMs ?? 2500,
-      showLogo: opts.showLogo ?? false,
-      logoUrl: opts.logoUrl ?? '',
-      loadingText: opts.loadingText ?? (language === 'zh-CN' ? '加载中' : 'Loading…'),
+      loadingText: opts.isLive ?? true ? '加载中' : 'Loading…',
       muted,
       volume,
       audioMode: opts.audioMode ?? 'auto',
-      keyboard: opts.keyboard !== false,
       debug: Boolean(opts.debug),
       zIndex,
       decoder: opts.decoder,
-      errorFormatter: opts.errorFormatter,
       source: typeof opts.source === 'string' ? { protocol: 'ws-flv', url: opts.source } : opts.source,
     };
     this.options = resolvedCoreOptions;
@@ -307,8 +259,6 @@ export class Player {
     if (source.receiveAudio === undefined) source.receiveAudio = false;
     this.state.source = source;
     this.playStarted = true;
-    this.overlays.show('loading');
-    this.controlBar?.setState('connecting');
     try {
       if (this.slot.getSource().protocol !== source.protocol) {
         this.rebuildSlotForProtocol(source);
@@ -328,7 +278,6 @@ export class Player {
   pause(): void {
     if (this.destroyed) return;
     this.slot.pause();
-    this.controlBar?.setState('paused');
     this.emit('pause', undefined);
   }
 
@@ -344,9 +293,7 @@ export class Player {
     this.uninstallKeyboard();
     if (this.fullscreenUnsub) this.fullscreenUnsub();
     if (this.stopHeartbeat) this.stopHeartbeat();
-    this.controlBar?.dispose();
-    this.overlays.dispose();
-    this.watermark.dispose();
+    this.clearWatermark();
     try {
       this.slot.destroy();
     } catch (err) {
@@ -418,7 +365,6 @@ export class Player {
     }
     this.state.record.active = true;
     this.state.record.suggestedFilename = PlayerRecorder.suggestFilename(name, 'webm');
-    this.controlBar?.setRecording(true);
     const handle = this.handleRecordHandle();
     this.emit('recordStart', handle);
     return handle;
@@ -437,7 +383,6 @@ export class Player {
       const finalized = recordFinalize(this.state);
       if (!finalized) { resolve(null); return; }
       recordReset(this.state);
-      this.controlBar?.setRecording(false);
       const result: PlayerRecordResult = {
         blob: finalized.blob,
         url: finalized.url,
@@ -458,7 +403,6 @@ export class Player {
     const v = Math.max(0, Math.min(1, volume));
     this.state.volume = v;
     this.slot.setVolume(v);
-    this.controlBar?.setVolume(v);
     this.emitVolume();
   }
 
@@ -468,14 +412,12 @@ export class Player {
   mute(): void {
     this.state.muted = true;
     this.slot.setMuted(true);
-    this.controlBar?.setMuted(true);
     this.emitVolume();
   }
 
   unmute(): void {
     this.state.muted = false;
     this.slot.setMuted(false);
-    this.controlBar?.setMuted(false);
     this.emitVolume();
   }
 
@@ -506,13 +448,85 @@ export class Player {
   // ---- 水印 ----
 
   setWatermark(options: PlayerWatermarkOptions | null): void {
-    this.watermark.set(options);
-    this.emit('watermark', { watermark: this.watermark.get() });
+    if (!options) {
+      this.clearWatermark();
+      return;
+    }
+    this.currentWatermark = options;
+    this.rebuildWatermark();
+    if (options.intervalMs && options.intervalMs > 0) {
+      if (this.watermarkTimer != null) window.clearInterval(this.watermarkTimer);
+      this.watermarkTimer = window.setInterval(() => this.rebuildWatermark(), options.intervalMs);
+    }
   }
 
   clearWatermark(): void {
-    this.watermark.clear();
-    this.emit('watermark', { watermark: null });
+    if (this.watermarkTimer != null) {
+      window.clearInterval(this.watermarkTimer);
+      this.watermarkTimer = null;
+    }
+    if (this.watermarkNode) {
+      this.watermarkNode.remove();
+      this.watermarkNode = null;
+    }
+    this.currentWatermark = null;
+  }
+
+  private rebuildWatermark(): void {
+    if (!this.currentWatermark) return;
+    const opts = this.currentWatermark;
+    const text = opts.textGenerator ? opts.textGenerator() : (opts.text ?? '');
+    
+    // 创建水印容器（如果不存在）
+    if (!this.watermarkNode) {
+      this.watermarkNode = document.createElement('div');
+      this.watermarkNode.className = 'hq-watermark-node';
+      this.watermarkNode.style.position = 'absolute';
+      this.watermarkNode.style.pointerEvents = 'none';
+      this.watermarkNode.style.zIndex = '7';
+      this.watermarkNode.style.fontFamily = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+      this.watermarkNode.style.whiteSpace = 'pre';
+      this.watermarkNode.style.userSelect = 'none';
+      this.container.root.appendChild(this.watermarkNode);
+    }
+
+    const fontSize = opts.fontSize ?? 14;
+    const color = opts.color ?? 'rgba(255,255,255,0.7)';
+    const alpha = opts.alpha ?? 1;
+    
+    this.watermarkNode.innerHTML = '';
+    this.watermarkNode.style.color = color;
+    this.watermarkNode.style.opacity = String(alpha);
+    this.watermarkNode.style.fontSize = `${fontSize}px`;
+    this.watermarkNode.style.lineHeight = '1.2';
+
+    if (opts.url) {
+      const img = document.createElement('img');
+      img.src = opts.url;
+      img.alt = '';
+      img.style.maxWidth = '220px';
+      img.style.display = 'block';
+      this.watermarkNode.appendChild(img);
+    } else {
+      this.watermarkNode.textContent = text;
+    }
+
+    const posx = opts.posx ?? 0.02;
+    const posy = opts.posy ?? 0.96;
+    if (posx <= 0.5) {
+      this.watermarkNode.style.left = `${posx * 100}%`;
+      this.watermarkNode.style.right = 'auto';
+    } else {
+      this.watermarkNode.style.left = 'auto';
+      this.watermarkNode.style.right = `${(1 - posx) * 100}%`;
+    }
+    if (posy <= 0.5) {
+      this.watermarkNode.style.top = `${posy * 100}%`;
+      this.watermarkNode.style.bottom = 'auto';
+    } else {
+      this.watermarkNode.style.top = 'auto';
+      this.watermarkNode.style.bottom = `${(1 - posy) * 100}%`;
+    }
   }
 
   // ---- 事件订阅 ----
@@ -577,77 +591,8 @@ export class Player {
 
   private handleStatus(status: SlotStatus): void {
     this.state.lastStats.status = status;
-    this.controlBar?.setState(status);
-    let level: OverlayLevel = 'none';
-    if (status === 'connecting' || status === 'buffering') level = 'buffering';
-    else if (status === 'reconnecting') level = 'buffering';
-    else if (status === 'error') level = 'error';
-    else if (status === 'no-signal') level = 'no-signal';
-    else if (status === 'idle') level = 'loading';
-    if (level === 'error' && this.state.lastError) {
-      const message = this.formatErrorMessage(this.state.lastError.code, this.state.lastError.message);
-      this.overlays.show('error', {
-        code: this.state.lastError.code,
-        message,
-        reconnectable: true,
-      });
-    } else {
-      this.overlays.show(level);
-    }
     this.emit('state', status);
     this.emit('status', status);
-  }
-
-  private handleControlCommand(cmd: ControlCommand, value?: unknown): void {
-    switch (cmd) {
-      case 'play':
-        if (this.state.lastStats.status === 'paused') this.resume();
-        else if (this.state.source) {
-          // 已经在播放时按下 play 按钮即可切换为暂停
-          if (this.state.lastStats.status === 'playing') this.pause();
-          else this.play(this.state.source);
-        }
-        break;
-      case 'mute-toggle':
-        this.toggleMute();
-        break;
-      case 'volume':
-        if (typeof value === 'number') this.setVolume(value);
-        break;
-      case 'screenshot':
-        void this.screenshot();
-        break;
-      case 'record-toggle':
-        if (this.state.record.active) void this.stopRecord();
-        else this.startRecord();
-        break;
-      case 'fullscreen-toggle':
-        if (this.container.isFullscreen()) {
-          void this.container.quitFullscreen();
-        } else {
-          void this.container.requestFullscreen();
-        }
-        break;
-      case 'rotate':
-        this.setRotate((this.state.rotate + 90) % 360);
-        break;
-      case 'scale':
-        this.setScale(this.state.scale === 1 ? 1.5 : 1);
-        break;
-      case 'watermark':
-        // 简化:循环一个 demo 水印(text = 时间戳),用作 onCommand 触发样例。
-        this.setWatermark({ text: new Date().toLocaleString(), fontSize: 14, alpha: 0.7 });
-        break;
-      case 'clear-watermark':
-        this.clearWatermark();
-        break;
-      case 'destroy':
-        this.destroy();
-        break;
-      default:
-        // 无操作
-        break;
-    }
   }
 
   private handleRecordHandle(): PlayerRecordHandle {
@@ -658,20 +603,14 @@ export class Player {
     };
   }
 
-  private handleReconnect(): void {
-    if (this.state.source) this.play(this.state.source);
-  }
-
   private handleTimeout(code: ErrorCode, message: string): void {
     this.state.lastError = { code, message };
     this.emitError(code, message);
     this.emit('timeout', { code, message });
-    this.overlays.show('no-signal');
   }
 
   private emitError(code: ErrorCode, message: string, cause?: PipelineError | Error): void {
     const payload: PlayerErrorPayload = { code, message, cause };
-    // 同时 emit error 事件 + 可能影响 status 浮层已在 handleStatus 中处理。
     this.emit('error', payload);
   }
 
@@ -738,21 +677,12 @@ export class Player {
     return false;
   }
 
-  private formatErrorMessage(code: ErrorCode, message: string): string {
-    try {
-      return this.options.errorFormatter?.({ code, message }) ?? message;
-    } catch (err) {
-      if (this.options.debug) console.error('[Player] errorFormatter threw', err);
-      return message;
-    }
-  }
-
   private emitVolume(): void {
     this.emit('volume', { volume: this.state.volume, muted: this.state.muted });
   }
 
   private installKeyboard(): void {
-    if (this.options.keyboard === false) return;
+    // 键盘快捷键功能保留，供外部使用
     const handler = (e: KeyboardEvent) => {
       // 仅在容器获得焦点或鼠标悬停时响应（避免抢占全局快捷键）。
       const target = e.target as HTMLElement | null;
@@ -793,7 +723,6 @@ export class Player {
       const flag = this.container.isFullscreen();
       this.state.fullscreen = flag;
       this.container.setFullscreen(flag);
-      this.controlBar?.setFullscreen(flag);
       this.emit('fullscreen', { fullscreen: flag });
     });
   }

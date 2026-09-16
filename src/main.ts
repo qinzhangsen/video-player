@@ -19,12 +19,11 @@
 import type { SourceOptions } from '@shared/protocol';
 import { Player } from '@core/Player';
 import type { SourceProtocol } from '@shared/protocol';
-import './ui/styles/wall.css';
 
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/35020000001320000111_35020000001320000222.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
+const DEFAULT_URL = 'ws://172.168.80.238:6080/1300520/1.live.flv';
 const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
 
 // 网格规格
@@ -40,209 +39,613 @@ let currentLayout: LayoutSpec = LAYOUTS[1]!;
 
 app.innerHTML = `
   <header class="topbar">
-    <span class="brand">HQ Monitor Wall</span>
-    <span class="subtitle" id="mode-subtitle">32 Player 实例 · 共享 transport/decoder worker · 观察 main-thread / heap / 帧率</span>
+    <span class="brand">▶ HQ Monitor Wall</span>
+    <span class="subtitle" id="mode-subtitle">32 路 · 共享 Worker</span>
   </header>
-  <main class="stage stress-stage">
-    <div class="viewport stress-viewport" id="wall">
+  <main class="stress-stage">
+    <div class="stress-viewport">
       <div id="video-grid" class="stress-grid"></div>
     </div>
-    <aside class="panel stress-panel">
-      <div class="row">
-        <label for="url">WS-FLV URL (所有通道复用)</label>
-        <input id="url" type="text" value="${DEFAULT_URL}" />
-      </div>
-      <div class="row">
-        <label for="protocol">播放协议</label>
-        <select id="protocol">
-          <option value="ws-flv" selected>ws-flv</option>
-          <option value="http-flv">http-flv</option>
-          <option value="webrtc">ZLM WebRTC</option>
-        </select>
-      </div>
-      <div id="webrtc-options" hidden>
+    <aside class="stress-panel">
+      <div>
+        <div class="panel-title">视频源</div>
         <div class="row">
-          <label for="webrtc-url">ZLM WebRTC SDP URL</label>
+          <label for="url">WS-FLV URL</label>
+          <input id="url" type="text" value="${DEFAULT_URL}" />
+        </div>
+      </div>
+
+      <div>
+        <div class="panel-title">播放协议</div>
+        <div class="row">
+          <label for="protocol">协议选择</label>
+          <select id="protocol">
+            <option value="ws-flv" selected>ws-flv</option>
+            <option value="http-flv">http-flv</option>
+            <option value="webrtc">ZLM WebRTC</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="webrtc-options" hidden>
+        <div class="panel-title">WebRTC 配置</div>
+        <div class="row">
+          <label for="webrtc-url">信令地址</label>
           <input id="webrtc-url" type="text" value="${DEFAULT_ZLM_WEBRTC_URL}" />
         </div>
         <div class="row">
           <label for="webrtc-signaling">信令格式</label>
           <select id="webrtc-signaling">
-            <option value="zlm-sdk" selected>ZLM SDK: /index/api/webrtc</option>
-            <option value="whep">WHEP: /index/api/whep</option>
+            <option value="zlm-sdk" selected>ZLM SDK</option>
+            <option value="whep">WHEP</option>
           </select>
         </div>
         <div class="row">
-          <label for="webrtc-codec">优先视频编码</label>
+          <label for="webrtc-codec">优先编码</label>
           <select id="webrtc-codec">
-            <option value="h264" selected>H.264 (标准 ZLM WebRTC)</option>
-            <option value="h265">H.265 / HEVC (失败回退 WS-FLV/MSE)</option>
+            <option value="h264" selected>H.264</option>
+            <option value="h265">H.265 (回退 MSE)</option>
           </select>
         </div>
       </div>
-      <div class="row">
-        <label for="layout">网格规模</label>
-        <select id="layout">
-          ${LAYOUTS.map((l, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${l.label}</option>`).join('')}
-        </select>
-      </div>
-      <div class="row">
-        <label for="stagger">步进启动 (每 250 ms 启动 N 路)</label>
-        <select id="stagger">
-          <option value="0">不步进</option>
-          <option value="4" selected>4 路 / 250ms</option>
-          <option value="8">8 路 / 250ms</option>
-          <option value="16">16 路 / 250ms</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="rotate">视频旋转 (0 = 不显示旋转按钮)</label>
-        <select id="rotate">
-          <option value="0" selected>0° (隐藏旋转按钮)</option>
-          <option value="90">90° (显示旋转按钮 + 旋转视频)</option>
-          <option value="180">180°</option>
-          <option value="270">270°</option>
-        </select>
-      </div>
-      <div class="row">
-        <label for="scale">视频缩放 (1 = 不显示缩放按钮)</label>
-        <select id="scale">
-          <option value="1" selected>1.0× (隐藏缩放按钮)</option>
-          <option value="1.5">1.5× (显示缩放按钮 + 放大视频)</option>
-          <option value="2">2.0×</option>
-        </select>
-      </div>
-      <div class="row btn-row">
-        <button id="connect">Connect All</button>
-        <button id="disconnect">Disconnect All</button>
+
+      <div>
+        <div class="panel-title">布局与控制</div>
+        <div class="row">
+          <label for="layout">网格规模</label>
+          <select id="layout">
+            ${LAYOUTS.map((l, i) => `<option value="${i}" ${i === 1 ? 'selected' : ''}>${l.label}</option>`).join('')}
+          </select>
+        </div>
+        <div class="row">
+          <label for="stagger">步进启动</label>
+          <select id="stagger">
+            <option value="0">不步进</option>
+            <option value="4" selected>4 路 / 250ms</option>
+            <option value="8">8 路 / 250ms</option>
+            <option value="16">16 路 / 250ms</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="rotate">视频旋转</label>
+          <select id="rotate">
+            <option value="0" selected>0°</option>
+            <option value="90">90°</option>
+            <option value="180">180°</option>
+            <option value="270">270°</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="scale">视频缩放</label>
+          <select id="scale">
+            <option value="1" selected>1.0×</option>
+            <option value="1.5">1.5×</option>
+            <option value="2">2.0×</option>
+          </select>
+        </div>
+        <div class="btn-row" style="margin-top: 8px;">
+          <button id="connect">▶ 连接</button>
+          <button id="disconnect">■ 断开</button>
+        </div>
       </div>
 
       <hr class="sep" />
 
-      <div class="kv"><span>总通道</span><b id="m-count">—</b></div>
-      <div class="kv"><span>playing</span><b id="m-playing" class="ok">0</b></div>
-      <div class="kv"><span>buffering</span><b id="m-buffering" class="warn">0</b></div>
-      <div class="kv"><span>error / no-signal</span><b id="m-error" class="err">0</b></div>
-
-      <hr class="sep" />
-
-      <div class="kv"><span>累计 decoded 帧 (sum)</span><b id="m-frames-total">0</b></div>
-      <div class="kv"><span>聚合解码 fps (sum)</span><b id="m-aggregate-fps">0.0</b></div>
-      <div class="kv"><span>长任务 (longtask) 累计</span><b id="m-longtasks">0</b></div>
-      <div class="kv"><span>长任务最坏一次</span><b id="m-longtask-worst">0 ms</b></div>
-      <div class="kv"><span>JS heap used</span><b id="m-heap">— MB</b></div>
-      <div class="kv"><span id="m-connection-label">连接数 (估计)</span><b id="m-ws-count">—</b></div>
-
-      <hr class="sep" />
-
-      <div class="row">
-        <label>聚合 fps 历史 (60 s)</label>
-        <canvas id="chart" width="320" height="100"></canvas>
+      <div class="stats-section">
+        <div class="panel-title">播放状态</div>
+        <div class="stats-grid">
+          <div class="stat-item">
+            <span class="stat-label">总通道</span>
+            <span class="stat-value accent" id="m-count">—</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">连接数</span>
+            <span class="stat-value" id="m-ws-count">—</span>
+          </div>
+        </div>
+        <div class="kv" style="margin-top: 12px;">
+          <span>播放中</span>
+          <b class="ok" id="m-playing">0</b>
+        </div>
+        <div class="kv">
+          <span>缓冲中</span>
+          <b class="warn" id="m-buffering">0</b>
+        </div>
+        <div class="kv">
+          <span>错误</span>
+          <b class="err" id="m-error">0</b>
+        </div>
       </div>
 
-      <div class="log" id="log"></div>
+      <div class="stats-section">
+        <div class="panel-title">性能监控</div>
+        <div class="stats-grid">
+          <div class="stat-item">
+            <span class="stat-label">解码帧</span>
+            <span class="stat-value accent" id="m-frames-total">0</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">FPS</span>
+            <span class="stat-value" id="m-aggregate-fps">0.0</span>
+          </div>
+        </div>
+        <div class="kv" style="margin-top: 12px;">
+          <span>长任务</span>
+          <b id="m-longtasks">0</b>
+        </div>
+        <div class="kv">
+          <span>最坏延迟</span>
+          <b id="m-longtask-worst">0 ms</b>
+        </div>
+        <div class="kv">
+          <span>Heap</span>
+          <b id="m-heap">— MB</b>
+        </div>
+      </div>
+
+      <div>
+        <div class="panel-title">FPS 历史</div>
+        <canvas id="chart"></canvas>
+      </div>
+
+      <hr class="sep" />
+
+      <div>
+        <div class="panel-title">日志</div>
+        <div class="log" id="log"></div>
+      </div>
     </aside>
   </main>
 `;
 
-// 注入 stress 专用样式 (不动 wall.css)
+// 注入演示专用样式 (内联，不打包到 dist)
 const style = document.createElement('style');
 style.textContent = `
-  .stress-stage { grid-template-columns: 1fr 340px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg-primary: #0a0e14;
+    --bg-secondary: #111820;
+    --bg-tertiary: #1a2332;
+    --bg-card: #151c28;
+    --border-color: #2a3a50;
+    --border-glow: rgba(74, 214, 255, 0.3);
+    --text-primary: #e8eef5;
+    --text-secondary: #8a9bb0;
+    --text-muted: #5a6a80;
+    --accent-cyan: #4ad6ff;
+    --accent-cyan-dim: rgba(74, 214, 255, 0.15);
+    --accent-green: #4ade80;
+    --accent-yellow: #fbbf24;
+    --accent-red: #f87171;
+    --accent-purple: #a78bfa;
+    --font-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+    --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    --radius-sm: 4px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --shadow-glow: 0 0 20px rgba(74, 214, 255, 0.1);
+    --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.4);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    min-height: 100vh;
+    overflow: hidden;
+  }
+
+  /* Topbar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    height: 56px;
+    background: linear-gradient(180deg, var(--bg-secondary) 0%, var(--bg-primary) 100%);
+    border-bottom: 1px solid var(--border-color);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
+  }
+  .brand {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--accent-cyan);
+    letter-spacing: -0.5px;
+    text-shadow: 0 0 20px rgba(74, 214, 255, 0.5);
+  }
+  .subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  /* Main Layout */
+  .stress-stage {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    height: calc(100vh - 56px);
+  }
+
+  /* Video Grid Container */
+  .stress-viewport {
+    position: relative;
+    background: var(--bg-primary);
+    padding: 8px;
+  }
   .stress-grid {
     display: grid;
-    gap: 4px;
-    padding: 6px;
+    gap: 6px;
     width: 100%;
     height: 100%;
-    box-sizing: border-box;
-    background: #05080c;
   }
+
+  /* Video Slot */
   .stress-slot {
     position: relative;
     background: #000;
-    border: 1px solid #1f2733;
-    border-radius: 4px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
     overflow: hidden;
     min-width: 0;
     min-height: 0;
+    transition: border-color 0.3s ease, box-shadow 0.3s ease;
   }
+  .stress-slot:hover {
+    border-color: var(--accent-cyan);
+    box-shadow: var(--shadow-glow);
+  }
+  .stress-slot[data-status="playing"] {
+    border-color: var(--accent-green);
+    box-shadow: 0 0 15px rgba(74, 222, 128, 0.2);
+  }
+  .stress-slot[data-status="buffering"],
+  .stress-slot[data-status="connecting"] {
+    border-color: var(--accent-yellow);
+    box-shadow: 0 0 15px rgba(251, 191, 36, 0.2);
+  }
+  .stress-slot[data-status="reconnecting"] {
+    border-color: var(--accent-yellow);
+    animation: slot-pulse 1.5s ease-in-out infinite;
+  }
+  .stress-slot[data-status="error"],
+  .stress-slot[data-status="no-signal"] {
+    border-color: var(--accent-red);
+    box-shadow: 0 0 15px rgba(248, 113, 113, 0.2);
+  }
+  .stress-slot[data-status="paused"] {
+    border-color: var(--text-muted);
+  }
+
+  @keyframes slot-pulse {
+    0%, 100% { border-color: var(--accent-yellow); box-shadow: 0 0 10px rgba(251, 191, 36, 0.2); }
+    50% { border-color: var(--accent-cyan); box-shadow: 0 0 20px rgba(74, 214, 255, 0.4); }
+  }
+
+  /* Slot Tag (top-left) */
   .stress-slot__tag {
     position: absolute;
-    top: 0;
-    left: 0;
-    font: 11px ui-monospace, 'Cascadia Code', monospace;
-    color: #c0d2e8;
-    background: rgba(15, 22, 33, 0.78);
-    padding: 2px 6px;
-    border-bottom-right-radius: 4px;
+    top: 6px;
+    left: 6px;
+    font: 10px/1.4 var(--font-mono);
+    color: var(--text-primary);
+    background: linear-gradient(135deg, rgba(10, 14, 20, 0.9) 0%, rgba(26, 35, 50, 0.85) 100%);
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
     pointer-events: none;
-    z-index: 5;
+    z-index: 10;
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
   }
+
+  /* Slot Live Info (bottom) */
   .stress-slot__live {
     position: absolute;
     bottom: 0;
     left: 0;
     right: 0;
-    font: 11px ui-monospace, 'Cascadia Code', monospace;
-    background: rgba(5, 8, 12, 0.78);
-    color: #7a8696;
-    padding: 2px 6px;
+    font: 10px/1.4 var(--font-mono);
+    background: linear-gradient(0deg, rgba(10, 14, 20, 0.95) 0%, rgba(10, 14, 20, 0) 100%);
+    color: var(--text-secondary);
+    padding: 16px 8px 6px;
     display: flex;
     justify-content: space-between;
+    align-items: center;
     pointer-events: none;
-    z-index: 5;
+    z-index: 10;
   }
-  .stress-slot__live .ok  { color: #65d69a; }
-  .stress-slot__live .warn { color: #e8b34a; }
-  .stress-slot__live .err  { color: #ff7e7e; }
-  .stress-slot[data-status="playing"]      { border-color: #2c5d44; }
-  .stress-slot[data-status="buffering"]    { border-color: #6b5218; }
-  .stress-slot[data-status="reconnecting"] { border-color: #6b5218; animation: stress-pulse 1.4s ease-in-out infinite; }
-  .stress-slot[data-status="frozen"]       { border-color: #6b5218; }
-  .stress-slot[data-status="connecting"]   { border-color: #2c5d44; }
-  .stress-slot[data-status="error"],
-  .stress-slot[data-status="no-signal"]    { border-color: #5a2a2a; }
-  .stress-slot[data-status="paused"]       { border-color: #2a3a4a; }
-  /* Player 内部 <video> 由 Player 自管,这里只覆盖 max 缩放。 */
-  .stress-slot .hq-player { width: 100% !important; height: 100% !important; }
-  .stress-slot .hq-player__stage video { width: 100%; height: 100%; }
-  /* 隐藏每路 Player 的控制条,避免控制条叠加;保留 overlays */
-  .stress-slot .hq-player__watermark,
-  .stress-slot .hq-player__logo,
+  .stress-slot__live .status {
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .stress-slot__live .status.ok {
+    color: var(--accent-green);
+    background: rgba(74, 222, 128, 0.15);
+  }
+  .stress-slot__live .status.warn {
+    color: var(--accent-yellow);
+    background: rgba(251, 191, 36, 0.15);
+  }
+  .stress-slot__live .status.err {
+    color: var(--accent-red);
+    background: rgba(248, 113, 113, 0.15);
+  }
+  .stress-slot__live .fps {
+    color: var(--accent-cyan);
+    font-size: 10px;
+  }
+
+  /* Player Container */
+  .stress-slot .hq-player {
+    width: 100% !important;
+    height: 100% !important;
+    position: absolute;
+    inset: 0;
+  }
+  .stress-slot .hq-player__stage {
+    position: absolute;
+    inset: 0;
+    background: #000;
+  }
+  .stress-slot .hq-player__stage video,
+  .stress-slot .hq-player__stage canvas {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: contain;
+  }
+
+  /* Error Code Badge */
   .stress-slot__tag::after {
     content: attr(data-code);
     display: none;
     margin-left: 6px;
-    padding: 0 4px;
-    background: rgba(232, 79, 79, 0.18);
-    color: #ffb1b1;
-    border-radius: 2px;
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    text-transform: none;
+    padding: 1px 4px;
+    background: rgba(248, 113, 113, 0.25);
+    color: var(--accent-red);
+    border-radius: 3px;
+    font-size: 9px;
   }
   .stress-slot[data-code] .stress-slot__tag::after {
     display: inline-block;
   }
-  @keyframes stress-pulse {
-    0%, 100% { border-color: #6b5218; }
-    50% { border-color: #b58a3a; }
+
+  /* Control Panel */
+  .stress-panel {
+    background: var(--bg-secondary);
+    border-left: 1px solid var(--border-color);
+    padding: 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
+  .stress-panel::-webkit-scrollbar {
+    width: 6px;
+  }
+  .stress-panel::-webkit-scrollbar-track {
+    background: var(--bg-secondary);
+  }
+  .stress-panel::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 3px;
+  }
+
+  .panel-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 4px;
+  }
+  .panel-subtitle {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* Form Controls */
+  .row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .row label {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .row input[type="text"],
+  .row select {
+    padding: 10px 12px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    font-size: 13px;
+    font-family: var(--font-mono);
+    transition: border-color 0.2s, box-shadow 0.2s;
+    outline: none;
+  }
+  .row input[type="text"]:focus,
+  .row select:focus {
+    border-color: var(--accent-cyan);
+    box-shadow: 0 0 0 3px var(--accent-cyan-dim);
+  }
+  .row input[type="text"]::placeholder {
+    color: var(--text-muted);
+  }
+  .row select option {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+
+  /* Buttons */
+  .btn-row {
+    display: flex;
+    gap: 10px;
+    flex-direction: row;
+  }
+  .btn-row button {
+    flex: 1;
+    padding: 12px 16px;
+    border: none;
+    border-radius: var(--radius-md);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  #connect {
+    background: linear-gradient(135deg, var(--accent-cyan) 0%, #38bdf8 100%);
+    color: var(--bg-primary);
+    box-shadow: 0 4px 15px rgba(74, 214, 255, 0.3);
+  }
+  #connect:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(74, 214, 255, 0.4);
+  }
+  #connect:active {
+    transform: translateY(0);
+  }
+  #disconnect {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+  }
+  #disconnect:hover {
+    background: rgba(248, 113, 113, 0.15);
+    border-color: var(--accent-red);
+    color: var(--accent-red);
+  }
+
+  /* Stats Section */
+  .stats-section {
+    background: var(--bg-card);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    border: 1px solid var(--border-color);
+  }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .stat-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .stat-label {
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .stat-value {
+    font-size: 20px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+  }
+  .stat-value.ok { color: var(--accent-green); }
+  .stat-value.warn { color: var(--accent-yellow); }
+  .stat-value.err { color: var(--accent-red); }
+  .stat-value.accent { color: var(--accent-cyan); }
+
+  /* Detailed Stats */
   .kv {
     display: flex;
     justify-content: space-between;
-    font-family: ui-monospace, 'Cascadia Code', monospace;
-    font-size: 12px;
-    color: #c0d2e8;
-    padding: 2px 0;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   }
-  .kv b { color: #d4dbe5; font-weight: 600; }
-  .kv b.ok   { color: #65d69a; }
-  .kv b.warn { color: #e8b34a; }
-  .kv b.err  { color: #ff7e7e; }
-  hr.sep { border: none; border-top: 1px solid #1f2733; margin: 8px 0; }
-  #chart { width: 100%; height: 100px; background: #05080c; border: 1px solid #1f2733; border-radius: 4px; }
+  .kv:last-child { border-bottom: none; }
+  .kv span {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .kv b {
+    font-size: 12px;
+    font-family: var(--font-mono);
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  .kv b.ok { color: var(--accent-green); }
+  .kv b.warn { color: var(--accent-yellow); }
+  .kv b.err { color: var(--accent-red); }
+  .kv b.accent { color: var(--accent-cyan); }
+
+  /* Separator */
+  hr.sep {
+    border: none;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--border-color), transparent);
+    margin: 8px 0;
+  }
+
+  /* Chart */
+  #chart {
+    width: 100%;
+    height: 80px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    margin-top: 8px;
+  }
+
+  /* Log */
+  .log {
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 12px;
+    max-height: 160px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.6;
+  }
+  .log::-webkit-scrollbar {
+    width: 4px;
+  }
+  .log::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: 2px;
+  }
+  .log div {
+    padding: 2px 0;
+    color: var(--text-secondary);
+  }
+  .log div.error {
+    color: var(--accent-red);
+  }
+  .log div.info {
+    color: var(--accent-cyan);
+  }
+
+  /* Responsive */
+  @media (max-width: 1200px) {
+    .stress-stage {
+      grid-template-columns: 1fr 300px;
+    }
+  }
+  @media (max-width: 900px) {
+    .stress-stage {
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr auto;
+    }
+    .stress-panel {
+      border-left: none;
+      border-top: 1px solid var(--border-color);
+      max-height: 50vh;
+    }
+  }
 `;
 document.head.appendChild(style);
 

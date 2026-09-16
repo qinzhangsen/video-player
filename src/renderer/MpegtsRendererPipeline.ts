@@ -183,7 +183,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       liveBufferLatencyMaxLatency: this.videoBuffer,
       // H.265 + MSE 在某些浏览器上 MSE 不收,先试一次;不行再走 WebCodecs/WASM。
       autoCleanupSourceBuffer: true,
-      autoCleanupMaxBackwardDuration: 30,
+      autoCleanupMaxBackwardDuration: 50,
       autoCleanupMinBackwardDuration: 10,
       // 音频开启后补齐不连续的时间戳间隙，避免 AAC 断续和音画同步抖动。
       fixAudioTimestampGap: true,

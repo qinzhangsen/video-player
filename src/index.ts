@@ -16,8 +16,7 @@
  *   - src/decoder     :DecoderProbe / IDecoder / WasmDecoder / WebCodecsDecoder
  *   - src/shared      :protocol / media / stats / error-code / jitter / messages
  *   - src/transport   :ITransport
- *   - src/ui          :PlayerContainer / PlayerControlBar / PlayerOverlays /
- *                     PlayerScreenshot / PlayerRecorder / PlayerWatermark / icons / i18n
+ *   - src/ui          :PlayerContainer / PlayerScreenshot / PlayerRecorder
  */
 
 // ---------- 主入口 ----------
@@ -112,7 +111,3 @@ export type {
   PipelineError,
 } from './shared/error-code';
 export { slotIdJitterMs } from './shared/jitter';
-
-// 当打包器不会处理 JavaScript 入口的 CSS 副作用时，调用方可以显式导入样式表。
-import './ui/styles/wall.css';
-import './ui/styles/player.css';

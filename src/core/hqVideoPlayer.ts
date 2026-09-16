@@ -105,10 +105,8 @@ export class hqVideoPlayer {
       decoderMode: options?.decoderMode ?? globalDecoderMode,
       wcsUseVideoRender: useVideoRender,
       fitMode: options?.fitMode ?? globalFitMode,
-      controls: false,
       autoplay: globalAutoStart,
       decoder: options?.decoderAssets ?? globalDecoderAssets,
-      keyboard: false,
     });
     playerRegistry.set(slotId, player);
     return player.slot;
@@ -151,10 +149,8 @@ export class hqVideoPlayer {
       decoderMode: options?.decoderMode ?? globalDecoderMode,
       wcsUseVideoRender: false,
       fitMode: options?.fitMode ?? globalFitMode,
-      controls: false,
       autoplay: globalAutoStart,
       decoder: options?.decoderAssets ?? globalDecoderAssets,
-      keyboard: false,
     });
     playerRegistry.set(slotId, player);
     return player.slot;
