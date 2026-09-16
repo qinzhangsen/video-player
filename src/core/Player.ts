@@ -31,7 +31,7 @@
  */
 
 import { MonitorSlot } from './MonitorSlot';
-import type { SourceOptions } from '../shared/protocol';
+import type { SourceOptions } from '@shared/protocol';
 import {
   resolveContainer,
   resolveDecoderBackend,
@@ -54,19 +54,19 @@ import {
   recordReset,
   type PlayerInternalsState,
 } from './PlayerInternals';
-import { PlayerContainer } from '../ui/PlayerContainer';
-import { PlayerControlBar, type ControlCommand } from '../ui/PlayerControlBar';
-import { PlayerOverlays, type OverlayLevel } from '../ui/PlayerOverlays';
-import { PlayerScreenshot } from '../ui/PlayerScreenshot';
-import { PlayerRecorder } from '../ui/PlayerRecorder';
-import { PlayerWatermark } from '../ui/PlayerWatermark';
+import { PlayerContainer } from '@ui/PlayerContainer';
+import { PlayerControlBar, type ControlCommand } from '@ui/PlayerControlBar';
+import { PlayerOverlays, type OverlayLevel } from '@ui/PlayerOverlays';
+import { PlayerScreenshot } from '@ui/PlayerScreenshot';
+import { PlayerRecorder } from '@ui/PlayerRecorder';
+import { PlayerWatermark } from '@ui/PlayerWatermark';
 import { TransportWorkerHub } from './TransportWorkerHub';
-import { slotIdJitterMs } from '../shared/jitter';
-import { ErrorCode } from '../shared/error-code';
-import type { SlotStats, SlotStatus } from '../shared/stats';
-import type { PipelineError } from '../shared/error-code';
-import type { PlayerLanguage } from '../ui/i18n/player';
-import { detectLanguage } from '../ui/i18n/player';
+import { slotIdJitterMs } from '@shared/jitter';
+import { ErrorCode } from '@shared/error-code';
+import type { SlotStats, SlotStatus } from '@shared/stats';
+import type { PipelineError } from '@shared/error-code';
+import type { PlayerLanguage } from '@ui/i18n/player';
+import { detectLanguage } from '@ui/i18n/player';
 import type { PlayerWatermarkOptions } from './PlayerOptions';
 
 type AnyListener = (data?: unknown) => void;
@@ -267,7 +267,15 @@ export class Player {
       // 异步启动,避免阻塞构造
       queueMicrotask(() => {
         if (!this.destroyed && !this.playStarted) {
-          try { this.play(typeof opts.source === 'string' ? opts.source : (opts.source?.url || '')); } catch { /* 忽略 */ }
+          // 若 source 已是 SourceOptions 对象,直接传给 play(),避免 URL 字符串被 detectSource()
+          // 按前缀误判(例如 ZLM 的 http://.../index/api/webrtc 被错判成 http-flv)。
+          try {
+            this.play(
+              typeof opts.source === 'string'
+                ? opts.source
+                : (opts.source ?? { protocol: 'ws-flv', url: '' })
+            );
+          } catch { /* 忽略 */ }
         }
       });
     }

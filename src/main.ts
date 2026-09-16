@@ -24,8 +24,8 @@ import './ui/styles/wall.css';
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.30.57.152/live/test.live.flv';
-const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=34020000001320000001_34020000001320000010&type=play&originTypeStr=rtp_push&audioCodec=G711A&videoCodec=H264';
+const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/35020000001320000111_35020000001320000222.live.flv?originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
+const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
 
 // 网格规格
 type LayoutSpec = { cols: number; rows: number; count: number; label: string };
@@ -406,9 +406,7 @@ function buildSource(): SourceOptions {
       maxReconnectAttempts: 5,
       reconnectDelayMs: 2000,
       firstFrameTimeoutMs: 8000,
-      fallback: preferredCodec === 'h265'
-        ? { protocol: 'ws-flv', url: urlInput.value.trim() || DEFAULT_URL }
-        : undefined,
+      fallback: { protocol: 'ws-flv', url: urlInput.value.trim() || DEFAULT_URL }
     };
   }
   return {
