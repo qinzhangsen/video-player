@@ -255,9 +255,16 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     const p = this.player;
     this.player = null;
     try { p.pause(); } catch { /* 忽略 */ }
-    try { p.unload(); } catch { /* 忽略 */ }
-    try { p.detachMediaElement(); } catch { /* 忽略 */ }
-    try { p.destroy(); } catch { /* 忽略 */ }
+
+    // 延迟销毁，给 Worker 线程留出清理时间，避免其在 MediaSource 关闭后
+    // 仍尝试访问 SourceBuffer.buffered（mpegts.js 内部竞态）。
+    const delayMs = 100;
+    setTimeout(() => {
+      try { p.unload(); } catch { /* 忽略 */ }
+      try { p.detachMediaElement(); } catch { /* 忽略 */ }
+      try { p.destroy(); } catch { /* 忽略 */ }
+    }, delayMs);
+
     this.clearWatchdog();
   }
 
