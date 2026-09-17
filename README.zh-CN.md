@@ -323,6 +323,20 @@ next();
 | `muted` | `boolean` | `true` | jessibuca 默认静音；中国境内浏览器均不会拦截。 |
 | `volume` | `number` | `1` | 初始音量 0..1。 |
 
+MSE 播放 G.711 音频时，必须在 `SourceOptions` 同时开启音频并给出编码提示：
+
+```ts
+player.play({
+  protocol: 'ws-flv',
+  url: 'wss://example.com/live/camera.flv',
+  receiveAudio: true,
+  audioCodecHint: 'pcma', // 或 'pcmu'
+});
+```
+
+此模式仍只建立一条 FLV 连接：视频由 mpegts.js/MSE 播放，G.711 在浏览器端解码、
+重采样后交给 AudioWorklet。默认 `muted=true`；取消静音应由点击等用户手势触发。
+
 ### 心跳 / 超时
 
 | 字段 | 类型 | 默认 | 说明 |
@@ -687,8 +701,8 @@ npm run tag:beta
 - [ ] HTTP-FLV 传输（`fetch` + `ReadableStream`）。
 - [ ] HLS 传输（HLS.js 适配）。
 - [ ] WebTransport 传输。
-- [ ] 音频解码 / 播放。
-- [ ] 音视频同步。
+- [x] AAC / G.711 音频解码与播放。
+- [x] 直播音视频 PTS 同步。
 - [ ] 长时间内存压力测试（24h × 32 通道）。
 - [ ] 0.4.0：移除 `hqVideoPlayer` compat shim。
 - [ ] 0.5.0：自适应码率 (ABR)、字幕轨道 (CEA-608/708)。

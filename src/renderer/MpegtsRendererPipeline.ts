@@ -17,6 +17,9 @@
 
 import mpegts from 'mpegts.js';
 import { AudioEngine } from '../audio/AudioEngine';
+import { G711Decoder } from '../audio/G711Decoder';
+import { FlvDemuxer } from '../demuxer/flv/FlvDemuxer';
+import { createTeeFlvLoader } from './mse/TeeFlvLoader';
 import type { SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import {
@@ -58,6 +61,15 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   private readonly videoBuffer: number;
   private readonly isLive: boolean;
   private readonly audio: AudioEngine;
+  private audioDemuxer: FlvDemuxer | null = null;
+  private readonly g711Decoder = new G711Decoder();
+  private hybridAudio = false;
+  private hybridAudioReady = false;
+  private audioGeneration = 0;
+  private pendingAudio: AudioPacket[] = [];
+  private videoTimestampBase: number | null = null;
+  private videoFrameCallbackId: number | null = null;
+  private videoClockTimer: ReturnType<typeof setInterval> | null = null;
 
   private fitMode: 'contain' | 'stretch' = 'contain';
 
@@ -80,6 +92,14 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   private lastDecodedFrames = 0;
   private lastDecodedAt = 0;
   private lastDropped = 0;
+
+  private readonly handleVideoWaiting = (): void => {
+    if (this.hybridAudio) this.audio.suspendMediaClock();
+  };
+
+  private readonly handleVideoPlaying = (): void => {
+    if (this.hybridAudio) this.publishVideoClock(this.video?.currentTime ?? 0);
+  };
 
   constructor(opts: MpegtsRendererPipelineOptions = {}) {
     super();
@@ -106,6 +126,10 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     try { this.video.load(); } catch { /* 忽略 */ }
     this.audio.attachNativeMedia(this.video);
     this.audio.setDefaultPath('native');
+    this.video.addEventListener('waiting', this.handleVideoWaiting);
+    this.video.addEventListener('seeking', this.handleVideoWaiting);
+    this.video.addEventListener('playing', this.handleVideoPlaying);
+    this.video.addEventListener('seeked', this.handleVideoPlaying);
     this.attached = true;
     this.setState('idle');
   }
@@ -115,6 +139,10 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.unload();
     const v = this.video;
     if (v) {
+      v.removeEventListener('waiting', this.handleVideoWaiting);
+      v.removeEventListener('seeking', this.handleVideoWaiting);
+      v.removeEventListener('playing', this.handleVideoPlaying);
+      v.removeEventListener('seeked', this.handleVideoPlaying);
       try { v.pause(); } catch { /* 忽略 */ }
       try { v.removeAttribute('src'); } catch { /* 忽略 */ }
       try { v.load(); } catch { /* 忽略 */ }
@@ -160,18 +188,39 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
     this.setState('connecting');
 
+    const g711Codec = source.audioCodecHint === 'pcma' || source.audioCodecHint === 'pcmu'
+      ? source.audioCodecHint
+      : null;
+    const useHybridG711 = source.receiveAudio === true && g711Codec !== null;
+    if (useHybridG711) {
+      this.audio.setDefaultPath('wasm');
+      if (this.audio.currentPath === 'wasm') {
+        this.setupHybridAudio(g711Codec);
+      } else if (this.audio.currentPath !== 'disabled') {
+        this.emitAudioError(
+          'G.711 MSE playback requires audioMode "auto" or "wasm"; video will continue without audio',
+        );
+      }
+    } else {
+      this.audio.setDefaultPath('native');
+    }
+    // 捕获本次 load 创建的解析器，避免旧播放器延迟销毁期间把字节喂给新流的解析器。
+    const hybridDemuxer = this.audioDemuxer;
+
     const mediaDataSource: mpegts.MediaDataSource = {
       type: 'flv',
       url: source.url,
       isLive: this.isLive,
       cors: true,
       withCredentials: false,
-      hasAudio: source.receiveAudio ?? false,
+      // 浏览器 MSE 不支持 G.711；混合模式只让 mpegts.js 处理视频轨。
+      hasAudio: (source.receiveAudio ?? false) && !useHybridG711,
       hasVideo: true,
     };
 
     const config: mpegts.Config = {
-      enableWorker: true,           // 解复用放进 Worker,降低主线程抖动
+      // customLoader 捕获了当前音频旁路，函数无法结构化克隆到 transmux Worker。
+      enableWorker: hybridDemuxer === null,
       enableWorkerForMSE: true,     // SourceBuffer 喂数据也走 Worker
       // 音视频直播也保留一个小型 IO stash，吸收 WebSocket 到包抖动。
       // 最终延迟仍由 liveBufferLatency* 限制和追赶。
@@ -189,11 +238,15 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       fixAudioTimestampGap: true,
       deferLoadAfterSourceOpen: true,
     };
+    if (hybridDemuxer) {
+      config.customLoader = createTeeFlvLoader((bytes) => hybridDemuxer.feed(bytes));
+    }
 
     let player: mpegts.Player;
     try {
       player = mpegts.createPlayer(mediaDataSource, config);
     } catch (err) {
+      this.stopHybridAudio();
       this.emitFatal(ErrorCode.WS_FLV_HANDSHAKE_FAILED,
         err instanceof Error ? err.message : String(err), err);
       return;
@@ -242,6 +295,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     try {
       player.load();
     } catch (err) {
+      this.stopHybridAudio();
       this.emitFatal(ErrorCode.WS_FLV_HANDSHAKE_FAILED,
         err instanceof Error ? err.message : String(err), err);
       return;
@@ -251,6 +305,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   /** 暂停并销毁 player。MonitorSlot.pause() 在 ownsTransport 管线上一并触发。 */
   unload(): void {
+    this.stopHybridAudio();
     if (!this.player) return;
     const p = this.player;
     this.player = null;
@@ -402,6 +457,142 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       clearTimeout(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+  }
+
+  // ---------- MSE 视频 + G.711 WebAudio 混合路径 ----------
+
+  private setupHybridAudio(expectedCodec: 'pcma' | 'pcmu'): void {
+    this.hybridAudio = true;
+    this.hybridAudioReady = false;
+    this.pendingAudio = [];
+    this.videoTimestampBase = null;
+    this.audio.suspendMediaClock();
+    const generation = ++this.audioGeneration;
+
+    const demuxer = new FlvDemuxer({
+      audioOnly: true,
+      onVideoTimestamp: ({ dts }) => {
+        if (generation !== this.audioGeneration || this.videoTimestampBase !== null) return;
+        this.videoTimestampBase = dts;
+      },
+    });
+    demuxer.on('audioConfig', (config) => {
+      if (config.codec !== expectedCodec) {
+        this.emitAudioError(
+          `G.711 codec differs from audioCodecHint: expected ${expectedCodec}, received ${config.codec}`,
+        );
+      }
+      void this.configureHybridAudio(config, generation);
+    });
+    demuxer.on('audioPacket', (packet) => this.handleHybridAudioPacket(packet, generation));
+    demuxer.on('error', (error) => this.emitAudioError(error.message, error));
+    this.audioDemuxer = demuxer;
+    this.startVideoClock();
+  }
+
+  private async configureHybridAudio(config: AudioConfig, generation: number): Promise<void> {
+    if (config.codec !== 'pcma' && config.codec !== 'pcmu') return;
+    this.hybridAudioReady = false;
+    try {
+      const outputSampleRate = await this.audio.configure(config);
+      if (generation !== this.audioGeneration || !this.hybridAudio) return;
+      if (this.audio.currentPath !== 'wasm' || outputSampleRate <= 0) {
+        this.pendingAudio = [];
+        return;
+      }
+      this.g711Decoder.configure(config, outputSampleRate);
+      this.hybridAudioReady = true;
+      const queued = this.pendingAudio;
+      this.pendingAudio = [];
+      for (const packet of queued) this.decodeHybridAudio(packet);
+    } catch (error) {
+      this.pendingAudio = [];
+      this.emitAudioError(
+        error instanceof Error ? error.message : String(error),
+        error,
+      );
+    }
+  }
+
+  private handleHybridAudioPacket(packet: AudioPacket, generation: number): void {
+    if (generation !== this.audioGeneration || !this.hybridAudio) return;
+    if (!this.hybridAudioReady) {
+      this.pendingAudio.push(packet);
+      // 最多保留约一秒语音，AudioContext 初始化过慢时优先保证直播低延迟。
+      if (this.pendingAudio.length > 64) this.pendingAudio.shift();
+      return;
+    }
+    this.decodeHybridAudio(packet);
+  }
+
+  private decodeHybridAudio(packet: AudioPacket): void {
+    try {
+      this.audio.enqueue(this.g711Decoder.decode(packet));
+    } catch (error) {
+      this.emitAudioError(error instanceof Error ? error.message : String(error), error);
+    }
+  }
+
+  private startVideoClock(): void {
+    const video = this.video;
+    if (!video) return;
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      const tick: VideoFrameRequestCallback = (_now, metadata) => {
+        this.videoFrameCallbackId = null;
+        if (!this.hybridAudio || !this.video) return;
+        this.publishVideoClock(metadata.mediaTime);
+        this.videoFrameCallbackId = this.video.requestVideoFrameCallback(tick);
+      };
+      this.videoFrameCallbackId = video.requestVideoFrameCallback(tick);
+      return;
+    }
+    // 老浏览器没有 requestVideoFrameCallback 时以较低精度轮询 currentTime。
+    this.videoClockTimer = setInterval(() => {
+      if (this.hybridAudio && this.video) this.publishVideoClock(this.video.currentTime);
+    }, 50);
+  }
+
+  private publishVideoClock(mediaTimeSeconds: number): void {
+    const video = this.video;
+    const base = this.videoTimestampBase;
+    if (!this.hybridAudio || !video || base === null || video.paused || video.seeking || video.readyState < 2) {
+      return;
+    }
+    // mpegts.js 的视频时间轴以第一帧视频 DTS 为零点，映射回 FLV PTS 后与音频时间戳同域。
+    this.audio.setVideoClock(base + mediaTimeSeconds * 1000, video.playbackRate);
+  }
+
+  private stopHybridAudio(): void {
+    this.audioGeneration++;
+    this.hybridAudio = false;
+    this.hybridAudioReady = false;
+    this.pendingAudio = [];
+    this.videoTimestampBase = null;
+    this.audioDemuxer?.reset();
+    this.audioDemuxer?.removeAllListeners();
+    this.audioDemuxer = null;
+    this.g711Decoder.reset();
+    if (this.video && this.videoFrameCallbackId !== null
+      && typeof this.video.cancelVideoFrameCallback === 'function') {
+      this.video.cancelVideoFrameCallback(this.videoFrameCallbackId);
+    }
+    this.videoFrameCallbackId = null;
+    if (this.videoClockTimer !== null) {
+      clearInterval(this.videoClockTimer);
+      this.videoClockTimer = null;
+    }
+    this.audio.reset();
+  }
+
+  private emitAudioError(message: string, detail?: unknown): void {
+    const code = ErrorCode.WS_FLV_DECODE_ERROR;
+    this.emit('error', {
+      code,
+      severity: classifyError(code),
+      fatal: false,
+      message,
+      detail,
+    });
   }
 }
 

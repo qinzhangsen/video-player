@@ -30,7 +30,7 @@ export interface VideoPacket {
 }
 
 export interface AudioConfig {
-  codec: 'aac' | 'opus' | 'mp3';
+  codec: 'aac' | 'opus' | 'mp3' | 'pcma' | 'pcmu';
   sampleRate: number;
   numberOfChannels: number;
   /** AAC：AudioSpecificConfig 字节。 */

@@ -23,7 +23,7 @@ import type { SourceProtocol } from '@shared/protocol';
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.168.80.238:6080/1300520/1.live.flv';
+const DEFAULT_URL = 'ws://172.30.57.152/live/test.live.flv';
 const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
 
 // 网格规格
@@ -86,6 +86,22 @@ app.innerHTML = `
             <option value="h264" selected>H.264</option>
             <option value="h265">H.265 (回退 MSE)</option>
           </select>
+        </div>
+      </div>
+
+      <div id="flv-audio-options">
+        <div class="panel-title">FLV 音频</div>
+        <div class="row">
+          <label for="audio-codec">音频编码</label>
+          <select id="audio-codec">
+            <option value="disabled" selected>关闭音频</option>
+            <option value="aac">AAC（MSE 原生）</option>
+            <option value="pcma">G.711 A-law（PCMA）</option>
+            <option value="pcmu">G.711 μ-law（PCMU）</option>
+          </select>
+        </div>
+        <div class="btn-row" style="margin-top: 8px;">
+          <button id="toggle-audio" disabled>🔊 开启第 1 路声音</button>
         </div>
       </div>
 
@@ -522,6 +538,19 @@ style.textContent = `
     border-color: var(--accent-red);
     color: var(--accent-red);
   }
+  #toggle-audio {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+  }
+  #toggle-audio:hover:not(:disabled) {
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
+  }
+  #toggle-audio:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
 
   /* Stats Section */
   .stats-section {
@@ -657,6 +686,9 @@ const webRtcOptions = document.getElementById('webrtc-options') as HTMLDivElemen
 const webRtcUrlInput = document.getElementById('webrtc-url') as HTMLInputElement;
 const webRtcSignalingSelect = document.getElementById('webrtc-signaling') as HTMLSelectElement;
 const webRtcCodecSelect = document.getElementById('webrtc-codec') as HTMLSelectElement;
+const flvAudioOptions = document.getElementById('flv-audio-options') as HTMLDivElement;
+const audioCodecSelect = document.getElementById('audio-codec') as HTMLSelectElement;
+const toggleAudioBtn = document.getElementById('toggle-audio') as HTMLButtonElement;
 const layoutSelect = document.getElementById('layout') as HTMLSelectElement;
 const staggerSelect = document.getElementById('stagger') as HTMLSelectElement;
 const rotateSelect = document.getElementById('rotate') as HTMLSelectElement;
@@ -710,6 +742,8 @@ let fpsHistory: { t: number; fps: number }[] = [];
 let connectionInProgress = false;
 let stopped = false;
 
+type DemoAudioCodec = 'disabled' | 'aac' | 'pcma' | 'pcmu';
+
 function isWebRtcMode(): boolean {
   return protocolSelect.value === 'webrtc';
 }
@@ -717,10 +751,18 @@ function isWebRtcMode(): boolean {
 function updateProtocolUi(): void {
   const webRtc = isWebRtcMode();
   webRtcOptions.hidden = !webRtc;
+  flvAudioOptions.hidden = webRtc;
   mConnectionLabel.textContent = webRtc ? 'PeerConnection 数 (估计)' : '连接数 (估计)';
   modeSubtitle.textContent = webRtc
     ? '多 Player 实例 · ZLM WebRTC + 共享 worker'
     : '多 Player 实例 · MSE 后端 + 共享 worker';
+  updateAudioButton();
+}
+
+function updateAudioButton(muted = meters[0]?.player?.isMuted() ?? true): void {
+  const audioDisabled = audioCodecSelect.value === 'disabled';
+  toggleAudioBtn.disabled = isWebRtcMode() || audioDisabled;
+  toggleAudioBtn.textContent = muted ? '🔊 开启第 1 路声音' : '🔇 静音第 1 路';
 }
 
 // ---------- grid 构建 ----------
@@ -732,6 +774,7 @@ function destroyAllMeters(): void {
   }
   meters = [];
   grid.innerHTML = '';
+  updateAudioButton();
 }
 
 function rebuildGrid(): void {
@@ -812,9 +855,14 @@ function buildSource(): SourceOptions {
       fallback: { protocol: 'ws-flv', url: urlInput.value.trim() || DEFAULT_URL }
     };
   }
+  const audioCodec = audioCodecSelect.value as DemoAudioCodec;
+  const receiveAudio = audioCodec !== 'disabled';
   return {
     protocol: protocolSelect.value as SourceProtocol,
     url: urlInput.value.trim() || DEFAULT_URL,
+    receiveAudio,
+    // PCMA/PCMU 提示会启用“mpegts.js 仅处理视频 + JS 解码 G.711”的混合播放路径。
+    ...(receiveAudio ? { audioCodecHint: audioCodec } : {}),
     autoReconnect: true,
     maxReconnectAttempts: 5,
     reconnectDelayMs: 2000,
@@ -824,9 +872,14 @@ function buildSource(): SourceOptions {
 function connectOne(meter: SlotMeter, source: SourceOptions): void {
   meter.cancelRvfc = false;
   const protocol = source.protocol;
+  // 压测页可能同时创建 64 个实例。示例只让第 1 路解码音频，避免多路同源声音叠加，
+  // 其余通道仍通过 hasAudio=false 让 mpegts.js 只处理视频。
+  const playerSource = protocol !== 'webrtc' && meter.index > 0
+    ? { ...source, receiveAudio: false }
+    : source;
   const player = new Player({
     container: meter.container,
-    source,
+    source: playerSource,
     decoderBackend: protocol === 'webrtc' ? 'webrtc' : 'mse',
     decoderMode: 'auto',
     fitMode: 'contain',
@@ -838,13 +891,14 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     // watermark 配置后控制条出现水印/清空两个按钮
     watermark: { text: 'HQ-Demo', alpha: 0.35, color: '#4ad6ff', fontSize: 18 },
     heartbeat: 2000,
-    timeout: 5000,
+    timeout: 20 * 1000,
   });
   meter.player = player;
   meter.video = player.container.getVideoElement();
   meter.lastSnapshotAt = performance.now();
   meter.lastSnapshotFrames = 0;
   attachRvfc(meter);
+  if (meter.index === 0) updateAudioButton(player.isMuted());
 
   // 外层 .stress-slot 节点;Player 内部 host 是 meter.container
   const slotEl = meter.container.parentElement as HTMLElement | null;
@@ -871,6 +925,9 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     if (err.code && slotEl) slotEl.dataset.code = err.code;
     if (meter.index === 0) log('error', `[s-${meter.index}] ${err.code}: ${err.message}`);
   });
+  if (meter.index === 0) {
+    player.on('volume', ({ muted }) => updateAudioButton(muted));
+  }
 }
 
 function statusColorClass(status: string): string {
@@ -1065,6 +1122,23 @@ connectBtn.addEventListener('click', () => {
 });
 disconnectBtn.addEventListener('click', disconnectAll);
 
+toggleAudioBtn.addEventListener('click', () => {
+  const firstPlayer = meters[0]?.player;
+  if (!firstPlayer) {
+    log('error', '请先连接通道，再开启第 1 路声音');
+    return;
+  }
+
+  // 必须从用户点击事件中解除静音，以满足浏览器 AudioContext/自动播放策略。
+  if (firstPlayer.isMuted()) {
+    firstPlayer.unmute();
+    log('info', `第 1 路声音已开启（${audioCodecSelect.value.toUpperCase()}）`);
+  } else {
+    firstPlayer.mute();
+    log('info', '第 1 路已静音');
+  }
+});
+
 layoutSelect.addEventListener('change', () => {
   const idx = Number(layoutSelect.value);
   const next = LAYOUTS[idx];
@@ -1079,6 +1153,12 @@ protocolSelect.addEventListener('change', () => {
   destroyAllMeters();
   rebuildGrid();
   log('info', `协议切换为 ${protocolSelect.value};已清空现有连接，请重新 Connect All`);
+});
+
+audioCodecSelect.addEventListener('change', () => {
+  updateAudioButton();
+  const label = audioCodecSelect.selectedOptions[0]?.textContent ?? audioCodecSelect.value;
+  rebuildPlayersForUiChange(`FLV 音频切换为 ${label}`);
 });
 
 urlInput.addEventListener('change', () => {

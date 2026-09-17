@@ -1,5 +1,6 @@
 import type { AudioConfig } from '../shared/media';
 import type { AudioMode, AudioPath, PcmAudioFrame } from './types';
+import pcmAudioProcessorUrl from './pcm-audio-processor.ts?worker&url';
 
 const MAX_BUFFERED_SECONDS = 0.5;
 const AUDIO_AHEAD_LIMIT_MS = 200;
@@ -32,6 +33,7 @@ export class AudioEngine {
   private muted: boolean;
   private volume: number;
   private videoPts: number | null = null;
+  private mediaClockSuspended = false;
   private configuredSampleRate = 0;
   private disposed = false;
   private readonly onError?: (error: Error) => void;
@@ -85,7 +87,7 @@ export class AudioEngine {
    * 保留在小队列中，队列上限避免直播延迟持续扩大。
    */
   enqueue(frame: PcmAudioFrame): void {
-    if (this.disposed || this.path !== 'wasm' || !frame.planes.length) return;
+    if (this.disposed || this.path !== 'wasm' || this.mediaClockSuspended || !frame.planes.length) return;
     const context = this.context;
     if (!context || frame.sampleRate <= 0 || frame.channels <= 0) return;
     const first = frame.planes[0];
@@ -104,15 +106,35 @@ export class AudioEngine {
     const planes = frame.planes.map((plane) => new Float32Array(plane));
     if (this.worklet) {
       const transfer = planes.map((plane) => plane.buffer as Transferable);
-      this.worklet.port.postMessage({ type: 'pcm', planes }, transfer);
+      this.worklet.port.postMessage({
+        type: 'pcm',
+        pts: frame.pts,
+        sampleRate: frame.sampleRate,
+        planes,
+      }, transfer);
       this.scheduledUntil = Math.max(this.scheduledUntil, context.currentTime) + samples / frame.sampleRate;
       return;
     }
     if (this.useScheduledFallback) this.scheduleFallback(context, planes, frame.channels, frame.sampleRate);
   }
 
-  setVideoClock(pts: number): void {
-    if (Number.isFinite(pts)) this.videoPts = pts;
+  setVideoClock(pts: number, playbackRate = 1): void {
+    if (!Number.isFinite(pts)) return;
+    this.videoPts = pts;
+    this.mediaClockSuspended = false;
+    this.postMediaClock(pts, playbackRate);
+  }
+
+  /**
+   * 视频暂停、等待数据或跳转时停止 PCM 消费并清空短队列。恢复后的第一帧视频
+   * 会通过 setVideoClock() 建立新的 AudioContext/媒体时钟锚点。
+   */
+  suspendMediaClock(): void {
+    if (this.disposed) return;
+    this.videoPts = null;
+    this.mediaClockSuspended = true;
+    this.clear();
+    this.worklet?.port.postMessage({ type: 'clock', running: false });
   }
 
   setMuted(muted: boolean): void {
@@ -138,6 +160,7 @@ export class AudioEngine {
 
   reset(): void {
     this.videoPts = null;
+    this.mediaClockSuspended = false;
     this.clear();
   }
 
@@ -179,7 +202,8 @@ export class AudioEngine {
     if (this.worklet || this.useScheduledFallback) return;
     if (context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
       try {
-        await context.audioWorklet.addModule(new URL('./pcm-audio-processor.ts', import.meta.url));
+        // `?worker&url` 让 Vite 先移除 TypeScript 类型并输出可执行 JS，再把 URL 交给 AudioWorklet。
+        await context.audioWorklet.addModule(pcmAudioProcessorUrl);
         const node = new AudioWorkletNode(context, 'hq-pcm-audio', {
           numberOfInputs: 0,
           numberOfOutputs: 1,
@@ -187,6 +211,9 @@ export class AudioEngine {
         });
         node.connect(this.gain!);
         this.worklet = node;
+        if (this.videoPts !== null && !this.mediaClockSuspended) {
+          this.postMediaClock(this.videoPts, 1);
+        }
         return;
       } catch (error) {
         this.report(error);
@@ -216,6 +243,19 @@ export class AudioEngine {
 
   private bufferedSeconds(context: AudioContext): number {
     return Math.max(0, this.scheduledUntil - context.currentTime);
+  }
+
+  private postMediaClock(pts: number, playbackRate: number): void {
+    const context = this.context;
+    const worklet = this.worklet;
+    if (!context || !worklet) return;
+    worklet.port.postMessage({
+      type: 'clock',
+      running: true,
+      pts,
+      contextTime: context.currentTime,
+      playbackRate: Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1,
+    });
   }
 
   private clear(): void {

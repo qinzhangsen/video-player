@@ -325,6 +325,22 @@ Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
 | `muted` | `boolean` | `true` | jessibuca default; sidesteps browser autoplay policies. |
 | `volume` | `number` | `1` | 0..1. |
 
+For G.711 audio over MSE, enable audio and provide the FLV audio codec hint in
+`SourceOptions`:
+
+```ts
+player.play({
+  protocol: 'ws-flv',
+  url: 'wss://example.com/live/camera.flv',
+  receiveAudio: true,
+  audioCodecHint: 'pcma', // or 'pcmu'
+});
+```
+
+This mode keeps a single FLV connection: mpegts.js/MSE handles video while the
+browser decodes and resamples G.711 into an AudioWorklet. Playback is muted by
+default; unmuting should be initiated by a user gesture.
+
 ### Heartbeat / timeout
 
 | Field | Type | Default | Notes |
@@ -705,8 +721,8 @@ expected `dist/` layout, .npmignore policy and `npm view` examples.
 - [ ] HTTP-FLV transport (`fetch` + `ReadableStream`).
 - [ ] HLS transport (HLS.js adapter).
 - [ ] WebTransport transport.
-- [ ] Audio decode / playback.
-- [ ] A/V sync.
+- [x] AAC / G.711 audio decode and playback.
+- [x] Live A/V PTS synchronisation.
 - [ ] Long-running memory tests (24h × 32 channels).
 - [ ] 0.4.0: remove the `hqVideoPlayer` compat shim.
 - [ ] 0.5.0: ABR (adaptive bitrate), CEA-608/708 subtitles.

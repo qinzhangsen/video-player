@@ -43,6 +43,8 @@ const CODEC_ID_HEVC = 12;
 
 // 音频声音格式（字节 0 的高 4 位）
 const SOUND_AAC = 10;
+const SOUND_G711_A = 7;
+const SOUND_G711_U = 8;
 
 // AAC 数据包类型
 const AAC_SEQ_HEADER = 0;
@@ -67,6 +69,8 @@ interface InternalState {
   avcSeq?: SequenceHeaderAvc;
   hevcSeq?: SequenceHeaderAvc;
   aacSeq?: SequenceHeaderAac;
+  /** G.711 没有序列头，记录已发布的配置以避免每个音频 Tag 重复通知。 */
+  g711Codec?: 'pcma' | 'pcmu';
   // 累积的待处理字节
   pending: Uint8Array;
   // 起始 PTS 时间戳（FLV 没有纪元，以第一个视频标签为基准）。
@@ -74,6 +78,16 @@ interface InternalState {
   // 是否已解析头部？
   hasHeader: boolean;
   // 最近测得的每秒字节数，用于时间戳重置后的 PTS 恢复
+}
+
+export interface FlvDemuxerOptions {
+  /**
+   * 只解析音频 Tag。MSE 混合模式使用该选项，避免为仅用于时钟基准的视频 Tag
+   * 解析 SPS/NALU 并复制完整视频负载。
+   */
+  audioOnly?: boolean;
+  /** 观察视频时间戳，用于把 FLV 音频 PTS 映射到 MSE 的 currentTime 时间轴。 */
+  onVideoTimestamp?: (timestamp: { dts: number; pts: number }) => void;
 }
 
 export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
@@ -87,12 +101,21 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
 
   // 解复用器内部工作缓冲区
   private buffer: Uint8Array = new Uint8Array(new ArrayBuffer(0));
+  private readonly audioOnly: boolean;
+  private readonly onVideoTimestamp?: FlvDemuxerOptions['onVideoTimestamp'];
+
+  constructor(options: FlvDemuxerOptions = {}) {
+    super();
+    this.audioOnly = options.audioOnly ?? false;
+    this.onVideoTimestamp = options.onVideoTimestamp;
+  }
 
   reset(): void {
     this.buffer = new Uint8Array(new ArrayBuffer(0));
     this.state.avcSeq = undefined;
     this.state.hevcSeq = undefined;
     this.state.aacSeq = undefined;
+    this.state.g711Codec = undefined;
     this.state.ptsAnchor = null;
     this.state.hasHeader = false;
   }
@@ -112,14 +135,17 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       }
       // 跳过数据偏移（9 字节头部之后是 4 字节的 PreviousTagSize0）
       const dataOffset = readU32BE(this.buffer, 5);
-      // 保留头部信息供解析器使用
-      this.state.hasHeader = true;
-      // 截取 dataOffset 之后的数据（该偏移指向头部末尾），FLV 主体从此处开始。
-      if (this.buffer.length > dataOffset) {
-        this.buffer = this.buffer.subarray(dataOffset);
-      } else {
+      if (dataOffset < 9) {
+        this.emitError(new Error(`Invalid FLV data offset: ${dataOffset}`));
         return;
       }
+      // 扩展 FLV Header 可能大于 9 字节，必须等完整 Header 到达后再切换解析状态。
+      if (this.buffer.length < dataOffset) return;
+      // 保留头部信息供解析器使用
+      this.state.hasHeader = true;
+      // 即使分片恰好结束于 Header，也必须先消费 Header，下一包才能从 PreviousTagSize0 开始。
+      this.buffer = this.buffer.subarray(dataOffset);
+      if (this.buffer.length === 0) return;
     }
 
     // 3）循环处理标签：PreviousTagSize0（4 字节）+ Tag（11 字节头部 + DataSize 字节主体）
@@ -142,7 +168,8 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
       const dataSize = readU24BE(this.buffer, 5);
       const ts = (this.buffer[8]! << 16) | (this.buffer[9]! << 8) | this.buffer[10]!;
       const tsExt = this.buffer[11]!;
-      const fullTs = (tsExt << 24) | ts;
+      // 避免位运算把最高位设为 1 的 32 位时间戳转换成负数。
+      const fullTs = tsExt * 0x1000000 + ts;
 
       const tagBodyOffset = 4 + 11; // 4（PrevTagSize）+ 11（TagHeader）= 主体在缓冲区中的字节偏移
       const tagTotalLen = tagBodyOffset + dataSize + 4; // 主体 + 下一个 PrevTagSize
@@ -155,7 +182,11 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
 
       switch (tagType) {
         case TAG_VIDEO:
-          this.parseVideoTag(body, fullTs);
+          if (this.audioOnly) {
+            this.observeVideoTimestamp(body, fullTs);
+          } else {
+            this.parseVideoTag(body, fullTs);
+          }
           break;
         case TAG_AUDIO:
           this.parseAudioTag(body, fullTs);
@@ -174,6 +205,19 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
   }
 
   // ---------- 视频 ----------
+  private observeVideoTimestamp(body: Uint8Array, dts: number): void {
+    if (!this.onVideoTimestamp || body.length < 1) return;
+    const codecId = body[0]! & 0x0f;
+    let pts = dts;
+    if ((codecId === CODEC_ID_AVC || codecId === CODEC_ID_HEVC) && body.length >= 5) {
+      // 序列头不进入 MP4 媒体时间轴；只用真实 NALU 包建立与 MSE 相同的 DTS 基准。
+      if (body[1] !== AVC_NALU) return;
+      const cts = (body[2]! << 16) | (body[3]! << 8) | body[4]!;
+      pts += cts > 0x7fffff ? cts - 0x1000000 : cts;
+    }
+    this.onVideoTimestamp({ dts, pts });
+  }
+
   private parseVideoTag(body: Uint8Array, ts: number): void {
     if (body.length < 1) return;
     const b0 = body[0]!;
@@ -270,6 +314,30 @@ export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
     if (body.length < 1) return;
     const b0 = body[0]!;
     const soundFormat = (b0 >>> 4) & 0x0f;
+    if (soundFormat === SOUND_G711_A || soundFormat === SOUND_G711_U) {
+      if (body.length < 2) return;
+      const codec = soundFormat === SOUND_G711_A ? 'pcma' : 'pcmu';
+      if (this.state.g711Codec !== codec) {
+        this.state.g711Codec = codec;
+        this.emit('audioConfig', {
+          codec,
+          // FLV 的两位 SoundRate 字段不能准确表达 8 kHz；G.711 固定按 8 kHz 单声道解释。
+          sampleRate: 8000,
+          numberOfChannels: 1,
+        });
+      }
+      const payload = body.subarray(1);
+      const packet: AudioPacket = {
+        type: 'audio',
+        isKeyFrame: false,
+        pts: ts,
+        dts: ts,
+        duration: payload.length * 1000 / 8000,
+        data: toDedicatedArrayBuffer(payload),
+      };
+      this.emit('audioPacket', packet);
+      return;
+    }
     if (soundFormat !== SOUND_AAC) return;
     if (body.length < 2) return;
     const aacPacketType = body[1]!;
