@@ -158,7 +158,7 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
 
   private closeDecoder(): void {
     if (this.decoder) {
-      try { this.decoder.clear(); } catch { /* 解码器可能已经释放 */ }
+      try { this.decoder.clear?.(); } catch { /* 解码器可能已经释放 */ }
     }
     this.decoder = undefined;
   }

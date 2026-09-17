@@ -1,9 +1,13 @@
 import { defineConfig } from 'vite';
 import path from 'node:path';
 
+const workspaceMpegtsEntry = path.resolve(__dirname, 'packages/mpegts.js/dist/mpegts.mjs');
+
 export default defineConfig({
   resolve: {
     alias: {
+      // 发布构建必须内嵌 workspace fork，不能回退到 npm 上游包。
+      'mpegts.js': workspaceMpegtsEntry,
       '@core': path.resolve(__dirname, 'src/core'),
       '@transport': path.resolve(__dirname, 'src/transport'),
       '@demuxer': path.resolve(__dirname, 'src/demuxer'),

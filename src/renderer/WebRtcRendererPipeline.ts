@@ -17,7 +17,7 @@
 
 import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
 import { AudioEngine } from '../audio/AudioEngine';
-import type { SourceOptions } from '../shared/protocol';
+import type { DecoderAssetOptions, SourceOptions } from '../shared/protocol';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import {
   type RenderPipeline,
@@ -41,6 +41,7 @@ interface ZlmAnswer {
 export interface WebRtcRendererPipelineOptions {
   slotId?: string;
   audio?: AudioEngine;
+  assets?: DecoderAssetOptions;
 }
 
 export class WebRtcRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
@@ -49,6 +50,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private readonly slotId: string;
   private readonly audio: AudioEngine;
+  private readonly assets?: DecoderAssetOptions;
   private video: HTMLVideoElement | null = null;
   private remoteStream: MediaStream | null = null;
   private target: RenderTarget | null = null;
@@ -85,6 +87,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     super();
     this.slotId = opts.slotId ?? 'webrtc-unknown';
     this.audio = opts.audio ?? new AudioEngine();
+    this.assets = opts.assets;
   }
 
   attach(target: RenderTarget): void {
@@ -467,7 +470,11 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       detail: { fallback: fallback.protocol } });
     this.active = 'mse';
     this.stats = { backend: 'mse', rendered: false, fps: 0, dropped: 0, bufferAheadSec: 0 };
-    const mse = new MpegtsRendererPipeline({ slotId: `${this.slotId}-fallback`, audio: this.audio });
+    const mse = new MpegtsRendererPipeline({
+      slotId: `${this.slotId}-fallback`,
+      audio: this.audio,
+      assets: this.assets,
+    });
     this.mse = mse;
     mse.on('configured', (event) => this.emit('configured', event));
     mse.on('frame', (event) => this.emit('frame', event));

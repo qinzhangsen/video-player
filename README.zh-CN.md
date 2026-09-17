@@ -323,19 +323,25 @@ next();
 | `muted` | `boolean` | `true` | jessibuca 默认静音；中国境内浏览器均不会拦截。 |
 | `volume` | `number` | `1` | 初始音量 0..1。 |
 
-MSE 播放 G.711 音频时，必须在 `SourceOptions` 同时开启音频并给出编码提示：
+MSE 播放音频时，只需在 `SourceOptions` 开启音频；workspace 中的 mpegts.js fork
+会根据 FLV 音频 Tag 自动识别 AAC、PCMA 和 PCMU：
 
 ```ts
 player.play({
   protocol: 'ws-flv',
   url: 'wss://example.com/live/camera.flv',
   receiveAudio: true,
-  audioCodecHint: 'pcma', // 或 'pcmu'
 });
 ```
 
-此模式仍只建立一条 FLV 连接：视频由 mpegts.js/MSE 播放，G.711 在浏览器端解码、
-重采样后交给 AudioWorklet。默认 `muted=true`；取消静音应由点击等用户手势触发。
+此模式仍只建立一条 FLV 连接。AAC 继续使用 MSE 原生音轨；PCMA/PCMU 由本地
+mpegts.js fork 在解复用阶段输出外部音频包，视频单独进入 MSE。外部音频包进入共享
+解码 Worker，由 Jessibuca FFmpeg-WASM 解码并通过 libswresample 重采样，随后按
+Jessibuca 的 1024 采样块 ScriptProcessor 队列播放。默认 `muted=true`；取消静音应由
+用户手势触发。
+
+仓库现在是 pnpm workspace：`packages/mpegts.js` 保存固定版本的 mpegts.js 源码 fork，
+根播放器通过 `workspace:*` 直接依赖它。`pnpm run dev` 和 `pnpm run build` 会先构建 fork。
 
 ### 心跳 / 超时
 

@@ -325,21 +325,27 @@ Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
 | `muted` | `boolean` | `true` | jessibuca default; sidesteps browser autoplay policies. |
 | `volume` | `number` | `1` | 0..1. |
 
-For G.711 audio over MSE, enable audio and provide the FLV audio codec hint in
-`SourceOptions`:
+For audio over MSE, enable audio in `SourceOptions`; the workspace mpegts.js
+fork detects AAC, PCMA and PCMU from the FLV audio tag automatically:
 
 ```ts
 player.play({
   protocol: 'ws-flv',
   url: 'wss://example.com/live/camera.flv',
   receiveAudio: true,
-  audioCodecHint: 'pcma', // or 'pcmu'
 });
 ```
 
-This mode keeps a single FLV connection: mpegts.js/MSE handles video while the
-browser decodes and resamples G.711 into an AudioWorklet. Playback is muted by
-default; unmuting should be initiated by a user gesture.
+This mode keeps a single FLV connection. AAC remains on the native MSE audio
+track. For PCMA/PCMU, the local mpegts.js fork emits external audio packets
+while remuxing only video; the shared decoder Worker uses Jessibuca's
+FFmpeg-WASM and libswresample, then plays fixed 1024-sample PCM blocks through
+the Jessibuca-compatible ScriptProcessor path. Playback is muted by default; unmuting should be initiated by a
+user gesture.
+
+The repository is a pnpm workspace. `packages/mpegts.js` contains the pinned
+mpegts.js source fork, and the root player consumes it through `workspace:*`.
+`pnpm run dev` and `pnpm run build` build the fork before starting the player.
 
 ### Heartbeat / timeout
 

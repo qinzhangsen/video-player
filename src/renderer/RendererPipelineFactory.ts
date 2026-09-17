@@ -46,7 +46,11 @@ export interface CreatePipelineOptions {
 
 export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipeline {
   if (opts.source?.protocol === 'webrtc') {
-    return new WebRtcRendererPipeline({ slotId: opts.slotId, audio: opts.audio ?? new AudioEngine() });
+    return new WebRtcRendererPipeline({
+      slotId: opts.slotId,
+      audio: opts.audio ?? new AudioEngine(),
+      assets: opts.assets,
+    });
   }
   if (opts.backend === 'auto') {
     return autoChoose(opts);
@@ -65,9 +69,10 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
         audio,
+        assets,
       });
     case 'webrtc':
-      return new WebRtcRendererPipeline({ slotId, audio });
+      return new WebRtcRendererPipeline({ slotId, audio, assets });
     case 'wasm-ffmpeg':
       return new WasmRendererPipeline(slotId, assets, audio);
     case 'webcodecs-hw':
@@ -91,7 +96,11 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
  */
 export function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
   if (opts.source?.protocol === 'webrtc') {
-    return new WebRtcRendererPipeline({ slotId: opts.slotId, audio: opts.audio ?? new AudioEngine() });
+    return new WebRtcRendererPipeline({
+      slotId: opts.slotId,
+      audio: opts.audio ?? new AudioEngine(),
+      assets: opts.assets,
+    });
   }
   // 1. MSE：仅在 target 是 video 且环境支持 MediaSource + mpegts.js 时选择
   if (opts.target.kind === 'video' && typeof MediaSource !== 'undefined') {
@@ -101,6 +110,7 @@ export function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): Render
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
         audio: opts.audio ?? new AudioEngine(),
+        assets: opts.assets,
       });
     }
   }

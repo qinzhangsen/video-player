@@ -4,3 +4,5 @@ dist
 .DS_Store
 .vite
 .npm-cache
+.pnpm-store
+packages/mpegts.js/d.ts/src

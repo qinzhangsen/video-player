@@ -5,12 +5,12 @@ export interface JessibucaWasmModule {
   HEAPU8: Uint8Array;
   VideoDecoder: new (callback: unknown) => {
     decode: (data: ArrayBuffer, timestamp: number) => void;
-    clear: () => void;
+    clear?: () => void;
     delete?: () => void;
   };
   AudioDecoder?: new (callback: unknown) => {
     decode: (data: ArrayBuffer, timestamp: number) => void;
-    clear: () => void;
+    clear?: () => void;
     delete?: () => void;
     sample_rate?: number;
   };
@@ -22,6 +22,16 @@ type WasmFactory = (options: {
   printErr?: (message: string) => void;
 }) => Promise<JessibucaWasmModule>;
 
+type WasmModuleNamespace = { default?: WasmFactory };
+
+// Vite 开发模式会把源码里的 import(blobUrl) 包装成 /@vite/client 的 injectQuery。
+// Worker 随后会加载只适用于 Window 的错误浮层并因 document 不存在而崩溃。
+// Emscripten 生成物本身依赖动态函数，这里显式调用浏览器原生 import()，阻止 Vite 改写。
+const importNativeModule = new Function(
+  'url',
+  'return import(url)',
+) as (url: string) => Promise<WasmModuleNamespace>;
+
 /** 在 Worker 内运行时加载 Emscripten ESM 工厂。 */
 export async function loadJessibucaWasm(assets?: DecoderAssetOptions): Promise<JessibucaWasmModule> {
   const decoderUrl = resolveAssetUrl(assets?.decoderUrl ?? '/decoder.js');
@@ -29,9 +39,9 @@ export async function loadJessibucaWasm(assets?: DecoderAssetOptions): Promise<J
   if (!response.ok) throw new Error(`Failed to load ${decoderUrl} (${response.status})`);
   const source = await response.text();
   const blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
-  let imported: { default?: WasmFactory };
+  let imported: WasmModuleNamespace;
   try {
-    imported = await import(/* @vite-ignore */ blobUrl) as { default?: WasmFactory };
+    imported = await importNativeModule(blobUrl);
   } finally {
     URL.revokeObjectURL(blobUrl);
   }

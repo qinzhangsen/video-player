@@ -19,8 +19,9 @@ interface WasmAudioDecoderOptions {
 /**
  * Jessibuca FFmpeg-WASM AudioDecoder 适配器。
  *
- * 项目解复用层给出的是 AAC 纯载荷；底层 decoder.cpp 约定 FLV AudioTag，因此这里
- * 只在进入 WASM 前重新封装两字节 FLV 音频头，PCM 回调仍保持与容器无关。
+ * 项目解复用层给出的是音频纯载荷；底层 decoder.cpp 约定 FLV AudioTag，因此这里
+ * 在进入 WASM 前补回 FLV 音频头。AAC 使用两字节头，PCMA/PCMU 使用一字节头，
+ * PCM 回调仍保持与容器无关。
  */
 export class WasmAudioDecoder {
   private module: JessibucaWasmModule | null = null;
@@ -135,14 +136,21 @@ export class WasmAudioDecoder {
     const decoder = this.decoder;
     this.decoder = null;
     if (!decoder) return;
-    try { decoder.clear(); } catch { /* 解码器可能已经释放 */ }
+    try { decoder.clear?.(); } catch { /* 解码器可能已经释放 */ }
     try { decoder.delete?.(); } catch { /* 忽略 */ }
   }
 }
 
 function buildSequenceHeader(config: AudioConfig): ArrayBuffer {
+  if (config.codec === 'pcma' || config.codec === 'pcmu') {
+    // Jessibuca decoder.cpp 第一次收到 G.711 数据时只根据 SoundFormat 初始化
+    // FFmpeg codec，不会消费这一包的载荷，因此单独发送一个无载荷头避免丢首帧。
+    return Uint8Array.of(
+      flvAudioHeader(config.codec === 'pcma' ? 7 : 8, config.sampleRate, config.numberOfChannels),
+    ).buffer;
+  }
   if (config.codec !== 'aac') {
-    throw new Error(`Jessibuca AudioDecoder currently accepts AAC input, got ${config.codec}`);
+    throw new Error(`Jessibuca AudioDecoder accepts AAC/PCMA/PCMU input, got ${config.codec}`);
   }
   if (!config.description) throw new Error('AAC audio configuration requires AudioSpecificConfig');
   const description = new Uint8Array(config.description);
@@ -154,8 +162,19 @@ function buildSequenceHeader(config: AudioConfig): ArrayBuffer {
 }
 
 function buildRawPacket(config: AudioConfig, data: ArrayBuffer): ArrayBuffer {
+  if (config.codec === 'pcma' || config.codec === 'pcmu') {
+    const payload = new Uint8Array(data);
+    const packet = new Uint8Array(1 + payload.length);
+    packet[0] = flvAudioHeader(
+      config.codec === 'pcma' ? 7 : 8,
+      config.sampleRate,
+      config.numberOfChannels,
+    );
+    packet.set(payload, 1);
+    return packet.buffer;
+  }
   if (config.codec !== 'aac') {
-    throw new Error(`Jessibuca AudioDecoder currently accepts AAC input, got ${config.codec}`);
+    throw new Error(`Jessibuca AudioDecoder accepts AAC/PCMA/PCMU input, got ${config.codec}`);
   }
   const payload = new Uint8Array(data);
   const packet = new Uint8Array(2 + payload.length);

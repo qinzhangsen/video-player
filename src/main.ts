@@ -29,7 +29,7 @@ const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rt
 // 网格规格
 type LayoutSpec = { cols: number; rows: number; count: number; label: string };
 const LAYOUTS: LayoutSpec[] = [
-  { cols: 4, rows: 4, count: 16, label: '4×4 = 16' },
+  { cols: 1, rows: 1, count: 1, label: '1×1 = 1' },
   { cols: 8, rows: 4, count: 32, label: '8×4 = 32' },
   { cols: 8, rows: 8, count: 64, label: '8×8 = 64' },
 ];
@@ -92,12 +92,10 @@ app.innerHTML = `
       <div id="flv-audio-options">
         <div class="panel-title">FLV 音频</div>
         <div class="row">
-          <label for="audio-codec">音频编码</label>
-          <select id="audio-codec">
+          <label for="audio-mode">音频模式</label>
+          <select id="audio-mode">
             <option value="disabled" selected>关闭音频</option>
-            <option value="aac">AAC（MSE 原生）</option>
-            <option value="pcma">G.711 A-law（PCMA）</option>
-            <option value="pcmu">G.711 μ-law（PCMU）</option>
+            <option value="auto">自动识别（AAC / PCMA / PCMU）</option>
           </select>
         </div>
         <div class="btn-row" style="margin-top: 8px;">
@@ -155,7 +153,7 @@ app.innerHTML = `
             <span class="stat-value accent" id="m-count">—</span>
           </div>
           <div class="stat-item">
-            <span class="stat-label">连接数</span>
+            <span class="stat-label" id="m-connection-label">连接数</span>
             <span class="stat-value" id="m-ws-count">—</span>
           </div>
         </div>
@@ -687,7 +685,7 @@ const webRtcUrlInput = document.getElementById('webrtc-url') as HTMLInputElement
 const webRtcSignalingSelect = document.getElementById('webrtc-signaling') as HTMLSelectElement;
 const webRtcCodecSelect = document.getElementById('webrtc-codec') as HTMLSelectElement;
 const flvAudioOptions = document.getElementById('flv-audio-options') as HTMLDivElement;
-const audioCodecSelect = document.getElementById('audio-codec') as HTMLSelectElement;
+const audioModeSelect = document.getElementById('audio-mode') as HTMLSelectElement;
 const toggleAudioBtn = document.getElementById('toggle-audio') as HTMLButtonElement;
 const layoutSelect = document.getElementById('layout') as HTMLSelectElement;
 const staggerSelect = document.getElementById('stagger') as HTMLSelectElement;
@@ -742,8 +740,6 @@ let fpsHistory: { t: number; fps: number }[] = [];
 let connectionInProgress = false;
 let stopped = false;
 
-type DemoAudioCodec = 'disabled' | 'aac' | 'pcma' | 'pcmu';
-
 function isWebRtcMode(): boolean {
   return protocolSelect.value === 'webrtc';
 }
@@ -760,7 +756,7 @@ function updateProtocolUi(): void {
 }
 
 function updateAudioButton(muted = meters[0]?.player?.isMuted() ?? true): void {
-  const audioDisabled = audioCodecSelect.value === 'disabled';
+  const audioDisabled = audioModeSelect.value === 'disabled';
   toggleAudioBtn.disabled = isWebRtcMode() || audioDisabled;
   toggleAudioBtn.textContent = muted ? '🔊 开启第 1 路声音' : '🔇 静音第 1 路';
 }
@@ -855,14 +851,11 @@ function buildSource(): SourceOptions {
       fallback: { protocol: 'ws-flv', url: urlInput.value.trim() || DEFAULT_URL }
     };
   }
-  const audioCodec = audioCodecSelect.value as DemoAudioCodec;
-  const receiveAudio = audioCodec !== 'disabled';
+  const receiveAudio = audioModeSelect.value === 'auto';
   return {
     protocol: protocolSelect.value as SourceProtocol,
     url: urlInput.value.trim() || DEFAULT_URL,
     receiveAudio,
-    // PCMA/PCMU 提示会启用“mpegts.js 仅处理视频 + JS 解码 G.711”的混合播放路径。
-    ...(receiveAudio ? { audioCodecHint: audioCodec } : {}),
     autoReconnect: true,
     maxReconnectAttempts: 5,
     reconnectDelayMs: 2000,
@@ -1132,7 +1125,7 @@ toggleAudioBtn.addEventListener('click', () => {
   // 必须从用户点击事件中解除静音，以满足浏览器 AudioContext/自动播放策略。
   if (firstPlayer.isMuted()) {
     firstPlayer.unmute();
-    log('info', `第 1 路声音已开启（${audioCodecSelect.value.toUpperCase()}）`);
+    log('info', '第 1 路声音已开启（自动识别 AAC / PCMA / PCMU）');
   } else {
     firstPlayer.mute();
     log('info', '第 1 路已静音');
@@ -1155,9 +1148,9 @@ protocolSelect.addEventListener('change', () => {
   log('info', `协议切换为 ${protocolSelect.value};已清空现有连接，请重新 Connect All`);
 });
 
-audioCodecSelect.addEventListener('change', () => {
+audioModeSelect.addEventListener('change', () => {
   updateAudioButton();
-  const label = audioCodecSelect.selectedOptions[0]?.textContent ?? audioCodecSelect.value;
+  const label = audioModeSelect.selectedOptions[0]?.textContent ?? audioModeSelect.value;
   rebuildPlayersForUiChange(`FLV 音频切换为 ${label}`);
 });
 

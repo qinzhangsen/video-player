@@ -32,11 +32,6 @@ export interface SourceOptions {
   /** 优先尝试 WebRTC，不支持时使用此处指定的 WS-FLV 数据源。 */
   fallback?: SourceOptions;
   receiveAudio?: boolean;
-  /**
-   * FLV 音频编码提示。PCMA/PCMU 用于在创建 MSE SourceBuffer 前启用浏览器端
-   * G.711 旁路；FLV 头本身只能说明“有音频”，不能表达具体音频编码。
-   */
-  audioCodecHint?: 'aac' | 'pcma' | 'pcmu';
   /** 临时 WebRTC 断开后开始恢复前的宽限期，默认为 5000 毫秒。 */
   iceDisconnectGraceMs?: number;
   /** 回退或重建 PeerConnection 前的 SDP ICE 重启尝试次数，默认为 2。 */
