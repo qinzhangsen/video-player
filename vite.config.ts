@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import path from 'node:path';
 
-const workspaceMpegtsEntry = path.resolve(__dirname, 'packages/mpegts.js/dist/mpegts.mjs');
+const workspaceMpegtsEntry = path.resolve(__dirname, 'packages/mpegts.js/src/mpegts.js');
 
 const isolationHeaders = {
   'Cross-Origin-Opener-Policy': 'same-origin',
@@ -11,7 +11,7 @@ const isolationHeaders = {
 export default defineConfig({
   resolve: {
     alias: {
-      // 固定到 workspace fork，避免 Vite 复用曾经安装的 npm mpegts.js 预构建缓存。
+      // 直接把 workspace fork 源码纳入主包，避免先生成独立 mpegts.js 产物。
       'mpegts.js': workspaceMpegtsEntry,
       '@core': path.resolve(__dirname, 'src/core'),
       '@transport': path.resolve(__dirname, 'src/transport'),
@@ -25,8 +25,11 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    // fork 已由 webpack 构建；保持原始入口可确保其内嵌 Worker 与主线程版本一致。
+    // fork 由当前 Vite 构建，避免被依赖预构建成另一份副本。
     exclude: ['mpegts.js'],
+  },
+  define: {
+    __VERSION__: JSON.stringify('1.8.2-hq.1'),
   },
   worker: {
     format: 'es',

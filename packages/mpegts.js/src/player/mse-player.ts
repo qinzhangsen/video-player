@@ -45,8 +45,11 @@ class MSEPlayer {
             try {
                 this._player_engine = new PlayerEngineDedicatedThread(mediaDataSource, config);
             } catch (error) {
+                const detail = error instanceof Error
+                    ? `${error.name}: ${error.message}${error.stack ? `\n${error.stack}` : ''}`
+                    : String(error);
                 Log.e(this.TAG,
-                    'Error while initializing PlayerEngineDedicatedThread, fallback to PlayerEngineMainThread');
+                    `Error while initializing PlayerEngineDedicatedThread, fallback to PlayerEngineMainThread\n${detail}`);
                 this._player_engine = new PlayerEngineMainThread(mediaDataSource, config);
             }
         } else {

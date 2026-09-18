@@ -341,7 +341,8 @@ Jessibuca 的 1024 采样块 ScriptProcessor 队列播放。默认 `muted=true`�
 用户手势触发。
 
 仓库现在是 pnpm workspace：`packages/mpegts.js` 保存固定版本的 mpegts.js 源码 fork，
-根播放器通过 `workspace:*` 直接依赖它。`pnpm run dev` 和 `pnpm run build` 会先构建 fork。
+根播放器通过 `workspace:*` 直接依赖它。Vite 会把 fork 源码及其 inline worker 与主播放器
+一起打包，不再单独执行 mpegts.js 的 webpack 构建。
 
 ### 心跳 / 超时
 

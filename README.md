@@ -345,7 +345,8 @@ user gesture.
 
 The repository is a pnpm workspace. `packages/mpegts.js` contains the pinned
 mpegts.js source fork, and the root player consumes it through `workspace:*`.
-`pnpm run dev` and `pnpm run build` build the fork before starting the player.
+Vite bundles the fork source, including its inline workers, together with the
+root player. There is no separate mpegts.js webpack build step.
 
 ### Heartbeat / timeout
 

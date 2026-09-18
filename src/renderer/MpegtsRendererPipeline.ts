@@ -240,8 +240,12 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       isLive: this.isLive,
       cors: true,
       withCredentials: false,
-      hasAudio: source.receiveAudio ?? false,
       hasVideo: true,
+      // `hasAudio` describes the tracks advertised by the FLV stream; it is
+      // not an audio playback preference. When audio is enabled, leave it
+      // unset so mpegts.js can use the FLV header/tags. For video-only mode,
+      // explicitly ignore any audio tags to keep the MSE path video-only.
+      ...(source.receiveAudio === true ? {} : { hasAudio: false }),
     };
 
     const config: mpegts.Config & ExternalAudioConfigOptions = {

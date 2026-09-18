@@ -16,8 +16,8 @@
  * limitations under the License.
  */
 
-import * as EventEmitter from 'events';
-import * as work from '../utils/webworkify-webpack';
+import { EventEmitter } from 'events';
+import PlayerEngineWorker from './player-engine-worker-entry.js?worker&inline';
 import type PlayerEngine from './player-engine';
 import Log from '../utils/logger';
 import LoggingControl from '../utils/logging-control.js';
@@ -117,7 +117,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
 
         LoggingControl.registerListener(this.e.onLoggingConfigChanged);
 
-        this._worker = work(require.resolve('./player-engine-worker'), {all: true}) as Worker;
+        this._worker = new PlayerEngineWorker();
         this._worker.addEventListener('message', this._onWorkerMessage.bind(this));
 
         this._worker.postMessage({

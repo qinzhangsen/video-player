@@ -87,7 +87,7 @@ mpegts.LoggingControl = LoggingControl;
 Object.defineProperty(mpegts, 'version', {
     enumerable: true,
     get: function () {
-        // replaced by webpack.DefinePlugin
+        // Replaced by Vite's __VERSION__ define during the root build.
         return __VERSION__;
     }
 });

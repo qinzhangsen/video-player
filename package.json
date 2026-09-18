@@ -64,12 +64,8 @@
   ],
   "type": "module",
   "scripts": {
-    "build:mpegts": "pnpm --filter mpegts.js build",
-    "predev": "pnpm run build:mpegts",
     "dev": "vite",
-    "prebuild": "pnpm run build:mpegts",
     "build": "tsc -b && vite build",
-    "prebuild:lib": "pnpm run build:mpegts",
     "build:lib": "vite build -c vite.lib.config.ts && pnpm run build:types",
     "build:types": "tsc -p tsconfig.lib.json",
     "build:package": "pnpm run build:lib",

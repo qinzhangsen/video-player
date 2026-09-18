@@ -17,12 +17,11 @@
  */
 
 import EventEmitter from 'events';
-import work from '../utils/webworkify-webpack';
+import TransmuxingWorker from './transmuxing-worker-entry.js?worker&inline';
 import Log from '../utils/logger.js';
 import LoggingControl from '../utils/logging-control.js';
 import TransmuxingController from './transmuxing-controller.js';
 import TransmuxingEvents from './transmuxing-events';
-import TransmuxingWorker from './transmuxing-worker.js';
 import MediaInfo from './media-info.js';
 
 class Transmuxer {
@@ -33,7 +32,7 @@ class Transmuxer {
 
         if (config.enableWorker && typeof (Worker) !== 'undefined') {
             try {
-                this._worker = work(require.resolve('./transmuxing-worker'));
+                this._worker = new TransmuxingWorker();
                 this._workerDestroying = false;
                 this._worker.addEventListener('message', this._onWorkerMessage.bind(this));
                 this._worker.postMessage({cmd: 'init', param: [mediaDataSource, config]});
