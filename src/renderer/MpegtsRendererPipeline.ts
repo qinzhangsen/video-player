@@ -34,6 +34,35 @@ interface PlaceholderConfig {
   fill: string;
 }
 
+/**
+ * The workspace fork of mpegts.js exposes these fields at runtime. Keep the
+ * narrow compatibility types here so declaration builds also work when an
+ * older copy of mpegts.js is present in node_modules.
+ */
+interface ExternalAudioConfig {
+  codec: 'pcma' | 'pcmu';
+  sampleRate: number;
+  channelCount: number;
+}
+
+interface ExternalAudioPacket extends ExternalAudioConfig {
+  pts: number;
+  dts: number;
+  duration: number;
+  data: ArrayBuffer;
+}
+
+interface ExternalAudioConfigOptions {
+  enableExternalAudio?: boolean;
+  externalAudioSampleRate?: number;
+}
+
+interface ExternalAudioEvents {
+  EXTERNAL_AUDIO_CONFIG: string;
+  EXTERNAL_AUDIO_DATA: string;
+  EXTERNAL_AUDIO_RESET: string;
+}
+
 /** 稳定的槽位标识；连接看门狗用它计算带抖动的重试延迟。 */
 export interface MpegtsRendererPipelineOptions {
   slotId?: string;
@@ -215,7 +244,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       hasVideo: true,
     };
 
-    const config: mpegts.Config = {
+    const config: mpegts.Config & ExternalAudioConfigOptions = {
       enableWorker: true,
       enableWorkerForMSE: true,     // SourceBuffer 喂数据也走 Worker
       // 本地 mpegts.js fork 自动识别 SoundFormat 7/8，并通过事件输出 G.711。
@@ -249,13 +278,14 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     }
 
     player.attachMediaElement(this.video);
-    player.on(mpegts.Events.EXTERNAL_AUDIO_CONFIG, (config: mpegts.ExternalAudioConfig) => {
+    const events = mpegts.Events as mpegts.Events & ExternalAudioEvents;
+    player.on(events.EXTERNAL_AUDIO_CONFIG, (config: ExternalAudioConfig) => {
       this.handleExternalAudioConfig(config, audioGeneration);
     });
-    player.on(mpegts.Events.EXTERNAL_AUDIO_DATA, (packet: mpegts.ExternalAudioPacket) => {
+    player.on(events.EXTERNAL_AUDIO_DATA, (packet: ExternalAudioPacket) => {
       this.handleExternalAudioPacket(packet, audioGeneration);
     });
-    player.on(mpegts.Events.EXTERNAL_AUDIO_RESET, () => {
+    player.on(events.EXTERNAL_AUDIO_RESET, () => {
       this.resetExternalAudio(audioGeneration);
     });
     player.on(mpegts.Events.MEDIA_INFO, (mediaInfo: unknown) => {
@@ -469,7 +499,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   // ---------- MSE 视频 + G.711 WebAudio 混合路径 ----------
 
-  private handleExternalAudioConfig(config: mpegts.ExternalAudioConfig, generation: number): void {
+  private handleExternalAudioConfig(config: ExternalAudioConfig, generation: number): void {
     if (generation !== this.audioGeneration) return;
     const audioConfig: AudioConfig = {
       codec: config.codec,
@@ -517,7 +547,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     }
   }
 
-  private handleExternalAudioPacket(packet: mpegts.ExternalAudioPacket, generation: number): void {
+  private handleExternalAudioPacket(packet: ExternalAudioPacket, generation: number): void {
     if (generation !== this.audioGeneration || !this.hybridAudio) return;
     const audioPacket: AudioPacket = {
       type: 'audio',
@@ -579,7 +609,9 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       const tick: VideoFrameRequestCallback = (now, metadata) => {
         this.videoFrameCallbackId = null;
         if (!this.video) return;
-        this.emit('frame', { pts: metadata.mediaTime * 1000, duration: 0 });
+        if (Number.isFinite(metadata.mediaTime)) {
+          this.emit('frame', { pts: metadata.mediaTime * 1000, duration: 0 });
+        }
         if (this.hybridAudio) {
           // expectedDisplayTime 与 now 同属 performance 时间轴；换算成 AudioContext 偏移后，
           // 音频锚点对应画面实际显示时刻，而不是主线程回调恰好执行的时刻。
@@ -599,7 +631,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.videoClockTimer = setInterval(() => {
       if (!this.video) return;
       const mediaTime = this.video.currentTime;
-      if (mediaTime !== this.lastObservedVideoTime) {
+      if (Number.isFinite(mediaTime) && mediaTime !== this.lastObservedVideoTime) {
         this.lastObservedVideoTime = mediaTime;
         this.emit('frame', { pts: mediaTime * 1000, duration: 0 });
       }
@@ -668,9 +700,10 @@ function clamp(value: number, min: number, max: number): number {
 
 /** 防止开发服务器或浏览器缓存退回未适配 G.711 的上游 mpegts.js。 */
 function hasExternalAudioEvents(): boolean {
-  return typeof mpegts.Events.EXTERNAL_AUDIO_CONFIG === 'string'
-    && typeof mpegts.Events.EXTERNAL_AUDIO_DATA === 'string'
-    && typeof mpegts.Events.EXTERNAL_AUDIO_RESET === 'string';
+  const events = mpegts.Events as mpegts.Events & ExternalAudioEvents;
+  return typeof events.EXTERNAL_AUDIO_CONFIG === 'string'
+    && typeof events.EXTERNAL_AUDIO_DATA === 'string'
+    && typeof events.EXTERNAL_AUDIO_RESET === 'string';
 }
 
 function placeholderColor(status: RenderStatus): string {

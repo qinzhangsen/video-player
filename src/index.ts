@@ -40,6 +40,7 @@ export type {
   PlayerScalePayload,
   PlayerWatermarkPayload,
   PlayerStatsPayload,
+  PlayerTimeUpdatePayload,
 } from './core/PlayerEvents';
 
 // ---------- 兼容 shim ----------
@@ -80,6 +81,7 @@ export { chooseBackend, probeConfigSupport } from './decoder/DecoderProbe';
 
 // ---------- 传输 / 数据源 ----------
 export type { SourceOptions, DecoderAssetOptions, SourceProtocol } from './shared/protocol';
+export type { PlaybackTimeInput, PlaybackTimeSnapshot, PlaybackClockOptions } from './shared/playback-time';
 export type { ITransport, ITransportEvents, TransportErrorPayload } from './transport/ITransport';
 
 // ---------- 媒体 ----------

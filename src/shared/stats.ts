@@ -52,6 +52,7 @@ export interface SlotStats {
   slotId: string;
   transport?: TransportStats;
   decoder?: DecoderStats;
+  /** 最近已呈现视频帧的 PTS，单位为毫秒。 */
   lastFramePts: number;
   lastFrameAt: number;
   status: SlotStatus;

@@ -58,6 +58,7 @@ export interface RenderPipelineEvents {
   configured: { backend: RenderBackend };
   /** 自管理传输的管线选择了兼容性更低的兜底后端。 */
   fallback: { from: RenderBackend; to: RenderBackend; code: ErrorCode; message: string };
+  /** 已呈现视频帧；pts/duration 统一使用毫秒。 */
   frame: { pts: number; duration: number };
   buffering: void;
   playing: void;

@@ -47,6 +47,7 @@ import type {
   PlayerScreenshotResult,
   PlayerRecordHandle,
   PlayerRecordResult,
+  PlayerTimeUpdatePayload,
 } from './PlayerEvents';
 import {
   createPlayerInternals,
@@ -63,6 +64,7 @@ import { slotIdJitterMs } from '@shared/jitter';
 import { ErrorCode } from '@shared/error-code';
 import type { SlotStats, SlotStatus } from '@shared/stats';
 import type { PipelineError } from '@shared/error-code';
+import { PlaybackClock } from '@shared/playback-time';
 
 type AnyListener = (data?: unknown) => void;
 
@@ -86,6 +88,7 @@ export class Player {
   private currentWatermark: PlayerWatermarkOptions | null = null;
 
   private destroyed = false;
+  private playbackClock = new PlaybackClock();
 
   constructor(opts: PlayerOptions) {
     if (!opts || !opts.container) {
@@ -258,6 +261,7 @@ export class Player {
     if (source.reconnectDelayMs === undefined) source.reconnectDelayMs = 2000;
     if (source.receiveAudio === undefined) source.receiveAudio = false;
     this.state.source = source;
+    this.playbackClock = new PlaybackClock(source.playback);
     this.playStarted = true;
     try {
       if (this.slot.getSource().protocol !== source.protocol) {
@@ -548,6 +552,19 @@ export class Player {
   getSource(): SourceOptions | null { return this.state.source ? { ...this.state.source } : null; }
   getBackend(): NonNullable<PlayerOptions['decoderBackend']> { return this.options.decoderBackend; }
 
+  /**
+   * Returns the relative playback position in seconds. The first rendered
+   * video PTS is treated as zero, matching Jessibuca's timeUpdate semantics.
+   */
+  getCurrentTime(): number {
+    return this.getPlaybackTime().currentTime ?? 0;
+  }
+
+  /** Returns the current PTS, relative position, and optional recording time. */
+  getPlaybackTime(): PlayerTimeUpdatePayload {
+    return this.playbackClock.snapshot(this.state.lastStats.status);
+  }
+
   // ----------------------------------------------------------------------
   // 内部
   // ----------------------------------------------------------------------
@@ -579,6 +596,10 @@ export class Player {
       const meta = this.slot.getStats();
       this.state.lastStats = { ...meta };
       this.emit('stats', this.toPlayerStats(meta));
+    });
+    this.slot.getPipeline().on('frame', ({ pts }) => {
+      this.playbackClock.update(pts);
+      this.emit('timeUpdate', this.getPlaybackTime());
     });
   }
 

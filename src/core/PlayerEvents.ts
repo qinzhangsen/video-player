@@ -10,6 +10,7 @@
 import type { ErrorCode, PipelineError } from '../shared/error-code';
 import type { SlotStats } from '../shared/stats';
 import type { SourceOptions } from '../shared/protocol';
+import type { PlaybackTimeSnapshot } from '../shared/playback-time';
 
 /** 规范化、对外可读的 Player 错误负载;带结构化 code。 */
 export interface PlayerErrorPayload {
@@ -79,6 +80,8 @@ export interface PlayerStatsPayload extends SlotStats {
   currentSource: SourceOptions | null;
 }
 
+export type PlayerTimeUpdatePayload = PlaybackTimeSnapshot;
+
 export interface PlayerEventsMap {
   /** 生命周期:已绑定、开始播放 */
   play: void;
@@ -86,6 +89,8 @@ export interface PlayerEventsMap {
   pause: void;
   /** 一帧被成功绘制(后端 fps 基础上叠加一次;高频事件,默认不监听) */
   frame: { pts: number };
+  /** 当前已呈现视频帧的 PTS 和相对/绝对回放时间。 */
+  timeUpdate: PlayerTimeUpdatePayload;
   /** 错误:错误码 + 结构化负载 */
   error: PlayerErrorPayload;
   /** Stats 变更(1~2 Hz) */

@@ -15,6 +15,13 @@ export type SourceProtocol =
 export interface SourceOptions {
   protocol: SourceProtocol;
   url: string;
+  /** Optional absolute time range for GB28181 or other recorded playback. */
+  playback?: {
+    /** Unix milliseconds, Unix seconds, or an ISO date string. */
+    startTime?: number | string;
+    /** Unix milliseconds, Unix seconds, or an ISO date string. */
+    endTime?: number | string;
+  };
   /** 可选：WebRTC 信令使用的房间 ID。 */
   roomId?: string;
   /** WebRTC 的 ICE 服务器。使用结构化类型以保持本模块不依赖 DOM 库。 */
