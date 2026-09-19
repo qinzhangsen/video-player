@@ -189,6 +189,9 @@ export class MonitorSlot {
     this.pipeline.on('frame', ({ pts }) => {
       this.stats.lastFramePts = pts;
       this.stats.lastFrameAt = performance.now();
+      if (this.status === 'no-signal' || this.status === 'frozen') {
+        this.setStatus('playing');
+      }
     });
     this.pipeline.on('state', ({ status, error }) => {
       // 权威状态机由管线维护，槽位只负责反映状态。
@@ -323,7 +326,7 @@ export class MonitorSlot {
   private updateHealth(): void {
     const now = performance.now();
     const sinceLastFrame = now - this.stats.lastFrameAt;
-    if (this.status === 'playing' && sinceLastFrame > 5000) {
+    if (this.status === 'playing' && this.stats.lastFrameAt > 0 && sinceLastFrame > 5000) {
       this.stats.health = 'critical';
       this.setStatus('no-signal');
       return;

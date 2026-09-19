@@ -152,9 +152,12 @@ export function startHeartbeat(
   };
 }
 
-/** 在每帧渲染成功后,刷新 lastFrameAt;frozen 检测会自动恢复。 */
-export function markFrame(state: PlayerInternalsState): void {
+/** 在每帧渲染成功后刷新心跳，并返回本帧是否结束了超时状态。 */
+export function markFrame(state: PlayerInternalsState): boolean {
+  const recoveredFromTimeout = state.heartbeat.inTimeout;
   state.heartbeat.lastFrameAt = performance.now();
+  state.heartbeat.inTimeout = false;
+  return recoveredFromTimeout;
 }
 
 /** 录像 chunks 追加;返回累计字节数。 */

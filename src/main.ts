@@ -918,6 +918,9 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     if (err.code && slotEl) slotEl.dataset.code = err.code;
     if (meter.index === 0) log('error', `[s-${meter.index}] ${err.code}: ${err.message}`);
   });
+  player.on('timeUpdate', (err) => {
+    console.log('timeUpdate', err)
+  });
   if (meter.index === 0) {
     player.on('volume', ({ muted }) => updateAudioButton(muted));
   }

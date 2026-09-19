@@ -52,6 +52,7 @@ import type {
 import {
   createPlayerInternals,
   startHeartbeat,
+  markFrame,
   recordFinalize,
   recordReset,
   type PlayerInternalsState,
@@ -598,6 +599,15 @@ export class Player {
       this.emit('stats', this.toPlayerStats(meta));
     });
     this.slot.getPipeline().on('frame', ({ pts }) => {
+      const recoveredFromTimeout = markFrame(this.state);
+      if (recoveredFromTimeout) {
+        if (this.state.lastError?.code === ErrorCode.WEBRTC_TRACK_TIMEOUT) {
+          this.state.lastError = null;
+        }
+        if (this.state.lastStats.status !== 'playing') {
+          this.handleStatus('playing');
+        }
+      }
       this.playbackClock.update(pts);
       this.emit('timeUpdate', this.getPlaybackTime());
     });
