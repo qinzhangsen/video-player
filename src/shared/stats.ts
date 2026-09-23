@@ -33,7 +33,6 @@ export interface TransportStats {
   bytesReceived: number;
   packetsReceived: number;
   reconnectCount: number;
-  currentRttMs: number;
   /** 实际传输层比特率（bps，经过指数平滑）。 */
   bitrateBps: number;
 }
@@ -44,8 +43,6 @@ export interface DecoderStats {
   hwAccelerated: boolean;
   fps: number;
   dropped: number;
-  decodeLatencyMs: number;
-  queueDepth: number;
 }
 
 export interface SlotStats {

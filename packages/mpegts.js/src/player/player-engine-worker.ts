@@ -244,6 +244,9 @@ const PlayerEngineWorker = (self: DedicatedWorkerGlobalScope) => {
         transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_RESET, () => {
             emitPlayerEventsExtraData(PlayerEvents.EXTERNAL_AUDIO_RESET, undefined);
         });
+        transmuxer.on(TransmuxingEvents.RAW_FLV_VIDEO_PTS, (pts: number) => {
+            emitPlayerEventsExtraData(PlayerEvents.RAW_FLV_VIDEO_PTS, pts);
+        });
         transmuxer.on(TransmuxingEvents.STATISTICS_INFO, (statInfo: any) => {
             emitTransmuxingEventsInfo(TransmuxingEvents.STATISTICS_INFO, statInfo);
         });

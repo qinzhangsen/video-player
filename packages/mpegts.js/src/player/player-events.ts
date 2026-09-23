@@ -24,6 +24,7 @@ enum PlayerEvents {
     EXTERNAL_AUDIO_CONFIG = 'external_audio_config',
     EXTERNAL_AUDIO_DATA = 'external_audio_data',
     EXTERNAL_AUDIO_RESET = 'external_audio_reset',
+    RAW_FLV_VIDEO_PTS = 'raw_flv_video_pts',
     METADATA_ARRIVED = 'metadata_arrived',
     SCRIPTDATA_ARRIVED = 'scriptdata_arrived',
     TIMED_ID3_METADATA_ARRIVED = 'timed_id3_metadata_arrived',

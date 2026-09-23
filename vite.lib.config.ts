@@ -8,15 +8,6 @@ export default defineConfig({
     alias: {
       // 发布构建直接内嵌 workspace fork 源码，不依赖独立的 mpegts.js 产物。
       'mpegts.js': workspaceMpegtsEntry,
-      '@core': path.resolve(__dirname, 'src/core'),
-      '@transport': path.resolve(__dirname, 'src/transport'),
-      '@demuxer': path.resolve(__dirname, 'src/demuxer'),
-      '@decoder': path.resolve(__dirname, 'src/decoder'),
-      '@renderer': path.resolve(__dirname, 'src/renderer'),
-      '@codec': path.resolve(__dirname, 'src/codec'),
-      '@shared': path.resolve(__dirname, 'src/shared'),
-      '@ui': path.resolve(__dirname, 'src/ui'),
-      '@workers': path.resolve(__dirname, 'src/workers'),
     },
   },
   define: {
@@ -32,10 +23,5 @@ export default defineConfig({
     },
     sourcemap: true,
     target: 'es2022',
-    rollupOptions: {
-      output: {
-        assetFileNames: (asset) => asset.name === 'style.css' ? 'style.css' : 'assets/[name]-[hash][extname]',
-      },
-    },
   },
 });

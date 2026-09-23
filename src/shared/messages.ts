@@ -14,7 +14,6 @@ import type { DecoderMode } from '../decoder/IDecoder';
 // 主线程 Hub 据此把回传消息路由到对应通道。
 export type TransportWorkerInbound =
   | { type: 'init'; slotId: string; opts: SourceOptions }
-  | { type: 'reset'; slotId: string }
   | { type: 'close'; slotId: string };
 
 export type TransportWorkerOutbound =
@@ -41,5 +40,5 @@ export type DecoderWorkerOutbound =
   | { type: 'configured'; slotId: string; backend: 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg' }
   | { type: 'frame'; slotId: string; frame: VideoFrame; pts: number; dur: number }
   | { type: 'audioPcm'; slotId: string; pts: number; sampleRate: number; channels: number; planes: ArrayBuffer[] }
-  | { type: 'stats'; slotId: string; fps: number; dropped: number; decodeLatencyMs: number }
+  | { type: 'stats'; slotId: string; fps: number; dropped: number }
   | { type: 'error'; slotId: string; code: string; fatal: boolean; message: string };

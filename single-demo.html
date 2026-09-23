@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HQ Player — 单路完整功能演示</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-primary: #0a0e14;
+      --bg-secondary: #111820;
+      --bg-tertiary: #1a2332;
+      --bg-card: #151c28;
+      --border-color: #2a3a50;
+      --text-primary: #e8eef5;
+      --text-secondary: #8a9bb0;
+      --text-muted: #5a6a80;
+      --accent-cyan: #4ad6ff;
+      --accent-cyan-dim: rgba(74, 214, 255, 0.15);
+      --accent-green: #4ade80;
+      --accent-yellow: #fbbf24;
+      --accent-red: #f87171;
+      --accent-purple: #a78bfa;
+      --font-mono: 'SF Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+      --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Topbar ─────────────────────────────────────────── */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      height: 52px;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border-color);
+      flex-shrink: 0;
+    }
+    .topbar .brand {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      letter-spacing: -0.3px;
+    }
+    .topbar .subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* ── Layout ─────────────────────────────────────────── */
+    .stage {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      flex: 1;
+      min-height: 0;
+      height: calc(100vh - 52px);
+    }
+
+    /* ── Video Area ─────────────────────────────────────── */
+    .video-area {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      padding: 16px;
+    }
+    .video-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 960px;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+    }
+    #player-host {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    /* placeholder before player loads */
+    .video-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #1a2332;
+      color: var(--text-muted);
+      font-size: 14px;
+      font-family: var(--font-mono);
+      pointer-events: none;
+      z-index: 1;
+    }
+    .video-placeholder.hidden { display: none; }
+
+    /* ── Control Panel ────────────────────────────────────── */
+    .panel {
+      background: var(--bg-secondary);
+      border-left: 1px solid var(--border-color);
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .panel::-webkit-scrollbar { width: 5px; }
+    .panel::-webkit-scrollbar-track { background: var(--bg-secondary); }
+    .panel::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 3px; }
+
+    .section-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent-cyan);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .section-title::before {
+      content: '';
+      display: inline-block;
+      width: 3px;
+      height: 14px;
+      background: var(--accent-cyan);
+      border-radius: 2px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+    }
+
+    /* ── Source Config ─────────────────────────────────────── */
+    .form-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+    }
+    .form-row:last-child { margin-bottom: 0; }
+    .form-row label {
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    .form-row input,
+    .form-row select {
+      padding: 8px 10px;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-family: var(--font-mono);
+      outline: none;
+      transition: border-color 0.2s;
+      width: 100%;
+    }
+    .form-row input:focus,
+    .form-row select:focus { border-color: var(--accent-cyan); }
+    .form-row select option { background: var(--bg-tertiary); }
+
+    /* ── Buttons ──────────────────────────────────────────── */
+    .btn-group {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      flex: 1;
+      min-width: 80px;
+      padding: 9px 12px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      font-family: var(--font-sans);
+      cursor: pointer;
+      transition: all 0.18s;
+      text-align: center;
+    }
+    .btn:hover:not(:disabled) {
+      border-color: var(--accent-cyan);
+      color: var(--accent-cyan);
+      background: var(--accent-cyan-dim);
+    }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn.primary {
+      background: linear-gradient(135deg, var(--accent-cyan) 0%, #38bdf8 100%);
+      color: var(--bg-primary);
+      border-color: transparent;
+      box-shadow: 0 3px 12px rgba(74, 214, 255, 0.25);
+    }
+    .btn.primary:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 5px 18px rgba(74, 214, 255, 0.4);
+      color: var(--bg-primary);
+    }
+    .btn.danger { border-color: rgba(248,113,113,0.4); color: var(--accent-red); }
+    .btn.danger:hover:not(:disabled) { background: rgba(248,113,113,0.12); border-color: var(--accent-red); }
+    .btn.active { border-color: var(--accent-green); color: var(--accent-green); background: rgba(74,222,128,0.1); }
+    .btn.recording { animation: rec-blink 1s step-end infinite; border-color: var(--accent-red); color: var(--accent-red); }
+
+    @keyframes rec-blink {
+      50% { opacity: 0.4; }
+    }
+
+    /* ── Volume ───────────────────────────────────────────── */
+    .volume-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .volume-icon {
+      font-size: 16px;
+      cursor: pointer;
+      flex-shrink: 0;
+      user-select: none;
+    }
+    .volume-slider {
+      flex: 1;
+      -webkit-appearance: none;
+      height: 4px;
+      background: var(--bg-tertiary);
+      border-radius: 2px;
+      outline: none;
+      cursor: pointer;
+    }
+    .volume-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--accent-cyan);
+      cursor: pointer;
+      box-shadow: 0 0 6px rgba(74, 214, 255, 0.5);
+    }
+    .volume-val {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      min-width: 30px;
+      text-align: right;
+    }
+
+    /* ── Stats ────────────────────────────────────────────── */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .stat-item {
+      background: var(--bg-tertiary);
+      border-radius: var(--radius-md);
+      padding: 8px 10px;
+    }
+    .stat-label {
+      font-size: 9px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .stat-val {
+      font-size: 16px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: var(--text-primary);
+      margin-top: 2px;
+    }
+    .stat-val.accent { color: var(--accent-cyan); }
+    .stat-val.green { color: var(--accent-green); }
+    .stat-val.red { color: var(--accent-red); }
+
+    .kv {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      font-size: 11px;
+    }
+    .kv:last-child { border-bottom: none; }
+    .kv span { color: var(--text-secondary); }
+    .kv b { font-family: var(--font-mono); color: var(--text-primary); font-weight: 500; }
+    .kv b.ok { color: var(--accent-green); }
+    .kv b.err { color: var(--accent-red); }
+    .kv b.warn { color: var(--accent-yellow); }
+    .kv b.accent { color: var(--accent-cyan); }
+
+    /* ── Playback Time ───────────────────────────────────── */
+    .time-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .time-val {
+      font-size: 22px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: var(--accent-cyan);
+      flex: 1;
+    }
+    .time-label {
+      font-size: 9px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    /* ── Watermark Config ─────────────────────────────────── */
+    .wm-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .wm-row input {
+      flex: 1;
+      min-width: 60px;
+      padding: 7px 10px;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-family: var(--font-mono);
+      outline: none;
+    }
+    .wm-row input:focus { border-color: var(--accent-cyan); }
+
+    /* ── Keyboard Shortcuts ────────────────────────────────── */
+    .shortcuts {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+    }
+    .shortcut {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      background: var(--bg-tertiary);
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--text-primary);
+      min-width: 22px;
+      text-align: center;
+    }
+
+    /* ── Error Banner ──────────────────────────────────────── */
+    #error-banner {
+      position: fixed;
+      top: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(248,113,113,0.15);
+      border: 1px solid var(--accent-red);
+      border-radius: var(--radius-md);
+      padding: 10px 20px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--accent-red);
+      z-index: 9999;
+      display: none;
+      max-width: 500px;
+      text-align: center;
+    }
+    #error-banner.show { display: block; }
+
+    /* ── Responsive ────────────────────────────────────────── */
+    @media (max-width: 900px) {
+      .stage { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+      .panel { border-left: none; border-top: 1px solid var(--border-color); max-height: 55vh; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Error Banner -->
+<div id="error-banner"></div>
+
+<!-- Topbar -->
+<header class="topbar">
+  <span class="brand">▶ HQ Player · 单路完整功能演示</span>
+  <span class="subtitle" id="backend-badge">未连接</span>
+</header>
+
+<div class="stage">
+  <!-- ── Video ─────────────────────────────────────────── -->
+  <div class="video-area">
+    <div class="video-wrap">
+      <div id="player-host"></div>
+      <div class="video-placeholder" id="placeholder">
+        ▶ 点击「连接」启动播放
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Control Panel ─────────────────────────────────── -->
+  <aside class="panel">
+
+    <!-- ① 视频源 -->
+    <div class="card">
+      <div class="section-title">视频源</div>
+      <div class="form-row">
+        <label>协议</label>
+        <select id="sel-protocol">
+          <option value="ws-flv" selected>ws-flv (WebSocket FLV)</option>
+          <option value="http-flv">http-flv (Fetch FLV)</option>
+          <option value="webrtc">ZLM WebRTC</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>URL / SDP</label>
+        <input id="in-url" type="text" placeholder="wss://..." />
+      </div>
+      <div class="form-row" id="row-audio">
+        <label>音频</label>
+        <select id="sel-audio">
+          <option value="disabled" selected>关闭音频</option>
+          <option value="auto">自动识别（AAC / PCMA / PCMU）</option>
+        </select>
+      </div>
+      <div class="form-row" id="row-webrtc" style="display:none">
+        <label>优先编码</label>
+        <select id="sel-codec">
+          <option value="h264" selected>H.264</option>
+          <option value="h265">H.265 (回退 MSE)</option>
+        </select>
+      </div>
+      <div class="btn-group" style="margin-top:10px">
+        <button class="btn primary" id="btn-connect">▶ 连接</button>
+        <button class="btn" id="btn-disconnect">■ 断开</button>
+      </div>
+    </div>
+
+    <!-- ② 截图 / 录像 -->
+    <div class="card">
+      <div class="section-title">截图 / 录像</div>
+      <div class="btn-group">
+        <button class="btn" id="btn-screenshot" disabled>📷 截图</button>
+        <button class="btn" id="btn-record">⏺ 开始录像</button>
+      </div>
+      <div class="kv" style="margin-top:8px">
+        <span>录像时长</span>
+        <b id="rec-time">—</b>
+      </div>
+      <div class="kv">
+        <span>录像大小</span>
+        <b id="rec-size">—</b>
+      </div>
+    </div>
+
+    <!-- ③ 播放控制 -->
+    <div class="card">
+      <div class="section-title">播放控制</div>
+
+      <!-- 播放时间 -->
+      <div class="time-row">
+        <div>
+          <div class="time-label">回放时长</div>
+          <div class="time-val" id="play-time">00:00.000</div>
+        </div>
+        <div>
+          <div class="time-label">显示帧时间</div>
+          <div class="time-val" style="font-size:14px;color:var(--text-secondary)" id="playback-time">—</div>
+        </div>
+      </div>
+
+      <div class="kv"><span>rawFlvPtsMs</span><b id="raw-flv-pts">—</b></div>
+      <div class="kv"><span>displayTimeMs</span><b id="display-time">—</b></div>
+
+      <!-- 音量 -->
+      <div class="volume-row" style="margin-bottom:10px">
+        <span class="volume-icon" id="vol-icon" title="静音切换 (M)">🔈</span>
+        <input class="volume-slider" id="vol-slider" type="range" min="0" max="100" value="100" />
+        <span class="volume-val" id="vol-val">100%</span>
+      </div>
+
+      <!-- 基本按钮 -->
+      <div class="btn-group">
+        <button class="btn" id="btn-pause" disabled>⏸ 暂停</button>
+        <button class="btn" id="btn-resume" disabled>▶ 恢复</button>
+        <button class="btn" id="btn-fullscreen">⛶ 全屏</button>
+      </div>
+
+      <!-- 旋转 / 缩放 -->
+      <div class="btn-group" style="margin-top:8px">
+        <button class="btn" id="btn-rotate" disabled>↻ 旋转</button>
+        <button class="btn" id="btn-scale" disabled>🔍 缩放</button>
+        <button class="btn" id="btn-reset-transform" disabled>⟳ 重置</button>
+      </div>
+    </div>
+
+    <!-- ④ 水印配置 -->
+    <div class="card">
+      <div class="section-title">水印</div>
+      <div class="wm-row">
+        <input id="wm-text" type="text" placeholder="水印文字" value="CAM-01 大厅" />
+        <input id="wm-interval" type="number" placeholder="刷新ms" value="0" min="0" style="width:80px" />
+      </div>
+      <div class="btn-group">
+        <button class="btn" id="btn-watermark" disabled>💧 设置水印</button>
+        <button class="btn" id="btn-clear-wm" disabled>✕ 清除</button>
+      </div>
+    </div>
+
+    <!-- ⑤ 播放统计 -->
+    <div class="card">
+      <div class="section-title">播放统计</div>
+      <div class="stats-grid">
+        <div class="stat-item">
+          <div class="stat-label">解码后端</div>
+          <div class="stat-val accent" id="s-backend">—</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">FPS</div>
+          <div class="stat-val accent" id="s-fps">0.0</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">码率</div>
+          <div class="stat-val" id="s-bitrate">—</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-label">丢帧</div>
+          <div class="stat-val" id="s-dropped">0</div>
+        </div>
+      </div>
+      <div class="kv"><span>播放状态</span><b id="s-status">idle</b></div>
+      <div class="kv"><span>播放器状态</span><b id="s-health">—</b></div>
+      <div class="kv"><span>最近错误</span><b id="s-error" class="err">—</b></div>
+    </div>
+
+    <!-- ⑥ 键盘快捷键 -->
+    <div class="card">
+      <div class="section-title">键盘快捷键</div>
+      <div class="shortcuts">
+        <div class="shortcut"><kbd>Space</kbd> 播放/暂停</div>
+        <div class="shortcut"><kbd>M</kbd> 静音切换</div>
+        <div class="shortcut"><kbd>F</kbd> 全屏切换</div>
+        <div class="shortcut"><kbd>← →</kbd> 音量调整</div>
+        <div class="shortcut"><kbd>Esc</kbd> 退出全屏</div>
+        <div class="shortcut"><kbd>S</kbd> 截图</div>
+      </div>
+    </div>
+
+  </aside>
+</div>
+
+<script type="module">
+import { Player } from './src/main.ts';
+
+/* ── Default sources ──────────────────────────────────── */
+const DEFAULT_WS_URL = 'ws://172.168.80.238:80/rtp/34020000001320000112_34020000001320000210.live.flv?originTypeStr=rtp_push&videoCodec=H264';
+const DEFAULT_WEBRTC_SDP = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
+
+/* ── State ─────────────────────────────────────────────── */
+let player = null;
+let isPlaying = false;
+let isRecording = false;
+let recordingTimer = null;
+let recordingStartMs = 0;
+
+/* ── DOM refs ──────────────────────────────────────────── */
+const host = document.getElementById('player-host');
+const placeholder = document.getElementById('placeholder');
+const backendBadge = document.getElementById('backend-badge');
+
+const selProtocol = document.getElementById('sel-protocol');
+const inUrl = document.getElementById('in-url');
+const selAudio = document.getElementById('sel-audio');
+const rowWebrtc = document.getElementById('row-webrtc');
+const selCodec = document.getElementById('sel-codec');
+
+const btnConnect = document.getElementById('btn-connect');
+const btnDisconnect = document.getElementById('btn-disconnect');
+const btnScreenshot = document.getElementById('btn-screenshot');
+const btnRecord = document.getElementById('btn-record');
+const btnPause = document.getElementById('btn-pause');
+const btnResume = document.getElementById('btn-resume');
+const btnFullscreen = document.getElementById('btn-fullscreen');
+const btnRotate = document.getElementById('btn-rotate');
+const btnScale = document.getElementById('btn-scale');
+const btnResetTransform = document.getElementById('btn-reset-transform');
+const btnWatermark = document.getElementById('btn-watermark');
+const btnClearWm = document.getElementById('btn-clear-wm');
+
+const volSlider = document.getElementById('vol-slider');
+const volVal = document.getElementById('vol-val');
+const volIcon = document.getElementById('vol-icon');
+
+const playTime = document.getElementById('play-time');
+const playbackTime = document.getElementById('playback-time');
+const rawFlvPts = document.getElementById('raw-flv-pts');
+const displayTime = document.getElementById('display-time');
+const recTime = document.getElementById('rec-time');
+const recSize = document.getElementById('rec-size');
+
+const sBackend = document.getElementById('s-backend');
+const sFps = document.getElementById('s-fps');
+const sBitrate = document.getElementById('s-bitrate');
+const sDropped = document.getElementById('s-dropped');
+const sStatus = document.getElementById('s-status');
+const sHealth = document.getElementById('s-health');
+const sError = document.getElementById('s-error');
+const errorBanner = document.getElementById('error-banner');
+
+/* ── Protocol UI ───────────────────────────────────────── */
+function updateProtocolUi() {
+  const isWebRTC = selProtocol.value === 'webrtc';
+  rowWebrtc.style.display = isWebRTC ? 'block' : 'none';
+  document.getElementById('row-audio').style.display = isWebRTC ? 'none' : 'block';
+  if (isWebRTC) {
+    inUrl.placeholder = DEFAULT_WEBRTC_SDP;
+  } else {
+    inUrl.placeholder = DEFAULT_WS_URL;
+  }
+}
+selProtocol.addEventListener('change', updateProtocolUi);
+updateProtocolUi();
+
+/* ── Build source ──────────────────────────────────────── */
+function buildSource() {
+  if (selProtocol.value === 'webrtc') {
+    return {
+      protocol: 'webrtc',
+      url: inUrl.value.trim() || DEFAULT_WEBRTC_SDP,
+      signaling: 'zlm-sdk',
+      preferredCodec: selCodec.value,
+      receiveAudio: false,
+      autoReconnect: true,
+      maxReconnectAttempts: 5,
+      reconnectDelayMs: 2000,
+      firstFrameTimeoutMs: 8000,
+      fallback: { protocol: 'ws-flv', url: DEFAULT_WS_URL },
+    };
+  }
+  return {
+    protocol: selProtocol.value,
+    url: inUrl.value.trim() || DEFAULT_WS_URL,
+    receiveAudio: selAudio.value === 'auto',
+    autoReconnect: true,
+    maxReconnectAttempts: 5,
+    reconnectDelayMs: 2000,
+  };
+}
+
+/* ── Connect / Disconnect ──────────────────────────────── */
+function connect() {
+  if (player) {
+    player.destroy();
+    player = null;
+  }
+
+  const source = buildSource();
+  placeholder.classList.add('hidden');
+
+  player = new Player({
+    container: host,
+    source,
+    decoderBackend: selProtocol.value === 'webrtc' ? 'webrtc' : 'mse',
+    decoderMode: 'auto',
+    fitMode: 'contain',
+    isLive: true,
+    autoplay: true,
+    muted: false,
+    heartbeat: 2000,
+    timeout: 10_000,
+    debug: false,
+  });
+
+  isPlaying = false;
+  enableControls(false);
+
+  player.on('play', () => {
+    isPlaying = true;
+    enableControls(true);
+    backendBadge.textContent = selProtocol.value === 'webrtc' ? 'WebRTC' : 'MSE';
+    clearError();
+  });
+
+  player.on('state', (status) => {
+    sStatus.textContent = status;
+    sStatus.className = status === 'playing' ? 'ok'
+      : status === 'buffering' ? 'warn'
+      : status === 'error' || status === 'no-signal' ? 'err' : '';
+
+    if (status === 'playing') {
+      btnPause.disabled = false;
+      btnResume.disabled = true;
+    }
+    if (status === 'paused') {
+      btnPause.disabled = true;
+      btnResume.disabled = false;
+    }
+  });
+
+  player.on('stats', (stats) => {
+    if (stats.decoder) {
+      sBackend.textContent = stats.decoder.backend;
+      sFps.textContent = stats.decoder.fps?.toFixed(1) ?? '—';
+      sDropped.textContent = String(stats.decoder.dropped ?? 0);
+    }
+    if (stats.transport) {
+      const bps = stats.transport.bitrateBps;
+      if (bps != null && bps > 0) {
+        sBitrate.textContent = bps >= 1_000_000
+          ? `${(bps / 1_000_000).toFixed(2)} Mbps`
+          : `${(bps / 1_000).toFixed(0)} Kbps`;
+      }
+    }
+    sHealth.textContent = stats.health ?? '—';
+    if (stats.lastError) {
+      sError.textContent = stats.lastError.code ?? '—';
+    } else {
+      sError.textContent = '—';
+    }
+  });
+
+  player.on('timeUpdate', ({ currentTime, rawFlvPtsMs, displayTimeMs }) => {
+    playTime.textContent = currentTime != null ? fmtPts(currentTime) : '—';
+    playbackTime.textContent = displayTimeMs != null ? fmtPts(displayTimeMs / 1000) : '—';
+    rawFlvPts.textContent = rawFlvPtsMs != null ? `${rawFlvPtsMs} ms` : '—';
+    displayTime.textContent = displayTimeMs != null ? `${displayTimeMs} ms` : '—';
+  });
+  player.on('rawFlvPts', ({ rawFlvPtsMs }) => {
+    rawFlvPts.textContent = `${rawFlvPtsMs} ms`;
+  });
+
+  player.on('error', ({ code, message }) => {
+    showError(`${code}: ${message}`);
+    sError.textContent = code ?? '—';
+  });
+
+  player.on('volume', ({ volume, muted }) => {
+    volSlider.value = String(Math.round(volume * 100));
+    volVal.textContent = `${Math.round(volume * 100)}%`;
+    volIcon.textContent = muted ? '🔇' : (volume < 0.3 ? '🔉' : '🔈');
+  });
+
+  player.on('screenshot', ({ width, height, capturedAt }) => {
+    console.info('[demo] 截图成功:', width, 'x', height, new Date(capturedAt).toLocaleTimeString());
+  });
+
+  player.on('recordStart', () => {
+    isRecording = true;
+    recordingStartMs = performance.now();
+    btnRecord.textContent = '⏹ 停止录像';
+    btnRecord.classList.add('recording');
+    recTime.textContent = '0:00';
+    recSize.textContent = '0 KB';
+    recordingTimer = setInterval(() => {
+      const elapsed = (performance.now() - recordingStartMs) / 1000;
+      const mins = Math.floor(elapsed / 60);
+      const secs = Math.floor(elapsed % 60);
+      recTime.textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+    }, 1000);
+  });
+
+  player.on('recordStop', (result) => {
+    isRecording = false;
+    clearInterval(recordingTimer);
+    recordingTimer = null;
+    btnRecord.textContent = '⏺ 开始录像';
+    btnRecord.classList.remove('recording');
+    if (result) {
+      const mb = (result.bytesRecorded / 1024 / 1024).toFixed(2);
+      recSize.textContent = `${mb} MB`;
+    }
+  });
+
+  player.on('fullscreen', ({ fullscreen }) => {
+    btnFullscreen.textContent = fullscreen ? '⛶ 退出全屏' : '⛶ 全屏';
+    btnFullscreen.classList.toggle('active', fullscreen);
+  });
+
+  player.on('timeout', ({ code, message }) => {
+    showError(`[超时] ${code}: ${message}`);
+  });
+
+  player.on('destroy', () => {
+    isPlaying = false;
+    enableControls(false);
+    placeholder.classList.remove('hidden');
+    backendBadge.textContent = '未连接';
+    stopRecording();
+    player = null;
+  });
+}
+
+function disconnect() {
+  if (player) {
+    player.destroy();
+    player = null;
+  }
+  placeholder.classList.remove('hidden');
+  isPlaying = false;
+  enableControls(false);
+  backendBadge.textContent = '未连接';
+  stopRecording();
+  clearError();
+}
+
+function enableControls(enabled) {
+  btnScreenshot.disabled = !enabled;
+  btnPause.disabled = !enabled || false; // pause starts enabled only when playing
+  btnResume.disabled = !enabled;
+  btnFullscreen.disabled = !enabled;
+  btnRotate.disabled = !enabled;
+  btnScale.disabled = !enabled;
+  btnResetTransform.disabled = !enabled;
+  btnWatermark.disabled = !enabled;
+  btnClearWm.disabled = !enabled;
+}
+
+/* ── Helpers ────────────────────────────────────────────── */
+function fmtPts(ptsSec) {
+  const totalMs = Math.floor(ptsSec * 1000);
+  const h = Math.floor(totalMs / 3600_000);
+  const m = Math.floor((totalMs % 3600_000) / 60_000);
+  const s = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+  if (h > 0) return `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}.${String(ms).padStart(3,'0')}`;
+}
+
+function showError(msg) {
+  errorBanner.textContent = msg;
+  errorBanner.classList.add('show');
+}
+function clearError() {
+  errorBanner.classList.remove('show');
+}
+
+/* ── Recording ─────────────────────────────────────────── */
+function stopRecording() {
+  if (isRecording && player) {
+    player.stopRecord();
+  }
+  isRecording = false;
+  clearInterval(recordingTimer);
+  recordingTimer = null;
+  btnRecord.textContent = '⏺ 开始录像';
+  btnRecord.classList.remove('recording');
+  recTime.textContent = '—';
+  recSize.textContent = '—';
+}
+
+/* ── Button handlers ───────────────────────────────────── */
+btnConnect.addEventListener('click', connect);
+btnDisconnect.addEventListener('click', disconnect);
+
+btnScreenshot.addEventListener('click', async () => {
+  if (!player) return;
+  const result = await player.screenshot('hq-demo');
+  if (result) console.info('[demo] 截图已下载:', result.width, 'x', result.height);
+});
+
+btnRecord.addEventListener('click', () => {
+  if (!player) return;
+  if (isRecording) {
+    player.stopRecord();
+  } else {
+    player.startRecord('hq-demo');
+  }
+});
+
+btnPause.addEventListener('click', () => { player?.pause(); });
+btnResume.addEventListener('click', () => { player?.resume(); });
+
+btnFullscreen.addEventListener('click', () => {
+  if (!player) return;
+  if (player.isFullscreen()) {
+    player.quitFullscreen();
+  } else {
+    player.fullscreen();
+  }
+});
+
+let currentRotate = 0;
+btnRotate.addEventListener('click', () => {
+  if (!player) return;
+  currentRotate = (currentRotate + 90) % 360;
+  player.setRotate(currentRotate);
+});
+
+let currentScale = 1;
+btnScale.addEventListener('click', () => {
+  if (!player) return;
+  currentScale = currentScale >= 2 ? 1 : +(currentScale + 0.5).toFixed(1);
+  player.setScale(currentScale);
+});
+
+btnResetTransform.addEventListener('click', () => {
+  if (!player) return;
+  currentRotate = 0;
+  currentScale = 1;
+  player.setRotate(0);
+  player.setScale(1);
+});
+
+/* ── Watermark ─────────────────────────────────────────── */
+const wmText = document.getElementById('wm-text');
+const wmInterval = document.getElementById('wm-interval');
+
+btnWatermark.addEventListener('click', () => {
+  if (!player) return;
+  const interval = parseInt(wmInterval.value, 10) || 0;
+  const opts = {
+    text: wmText.value || undefined,
+    fontSize: 16,
+    color: '#4ad6ff',
+    alpha: 0.8,
+    posx: 0.02,
+    posy: 0.96,
+  };
+  if (interval > 0) {
+    opts.intervalMs = interval;
+    opts.textGenerator = () => `${wmText.value} · ${new Date().toLocaleTimeString()}`;
+  }
+  player.setWatermark(opts);
+});
+
+btnClearWm.addEventListener('click', () => {
+  player?.setWatermark(null);
+});
+
+/* ── Volume UI ──────────────────────────────────────────── */
+volSlider.addEventListener('input', () => {
+  const v = Number(volSlider.value) / 100;
+  player?.setVolume(v);
+});
+volIcon.addEventListener('click', () => {
+  if (!player) return;
+  player.toggleMute();
+});
+
+/* ── Keyboard shortcuts ─────────────────────────────────── */
+document.addEventListener('keydown', (e) => {
+  if (!player) return;
+  // ignore when typing in inputs
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    isPlaying ? player.pause() : player.resume();
+  } else if (e.code === 'KeyM') {
+    e.preventDefault();
+    player.toggleMute();
+  } else if (e.code === 'KeyF') {
+    e.preventDefault();
+    player.isFullscreen() ? player.quitFullscreen() : player.fullscreen();
+  } else if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    player.screenshot('hq-keyboard');
+  } else if (e.code === 'ArrowLeft') {
+    e.preventDefault();
+    player.setVolume(Math.max(0, player.getVolume() - 0.05));
+  } else if (e.code === 'ArrowRight') {
+    e.preventDefault();
+    player.setVolume(Math.min(1, player.getVolume() + 0.05));
+  }
+});
+
+/* ── Init ──────────────────────────────────────────────── */
+// MSE environment check
+if (typeof MediaSource === 'undefined') {
+  showError('当前浏览器不支持 MediaSource，WS-FLV/MSE 播放不可用');
+}
+</script>
+</body>
+</html>

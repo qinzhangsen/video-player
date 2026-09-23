@@ -64,6 +64,7 @@ class FLVDemuxer {
         this._onSeiArrived = null;
         this._onExternalAudioConfig = null;
         this._onExternalAudioData = null;
+        this._onVideoTimestamp = null;
 
         this._dataOffset = probeData.dataOffset;
         this._firstParse = true;
@@ -140,6 +141,7 @@ class FLVDemuxer {
         this._onSeiArrived = null;
         this._onExternalAudioConfig = null;
         this._onExternalAudioData = null;
+        this._onVideoTimestamp = null;
     }
 
     static probe(buffer) {
@@ -201,6 +203,10 @@ class FLVDemuxer {
 
     set onMetaDataArrived(callback) {
         this._onMetaDataArrived = callback;
+    }
+
+    set onVideoTimestamp(callback) {
+        this._onVideoTimestamp = callback;
     }
 
     get onScriptDataArrived() {
@@ -1220,6 +1226,27 @@ class FLVDemuxer {
 
         let isExHeader = (spec & 0b10000000) !== 0;
         let frameType = (spec & 0b01110000) >>> 4;
+
+        // Report the tag's original timeline before timestampBase or MP4 remuxing.
+        if (this._onVideoTimestamp) {
+            const body = new Uint8Array(arrayBuffer, dataOffset, dataSize);
+            let cts = null;
+            if (!isExHeader && ((spec & 0x0f) === 7 || (spec & 0x0f) === 12)) {
+                if (dataSize >= 5 && body[1] === 1) {
+                    cts = ((body[2] << 16) | (body[3] << 8) | body[4]) << 8 >> 8;
+                }
+            } else if (isExHeader && dataSize >= 5) {
+                const packetType = spec & 0x0f;
+                const fourcc = String.fromCharCode(...body.subarray(1, 5));
+                if (fourcc === 'hvc1' && packetType === 1 && dataSize >= 8) {
+                    cts = ((body[5] << 16) | (body[6] << 8) | body[7]) << 8 >> 8;
+                } else if ((fourcc === 'hvc1' && packetType === 3)
+                        || (fourcc === 'av01' && packetType === 1)) {
+                    cts = 0;
+                }
+            }
+            if (cts !== null) this._onVideoTimestamp((tagTimestamp >>> 0) + cts);
+        }
 
         if (!isExHeader) {
             let codecId = spec & 0b00001111;

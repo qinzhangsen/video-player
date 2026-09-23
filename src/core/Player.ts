@@ -26,12 +26,12 @@
  * - 水印通过内部简单实现提供,不依赖UI模块。
  *
  * 共享资源:
- * - 多个 Player 实例共享 TransportWorkerHub.instance() / DecoderWorkerHub.instance()。
+ * - 多个 Player 实例共享底层 Transport / Decoder Worker。
  * - MAX_SLOTS=64 (Transport) / 36 (Decoder):超过即报错,与监控墙保持一致。
  */
 
 import { MonitorSlot } from './MonitorSlot';
-import type { SourceOptions } from '@shared/protocol';
+import type { SourceOptions } from '../shared/protocol';
 import {
   resolveContainer,
   resolveDecoderBackend,
@@ -57,15 +57,14 @@ import {
   recordReset,
   type PlayerInternalsState,
 } from './PlayerInternals';
-import { PlayerContainer } from '@ui/PlayerContainer';
-import { PlayerScreenshot } from '@ui/PlayerScreenshot';
-import { PlayerRecorder } from '@ui/PlayerRecorder';
-import { TransportWorkerHub } from './TransportWorkerHub';
-import { slotIdJitterMs } from '@shared/jitter';
-import { ErrorCode } from '@shared/error-code';
-import type { SlotStats, SlotStatus } from '@shared/stats';
-import type { PipelineError } from '@shared/error-code';
-import { PlaybackClock } from '@shared/playback-time';
+import { PlayerContainer } from '../ui/PlayerContainer';
+import { PlayerScreenshot } from '../ui/PlayerScreenshot';
+import { PlayerRecorder } from '../ui/PlayerRecorder';
+import { slotIdJitterMs } from '../shared/jitter';
+import { ErrorCode } from '../shared/error-code';
+import type { SlotStats, SlotStatus } from '../shared/stats';
+import type { PipelineError } from '../shared/error-code';
+import { PlaybackClock } from '../shared/playback-time';
 
 type AnyListener = (data?: unknown) => void;
 
@@ -74,7 +73,7 @@ let playerInstanceCounter = 0;
 export class Player {
   readonly slotId: string;
   readonly container: PlayerContainer;
-  slot: MonitorSlot;
+  private slot: MonitorSlot;
   private readonly listeners = new Map<PlayerEventName, Set<AnyListener>>();
   private readonly state: PlayerInternalsState;
   private readonly options: ResolvedPlayerCoreOptions;
@@ -90,6 +89,7 @@ export class Player {
 
   private destroyed = false;
   private playbackClock = new PlaybackClock();
+  private rawFlvPtsMs: number | null = null;
 
   constructor(opts: PlayerOptions) {
     if (!opts || !opts.container) {
@@ -99,7 +99,6 @@ export class Player {
     const root = resolveContainer(opts.container, zIndex);
     const container = new PlayerContainer({
       root,
-      zIndex,
     });
     const decoderBackend = resolveDecoderBackend(opts);
     const containerHost = root;
@@ -149,7 +148,6 @@ export class Player {
     }
 
     const resolvedCoreOptions: ResolvedPlayerCoreOptions = {
-      container: root,
       width: opts.width ?? root.clientWidth ?? 640,
       height: opts.height ?? root.clientHeight ?? 360,
       fitMode: opts.fitMode ?? 'contain',
@@ -158,23 +156,13 @@ export class Player {
       useVideoRender,
       isLive: opts.isLive ?? true,
       videoBuffer: opts.videoBuffer ?? 0.2,
-      heartbeat: opts.heartbeat ?? 2000,
-      timeout: opts.timeout ?? 5000,
-      showBandwidth: opts.showBandwidth ?? false,
-      rotate: opts.rotate ?? 0,
-      scale: opts.scale ?? 1,
-      loadingText: opts.isLive ?? true ? '加载中' : 'Loading…',
-      muted,
-      volume,
       audioMode: opts.audioMode ?? 'auto',
       debug: Boolean(opts.debug),
-      zIndex,
       decoder: opts.decoder,
       source: typeof opts.source === 'string' ? { protocol: 'ws-flv', url: opts.source } : opts.source,
     };
     this.options = resolvedCoreOptions;
 
-    const transportHub = TransportWorkerHub.instance();
     let source: SourceOptions;
     if (resolvedCoreOptions.source) {
       source = resolvedCoreOptions.source;
@@ -194,9 +182,7 @@ export class Player {
       decoderMode: resolvedCoreOptions.decoderMode,
       useVideoRender,
       fitMode: resolvedCoreOptions.fitMode,
-      autoStart: false, // 由 Player.play() 显式控制
       decoderAssets: opts.decoder,
-      transportHub,
       videoBuffer: resolvedCoreOptions.videoBuffer,
       isLive: resolvedCoreOptions.isLive,
       muted,
@@ -257,12 +243,13 @@ export class Player {
       source = url;
     }
     if (!source.protocol) source.protocol = 'ws-flv';
-    if (!source.autoReconnect) source.autoReconnect = true;
+    source.autoReconnect ??= true;
     if (source.maxReconnectAttempts === undefined) source.maxReconnectAttempts = 5;
     if (source.reconnectDelayMs === undefined) source.reconnectDelayMs = 2000;
     if (source.receiveAudio === undefined) source.receiveAudio = false;
     this.state.source = source;
     this.playbackClock = new PlaybackClock(source.playback);
+    this.rawFlvPtsMs = null;
     this.playStarted = true;
     try {
       if (this.slot.getSource().protocol !== source.protocol) {
@@ -356,12 +343,11 @@ export class Player {
       PlayerRecorder.start(
         target,
         this.state.record,
-        () => { /* 录像进度回调，字节数在内部累计 */ },
       );
     } catch (err) {
       // 即使降级到默认 mime,MediaRecorder 仍可能抛错;回退 try。
       try {
-        PlayerRecorder.start(target, this.state.record, () => {});
+        PlayerRecorder.start(target, this.state.record);
       } catch (err2) {
         this.emitError(ErrorCode.PROTOCOL_UNSUPPORTED, `record start failed: ${(err2 as Error)?.message ?? err}`);
         recordReset(this.state);
@@ -563,7 +549,7 @@ export class Player {
 
   /** Returns the current PTS, relative position, and optional recording time. */
   getPlaybackTime(): PlayerTimeUpdatePayload {
-    return this.playbackClock.snapshot(this.state.lastStats.status);
+    return this.playbackClock.snapshot(this.state.lastStats.status, this.rawFlvPtsMs);
   }
 
   // ----------------------------------------------------------------------
@@ -571,6 +557,10 @@ export class Player {
   // ----------------------------------------------------------------------
 
   private mountListeners(): void {
+    this.slot.on('rawFlvPts', (pts) => {
+      this.rawFlvPtsMs = pts;
+      this.emit('rawFlvPts', { rawFlvPtsMs: pts });
+    });
     // slot.on('status') 把生命周期作为 state 事件对外分发,与 jessibuca 'state' 一致。
     this.slot.on('status', (status: SlotStatus) => {
       this.handleStatus(status);
@@ -578,9 +568,6 @@ export class Player {
     // slot.on('stats') 镜像 stats(加入 currentSource)
     this.slot.on('stats', (stats) => {
       this.state.lastStats = { ...stats };
-      if (this.options.showBandwidth) {
-        this.container.setBandwidth(formatBandwidth(stats));
-      }
       this.emit('stats', this.toPlayerStats(stats));
     });
     // 将 slot.on('error') 转发为 emit('error')。
@@ -623,7 +610,6 @@ export class Player {
   private handleStatus(status: SlotStatus): void {
     this.state.lastStats.status = status;
     this.emit('state', status);
-    this.emit('status', status);
   }
 
   private handleRecordHandle(): PlayerRecordHandle {
@@ -684,9 +670,7 @@ export class Player {
       decoderMode: this.options.decoderMode,
       useVideoRender: this.options.useVideoRender,
       fitMode: this.options.fitMode,
-      autoStart: false,
       decoderAssets: this.options.decoder,
-      transportHub: TransportWorkerHub.instance(),
       videoBuffer: this.options.videoBuffer,
       isLive: this.options.isLive,
       muted: this.state.muted,
@@ -752,7 +736,6 @@ export class Player {
   private installFullscreenListener(): void {
     this.fullscreenUnsub = this.container.onFullscreenChange(() => {
       const flag = this.container.isFullscreen();
-      this.state.fullscreen = flag;
       this.container.setFullscreen(flag);
       this.emit('fullscreen', { fullscreen: flag });
     });
@@ -784,21 +767,6 @@ export class Player {
 // ----------------------------------------------------------------------
 // 工具函数
 // ----------------------------------------------------------------------
-
-function formatBandwidth(stats: SlotStats): string | null {
-  const parts: string[] = [];
-  const fps = stats.decoder?.fps;
-  if (typeof fps === 'number' && Number.isFinite(fps)) {
-    parts.push(`FPS ${fps.toFixed(1)}`);
-  }
-  const bitrate = stats.transport?.bitrateBps;
-  if (typeof bitrate === 'number' && Number.isFinite(bitrate) && bitrate > 0) {
-    const unit = bitrate >= 1_000_000 ? 'Mbps' : 'Kbps';
-    const value = bitrate >= 1_000_000 ? bitrate / 1_000_000 : bitrate / 1_000;
-    parts.push(`${value.toFixed(1)} ${unit}`);
-  }
-  return parts.length > 0 ? parts.join(' · ') : null;
-}
 
 function detectSource(url: string): SourceOptions {
   const lower = url.toLowerCase();

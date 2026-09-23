@@ -62,6 +62,7 @@ class Transmuxer {
             ctl.on(TransmuxingEvents.EXTERNAL_AUDIO_CONFIG, this._onExternalAudioConfig.bind(this));
             ctl.on(TransmuxingEvents.EXTERNAL_AUDIO_DATA, this._onExternalAudioData.bind(this));
             ctl.on(TransmuxingEvents.EXTERNAL_AUDIO_RESET, this._onExternalAudioReset.bind(this));
+            ctl.on(TransmuxingEvents.RAW_FLV_VIDEO_PTS, this._onRawFlvVideoPts.bind(this));
             ctl.on(TransmuxingEvents.METADATA_ARRIVED, this._onMetaDataArrived.bind(this));
             ctl.on(TransmuxingEvents.SCRIPTDATA_ARRIVED, this._onScriptDataArrived.bind(this));
             ctl.on(TransmuxingEvents.TIMED_ID3_METADATA_ARRIVED, this._onTimedID3MetadataArrived.bind(this));
@@ -194,6 +195,10 @@ class Transmuxer {
         });
     }
 
+    _onRawFlvVideoPts(pts) {
+        this._emitter.emit(TransmuxingEvents.RAW_FLV_VIDEO_PTS, pts);
+    }
+
     _onMetaDataArrived(metadata) {
         Promise.resolve().then(() => {
             this._emitter.emit(TransmuxingEvents.METADATA_ARRIVED, metadata);
@@ -316,6 +321,7 @@ class Transmuxer {
                 break;
             case TransmuxingEvents.EXTERNAL_AUDIO_CONFIG:
             case TransmuxingEvents.EXTERNAL_AUDIO_DATA:
+            case TransmuxingEvents.RAW_FLV_VIDEO_PTS:
                 this._emitter.emit(message.msg, data);
                 break;
             case TransmuxingEvents.EXTERNAL_AUDIO_RESET:

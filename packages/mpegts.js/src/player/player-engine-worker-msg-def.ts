@@ -72,7 +72,8 @@ export type WorkerMessagePacketPlayerEventExtraData = WorkerMessagePacketPlayerE
         | PlayerEvents.PES_PRIVATE_DATA_ARRIVED
         | PlayerEvents.EXTERNAL_AUDIO_CONFIG
         | PlayerEvents.EXTERNAL_AUDIO_DATA
-        | PlayerEvents.EXTERNAL_AUDIO_RESET,
+        | PlayerEvents.EXTERNAL_AUDIO_RESET
+        | PlayerEvents.RAW_FLV_VIDEO_PTS,
     extraData: any,
 };
 

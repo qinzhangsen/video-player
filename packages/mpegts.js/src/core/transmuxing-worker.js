@@ -57,6 +57,7 @@ let TransmuxingWorker = function (self) {
                 controller.on(TransmuxingEvents.EXTERNAL_AUDIO_CONFIG, onExternalAudioConfig.bind(this));
                 controller.on(TransmuxingEvents.EXTERNAL_AUDIO_DATA, onExternalAudioData.bind(this));
                 controller.on(TransmuxingEvents.EXTERNAL_AUDIO_RESET, onExternalAudioReset.bind(this));
+                controller.on(TransmuxingEvents.RAW_FLV_VIDEO_PTS, onRawFlvVideoPts.bind(this));
                 controller.on(TransmuxingEvents.METADATA_ARRIVED, onMetaDataArrived.bind(this));
                 controller.on(TransmuxingEvents.SCRIPTDATA_ARRIVED, onScriptDataArrived.bind(this));
                 controller.on(TransmuxingEvents.TIMED_ID3_METADATA_ARRIVED, onTimedID3MetadataArrived.bind(this));
@@ -167,6 +168,10 @@ let TransmuxingWorker = function (self) {
 
     function onExternalAudioReset() {
         self.postMessage({msg: TransmuxingEvents.EXTERNAL_AUDIO_RESET});
+    }
+
+    function onRawFlvVideoPts(pts) {
+        self.postMessage({msg: TransmuxingEvents.RAW_FLV_VIDEO_PTS, data: pts});
     }
 
     function onMetaDataArrived(metadata) {

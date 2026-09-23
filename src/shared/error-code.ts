@@ -20,10 +20,6 @@ export const ErrorCode = {
   // ---------- WS-FLV / mpegts.js 错误 ----------
   WS_FLV_CONNECT_FAILED: 'WS_FLV_CONNECT_FAILED',
   WS_FLV_NETWORK_TIMEOUT: 'WS_FLV_NETWORK_TIMEOUT',
-  WS_FLV_HTTP_403: 'WS_FLV_HTTP_403',
-  WS_FLV_HTTP_404: 'WS_FLV_HTTP_404',
-  WS_FLV_HTTP_4XX: 'WS_FLV_HTTP_4XX',
-  WS_FLV_HTTP_5XX: 'WS_FLV_HTTP_5XX',
   WS_FLV_HANDSHAKE_FAILED: 'WS_FLV_HANDSHAKE_FAILED',
   WS_FLV_DECODE_ERROR: 'WS_FLV_DECODE_ERROR',
   WS_FLV_EOF_UNEXPECTED: 'WS_FLV_EOF_UNEXPECTED',
@@ -75,9 +71,6 @@ export interface PipelineError {
 export function classifyError(code: ErrorCode): ErrorSeverity {
   switch (code) {
     // 认证/授权失败：不重试，直接提示操作员。
-    case ErrorCode.WS_FLV_HTTP_403:
-    case ErrorCode.WS_FLV_HTTP_404:
-    case ErrorCode.WS_FLV_HTTP_4XX:
     case ErrorCode.WEBRTC_SIGNALING_AUTH_FAILED:
       return 'fatal';
     // 资源耗尽：停止并通知操作员。

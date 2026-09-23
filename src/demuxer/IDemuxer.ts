@@ -10,8 +10,6 @@ export interface DemuxerEvents {
 }
 
 export interface IDemuxer {
-  readonly type: 'flv' | 'ts' | 'fmp4' | 'rtp';
-
   /** 输入传输层的原始字节，可能只包含不完整的帧。 */
   feed(bytes: Uint8Array): void;
   reset(): void;

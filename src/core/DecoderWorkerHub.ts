@@ -42,21 +42,6 @@ export class DecoderWorkerHub {
     return DecoderWorkerHub.shared;
   }
 
-  dispose(): void {
-    this.worker.terminate();
-    this.handlers.clear();
-  }
-
-  /** 是否已实例化底层 Worker（用于验证共享池：无论多少路都应只有一个）。 */
-  static isInstantiated(): boolean {
-    return DecoderWorkerHub.shared !== null;
-  }
-
-  /** 当前注册的 slot 数量。 */
-  get slotCount(): number {
-    return this.handlers.size;
-  }
-
   register(slotId: string, handlers: DecoderWorkerHandlers): void {
     if (this.handlers.has(slotId)) {
       throw new Error(`DecoderWorkerHub: duplicate slotId '${slotId}'`);
@@ -113,7 +98,7 @@ export class DecoderWorkerHub {
         });
         break;
       case 'stats':
-        handlers.onStats?.({ fps: msg.fps, dropped: msg.dropped, decodeLatencyMs: msg.decodeLatencyMs });
+        handlers.onStats?.({ fps: msg.fps, dropped: msg.dropped });
         break;
       case 'error':
         handlers.onError?.({ code: msg.code, fatal: msg.fatal, message: msg.message });

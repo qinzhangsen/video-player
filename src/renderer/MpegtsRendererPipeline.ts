@@ -62,6 +62,7 @@ interface ExternalAudioEvents {
   EXTERNAL_AUDIO_CONFIG: string;
   EXTERNAL_AUDIO_DATA: string;
   EXTERNAL_AUDIO_RESET: string;
+  RAW_FLV_VIDEO_PTS: string;
 }
 
 /** 稳定的槽位标识；连接看门狗用它计算带抖动的重试延迟。 */
@@ -113,10 +114,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private stats: RenderPipelineStats = {
     backend: 'mse',
-    rendered: false,
     fps: 0,
     dropped: 0,
-    bufferAheadSec: 0,
   };
 
   // mpegts.js 没有原生 fps,但 STATISTICS_INFO 里有 decodedFrames / droppedFrames;
@@ -127,10 +126,12 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private readonly handleVideoWaiting = (): void => {
     if (this.hybridAudio) this.audio.suspendMediaClock();
+    this.setState('buffering');
   };
 
   private readonly handleVideoPlaying = (): void => {
     if (this.hybridAudio) this.publishVideoClock(this.video?.currentTime ?? 0, 0, performance.now(), true);
+    this.setState('playing');
   };
 
   constructor(opts: MpegtsRendererPipelineOptions = {}) {
@@ -293,11 +294,12 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     player.on(events.EXTERNAL_AUDIO_RESET, () => {
       this.resetExternalAudio(audioGeneration);
     });
+    player.on(events.RAW_FLV_VIDEO_PTS, (pts: number) => {
+      if (Number.isFinite(pts)) this.emit('rawFlvPts', pts);
+    });
     player.on(mpegts.Events.MEDIA_INFO, (mediaInfo: unknown) => {
-      this.stats.rendered = true;
       this.emit('configured', { backend: this.backend });
-      this.emit('playing', undefined);
-      this.setState('playing');
+      this.setState('buffering');
       // 顺手把 codec 信息打到日志,排查 H.265 不出图时方便定位
       const mi = mediaInfo as { mimeType?: string; duration?: number } | undefined;
       if (mi?.mimeType) {
@@ -389,7 +391,6 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     if (this.hybridAudio && this.video) {
       this.publishVideoClock(this.video.currentTime, 0, performance.now(), true);
     }
-    this.setState('playing');
   }
 
   // ---------- 输入（自管理管线为空操作） ----------
@@ -423,8 +424,6 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   getStats(): RenderPipelineStats {
-    // 估算 fps + 累计 drop
-    this.stats.bufferAheadSec = this.computeBufferAhead();
     return { ...this.stats };
   }
 
@@ -433,20 +432,6 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   private applyObjectFit(): void {
     if (!this.video) return;
     this.video.style.objectFit = this.fitMode === 'stretch' ? 'fill' : 'contain';
-  }
-
-  private computeBufferAhead(): number {
-    if (!this.video) return 0;
-    const v = this.video;
-    const buf = v.buffered;
-    const ct = v.currentTime;
-    let maxAhead = 0;
-    for (let i = 0; i < buf.length; i++) {
-      const s = buf.start(i);
-      const e = buf.end(i);
-      if (ct >= s && ct <= e) maxAhead = Math.max(maxAhead, e - ct);
-    }
-    return maxAhead;
   }
 
   private applyStats(s: unknown): void {
@@ -472,16 +457,11 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     }
   }
 
-  /**
-   * 发出权威状态事件。通过新的 `state` 和旧版 `buffering` / `playing` 通道分发，
-   * 以保持现有 UI 正常工作。
-   */
+  /** 发出权威状态事件。 */
   private setState(next: RenderStatus, error?: import('../shared/error-code').PipelineError): void {
     if (this.state === next && !error) return;
     this.state = next;
     this.emit('state', { status: next, error });
-    if (next === 'buffering') this.emit('buffering', undefined);
-    if (next === 'playing') this.emit('playing', undefined);
   }
 
   private emitFatal(code: ErrorCode, message: string, detail?: unknown): void {
@@ -510,7 +490,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   /**
    * 发生致命错误后由调用方驱动恢复；同时启动看门狗，
-   * 避免外围 hqVideoPlayer 决定重试时卡死的播放器永远停留在 `error`。
+   * 避免外围 Player 决定重试时卡死的播放器永远停留在 `error`。
    */
   private scheduleFirstFrameWatch(): void {
     this.clearWatchdog();

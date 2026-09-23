@@ -4,23 +4,23 @@
  * 职责:
  * - 在传入的 root 上挂一个"舞台"层（stage），将 video/canvas 元素插入其中。
  * - 提供 requestFullscreen/quitFullscreen():代理浏览器全屏 API。
- * - 销毁:卸载所有 DOM 节点、停止 ResizeObserver、解绑全屏监听。
+ * - 销毁:卸载所有 DOM 节点、解绑全屏监听。
  */
 
 export interface PlayerContainerOptions {
   root: HTMLElement;
-  zIndex: number;
 }
 
 export class PlayerContainer {
   readonly root: HTMLElement;
   readonly stage: HTMLDivElement;
 
-  private resizeObserver: ResizeObserver | null = null;
   private fullscreenListeners: Set<() => void> = new Set();
   private fullscreenChangeHandler: (() => void) | null = null;
   private videoElement: HTMLVideoElement | null = null;
   private canvasElement: HTMLCanvasElement | null = null;
+  private rotate = 0;
+  private scale = 1;
   private disposed = false;
 
   constructor(opts: PlayerContainerOptions) {
@@ -31,7 +31,6 @@ export class PlayerContainer {
     this.stage.className = 'hq-player__stage';
     this.root.appendChild(this.stage);
 
-    this.installResizeObserver();
     this.installFullscreenListeners();
   }
 
@@ -44,6 +43,7 @@ export class PlayerContainer {
       this.videoElement.remove();
     }
     this.videoElement = v;
+    this.applyTransform();
     return prev;
   }
 
@@ -55,6 +55,7 @@ export class PlayerContainer {
       this.canvasElement.remove();
     }
     this.canvasElement = c;
+    this.applyTransform();
     return prev;
   }
 
@@ -62,20 +63,15 @@ export class PlayerContainer {
   getCanvasElement(): HTMLCanvasElement | null { return this.canvasElement; }
 
   setRotate(deg: number): void {
+    this.rotate = deg;
     this.root.dataset['rotate'] = String(deg);
+    this.applyTransform();
   }
 
   setScale(scale: number): void {
+    this.scale = scale;
     this.root.dataset['scale'] = String(scale);
-    const target = this.videoElement ?? this.canvasElement;
-    if (target) {
-      target.style.transform = `scale(${scale})`;
-    }
-  }
-
-  setBandwidth(_text: string | null): void {
-    // 带宽显示:如果需要可以在stage上方叠加显示
-    // 暂时保留简单实现
+    this.applyTransform();
   }
 
   setFullscreen(flag: boolean): void {
@@ -121,10 +117,6 @@ export class PlayerContainer {
     if (this.disposed) return;
     this.disposed = true;
     const ownsRoot = this.root.dataset['hqPlayerOwned'] === '1';
-    if (this.resizeObserver) {
-      this.resizeObserver.disconnect();
-      this.resizeObserver = null;
-    }
     this.fullscreenListeners.clear();
     if (this.fullscreenChangeHandler) {
       document.removeEventListener('fullscreenchange', this.fullscreenChangeHandler);
@@ -146,19 +138,15 @@ export class PlayerContainer {
     }
   }
 
-  private installResizeObserver(): void {
-    if (typeof ResizeObserver === 'undefined') return;
-    this.resizeObserver = new ResizeObserver(() => {
-      // Stage 总是 100%,由 CSS 控制。这里不用做任何事情,只在 video/canvas
-      // 需要重新触发 slot.resize() 时通知调用方。
-    });
-    this.resizeObserver.observe(this.root);
-  }
-
   private installFullscreenListeners(): void {
     const onChange = () => this.fullscreenListeners.forEach((cb) => cb());
     this.fullscreenChangeHandler = onChange;
     document.addEventListener('fullscreenchange', onChange);
     document.addEventListener('webkitfullscreenchange', onChange as EventListener);
+  }
+
+  private applyTransform(): void {
+    const target = this.videoElement ?? this.canvasElement;
+    if (target) target.style.transform = `rotate(${this.rotate}deg) scale(${this.scale})`;
   }
 }

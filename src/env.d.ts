@@ -16,10 +16,6 @@ declare global {
     prototype: MediaStreamTrackGenerator;
     new (init: MediaStreamTrackGeneratorInit): MediaStreamTrackGenerator;
   };
-
-  interface Window {
-    hqVideoPlayer: typeof import('./core/hqVideoPlayer').hqVideoPlayer;
-  }
 }
 
 declare module '/decoder.js' {

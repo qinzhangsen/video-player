@@ -3,7 +3,7 @@
  *
  * 主题:用 0.3.0 的实例化 Player API 同时跑 32 路。
  * - 每个 grid cell 持有独立的 Player 实例(Player.slotId = s-<index>);
- * - 每个 Player 内部创建一个 <video> + 控制条 + 浮层;
+ * - 每个 Player 内部创建一个 <video> 或 <canvas> 渲染目标;
  * - Player → MonitorSlot → RenderPipeline 的链路不变,但 host 现在由 Player 管理 DOM 而非 <video> 节点;
  * - 共享 TransportWorkerHub / DecoderWorkerHub 实例保持不变(N 个 Player 共享 1 个 transport.worker
  *   + 1 个 decoder.worker,资源开销不会爆炸)。
@@ -16,9 +16,8 @@
  *   - 暂停/恢复:遍历 players map 调 pause/resume
  */
 
-import type { SourceOptions } from '@shared/protocol';
-import { Player } from '@core/Player';
-import type { SourceProtocol } from '@shared/protocol';
+import type { SourceOptions, SourceProtocol } from './shared/protocol';
+import { Player } from './core/Player';
 
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
@@ -1119,9 +1118,8 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     isLive: false,
     autoplay: true,
     muted: true,
-    rotate: Number(rotateSelect.value) as 0 | 90 | 180 | 270, // != 0 时控制条出现旋转按钮
-    scale: Number(scaleSelect.value),                          // != 1 时控制条出现缩放按钮
-    // watermark 配置后控制条出现水印/清空两个按钮
+    rotate: Number(rotateSelect.value) as 0 | 90 | 180 | 270,
+    scale: Number(scaleSelect.value),
     watermark: { text: 'HQ-Demo', alpha: 0.35, color: '#4ad6ff', fontSize: 18 },
     heartbeat: 2000,
     timeout: 20 * 1000,
@@ -1511,7 +1509,13 @@ function buildSinglePanel() {
       <div class="single-title">播放时间</div>
       <div class="single-time" id="s-pts">00:00.000</div>
       <div class="single-kv">
-        <span>回放时间</span><b id="s-playback">—</b>
+        <span>显示帧时间</span><b id="s-playback">—</b>
+      </div>
+      <div class="single-kv">
+        <span>rawFlvPtsMs</span><b id="s-raw-flv-pts">—</b>
+      </div>
+      <div class="single-kv">
+        <span>displayTimeMs</span><b id="s-display-time">—</b>
       </div>
     </div>
 
@@ -1629,6 +1633,8 @@ function wireSinglePlayer() {
   const sVolIcon = document.getElementById('s-vol-icon') as HTMLElement;
   const sPts = document.getElementById('s-pts') as HTMLElement;
   const sPlayback = document.getElementById('s-playback') as HTMLElement;
+  const sRawFlvPts = document.getElementById('s-raw-flv-pts') as HTMLElement;
+  const sDisplayTime = document.getElementById('s-display-time') as HTMLElement;
   const sRecTime = document.getElementById('s-rec-time') as HTMLElement;
   const sRecSize = document.getElementById('s-rec-size') as HTMLElement;
   const sBe = document.getElementById('s-be') as HTMLElement;
@@ -1700,7 +1706,6 @@ function wireSinglePlayer() {
       muted: false,
       heartbeat: 2000,
       timeout: 10_000,
-      showBandwidth: true,
     });
     sIsPlaying = false;
     enableSingleControls(false);
@@ -1732,9 +1737,15 @@ function wireSinglePlayer() {
       }
       sErr.textContent = stats.lastError?.code ?? '—';
     });
-    singlePlayer.on('timeUpdate', ({ currentTime, pts }) => {
-      sPts.textContent = fmtPts(pts);
-      sPlayback.textContent = fmtPts(currentTime);
+    singlePlayer.on('timeUpdate', ({ currentTime, rawFlvPtsMs, displayTimeMs }) => {
+      sPts.textContent = fmtPts(currentTime);
+      sPlayback.textContent = fmtPts(displayTimeMs == null ? null : displayTimeMs / 1000);
+      sRawFlvPts.textContent = rawFlvPtsMs == null ? '—' : `${rawFlvPtsMs} ms`;
+      sDisplayTime.textContent = displayTimeMs == null ? '—' : `${displayTimeMs} ms`;
+      console.log(currentTime, rawFlvPtsMs, displayTimeMs)
+    });
+    singlePlayer.on('rawFlvPts', ({ rawFlvPtsMs }) => {
+      sRawFlvPts.textContent = `${rawFlvPtsMs} ms`;
     });
     singlePlayer.on('error', ({ code, message }) => {
       sErr.textContent = `${code}`;
@@ -1890,12 +1901,12 @@ function wireSinglePlayer() {
   document.addEventListener('keydown', (e) => {
     if (!singlePlayer) return;
     if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
-    if (e.code === 'Space') { e.preventDefault(); sIsPlaying ? singlePlayer.pause() : singlePlayer.resume(); }
-    else if (e.code === 'KeyM') { e.preventDefault(); singlePlayer.toggleMute(); }
-    else if (e.code === 'KeyF') { e.preventDefault(); singlePlayer.isFullscreen() ? singlePlayer.quitFullscreen() : singlePlayer.fullscreen(); }
-    else if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); singlePlayer.screenshot('hq-keyboard'); }
-    else if (e.code === 'ArrowLeft') { e.preventDefault(); singlePlayer.setVolume(Math.max(0, singlePlayer.getVolume() - 0.05)); }
-    else if (e.code === 'ArrowRight') { e.preventDefault(); singlePlayer.setVolume(Math.min(1, singlePlayer.getVolume() + 0.05)); }
+    if (e.code === 'Space') { e.preventDefault(); if (sIsPlaying) void singlePlayer.pause(); else void singlePlayer.resume(); }
+    else if (e.code === 'KeyM') { e.preventDefault(); void singlePlayer.toggleMute(); }
+    else if (e.code === 'KeyF') { e.preventDefault(); if (singlePlayer.isFullscreen()) void singlePlayer.quitFullscreen(); else void singlePlayer.fullscreen(); }
+    else if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); void singlePlayer.screenshot('hq-keyboard'); }
+    else if (e.code === 'ArrowLeft') { e.preventDefault(); void singlePlayer.setVolume(Math.max(0, singlePlayer.getVolume() - 0.05)); }
+    else if (e.code === 'ArrowRight') { e.preventDefault(); void singlePlayer.setVolume(Math.min(1, singlePlayer.getVolume() + 0.05)); }
   });
 }
 

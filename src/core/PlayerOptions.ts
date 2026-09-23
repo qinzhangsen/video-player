@@ -2,7 +2,7 @@
  * PlayerOptions:实例化 Player 的全部可配置字段。
  *
  * 设计目标:与 jessibuca 兼容的主字段(useMSE / useWCS / wcsUseVideoRender / isLive /
- * videoBuffer / heartbeat / timeout / showBandwidth / rotate / debug)加上本包扩展字段
+ * videoBuffer / heartbeat / timeout / rotate / debug)加上本包扩展字段
  * (decoderMode、muted、volume、audioMode、watermark 等)。
  *
  * 字段说明:
@@ -88,9 +88,6 @@ export interface PlayerOptions {
   heartbeat?: number;
   /** 心跳超时(ms);超时后切换为 no-signal。默认 5000。 */
   timeout?: number;
-  /** 顶部叠加一段小字显示带宽/fps;默认 false(避免覆盖 jessibuca 默认 UI)。 */
-  showBandwidth?: boolean;
-
   // ---------- 旋转 / 缩放 ----------
   /** 视频旋转角度(0/90/180/270);默认 0。 */
   rotate?: number;
@@ -121,7 +118,6 @@ export interface PlayerOptions {
  * 这个对象可以直接喂给 MonitorSlot。
  */
 export interface ResolvedPlayerCoreOptions {
-  container: HTMLElement;
   width: number;
   height: number;
   fitMode: VideoFitMode;
@@ -130,17 +126,8 @@ export interface ResolvedPlayerCoreOptions {
   useVideoRender: boolean;
   isLive: boolean;
   videoBuffer: number;
-  heartbeat: number;
-  timeout: number;
-  showBandwidth: boolean;
-  rotate: number;
-  scale: number;
-  loadingText: string;
-  muted: boolean;
-  volume: number;
   audioMode: AudioMode;
   debug: boolean;
-  zIndex: number;
   decoder?: NonNullable<PlayerOptions['decoder']>;
   source?: SourceOptions;
 }

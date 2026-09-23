@@ -1,7 +1,6 @@
 // 传输层统一接口，屏蔽 WebSocket、HTTP 等来源的差异。
-import type { TransportStats } from '@shared/stats';
-import type { SourceProtocol } from '@shared/protocol';
-import type { ErrorCode } from '@shared/error-code';
+import type { TransportStats } from '../shared/stats';
+import type { ErrorCode } from '../shared/error-code';
 
 /**
  * 传输层使用的最小事件发射器接口。
@@ -31,8 +30,6 @@ export interface ITransportEvents {
 }
 
 export interface ITransport {
-  readonly type: SourceProtocol;
-  readonly latencyHint: 'ultra-low' | 'low' | 'normal';
   readonly url: string;
   /** 稳定的槽位标识；用于计算确定性的重连抖动。 */
   readonly slotId: string;
@@ -42,7 +39,6 @@ export interface ITransport {
 
   on<E extends keyof ITransportEvents>(event: E, listener: Listener<ITransportEvents[E]>): () => void;
 
-  getStats(): TransportStats;
 }
 
 export class TypedEmitter<TEvents> {

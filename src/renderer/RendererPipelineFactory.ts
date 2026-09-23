@@ -8,15 +8,12 @@
  *
  * 当前实现:
  * - mse → MpegtsRendererPipeline(基于 mpegts.js,自管传输 + MSE)。
- *   原生自研的 MseRendererPipeline + fmp4.ts 保留为内部备选,不再走 'mse' 默认路径。
- *   如果将来需要回退,可以再加一个 'mse-custom' backend。
  * - wasm-ffmpeg → WasmRendererPipeline(canvas + WASM 解码 + WebGL 渲染)
  * - webcodecs-hw/sw → WebCodecsRendererPipeline(canvas + WebCodecs + WebGL 渲染)
  */
 
 import type { DecoderAssetOptions } from '../shared/protocol';
 import type { DecoderMode } from '../decoder/IDecoder';
-import type { VideoConfig } from '../shared/media';
 import mpegts from 'mpegts.js';
 import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
 import { WasmRendererPipeline } from './WasmRendererPipeline';
@@ -58,7 +55,7 @@ export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipelin
   return createByBackend(opts.backend, opts);
 }
 
-export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
+function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
   const slotId = opts.slotId;
   const assets = opts.assets ?? {};
   const audio = opts.audio ?? new AudioEngine();
@@ -94,7 +91,7 @@ export function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelin
 /**
  * 自动选择后端:仅依据当前环境,不需要 codec config(配置会在 feedVideoConfig 时到达)。
  */
-export function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
+function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
   if (opts.source?.protocol === 'webrtc') {
     return new WebRtcRendererPipeline({
       slotId: opts.slotId,
@@ -136,17 +133,4 @@ function canMpegtsRun(): boolean {
   } catch {
     return false;
   }
-}
-
-/**
- * 用于上层在拿到 VideoConfig 后做更精细的探测(可选):
- * MSE 是否能直接吃这个 codec?(走 mpegts.js 路径时由它自己判断)
- */
-export function isCodecSupportedByMSE(config: VideoConfig): boolean {
-  if (typeof MediaSource === 'undefined') return false;
-  const codec = config.codec;
-  if (!codec.startsWith('avc1') && !codec.startsWith('hvc1') && !codec.startsWith('hev1')) {
-    return false;
-  }
-  return MediaSource.isTypeSupported(`video/mp4; codecs="${codec}"`);
 }

@@ -5,6 +5,10 @@ export type PlaybackTimeInput = number | string;
 export interface PlaybackTimeSnapshot {
   /** Latest rendered video PTS in milliseconds. */
   pts: number | null;
+  /** Latest FLV video packet PTS received from the stream, in milliseconds; may lead the displayed frame. */
+  rawFlvPtsMs: number | null;
+  /** Media timeline time of the currently displayed frame, in milliseconds. */
+  displayTimeMs: number | null;
   /** Position relative to the first rendered video frame, in seconds. */
   currentTime: number | null;
   /** Position relative to the first rendered video frame, in milliseconds. */
@@ -74,7 +78,7 @@ export class PlaybackClock {
     this.lastPtsMs = ptsMs;
   }
 
-  snapshot(state: SlotStatus): PlaybackTimeSnapshot {
+  snapshot(state: SlotStatus, rawFlvPtsMs: number | null = null): PlaybackTimeSnapshot {
     const currentTimeMs = this.firstPtsMs === null || this.lastPtsMs === null
       ? null
       : Math.max(0, this.lastPtsMs - this.firstPtsMs);
@@ -86,6 +90,8 @@ export class PlaybackClock {
       : null;
     return {
       pts: this.lastPtsMs,
+      rawFlvPtsMs,
+      displayTimeMs: this.lastPtsMs,
       currentTime: currentTimeMs === null ? null : currentTimeMs / 1000,
       currentTimeMs,
       recordingTimeMs,

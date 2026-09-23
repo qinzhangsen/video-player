@@ -13,20 +13,10 @@
     "isolatedModules": true,
     "noEmit": true,
     "composite": true,
-    "skipLibCheck": true,
-    "baseUrl": ".",
-    "paths": {
-      "@core/*": ["src/core/*"],
-      "@transport/*": ["src/transport/*"],
-      "@demuxer/*": ["src/demuxer/*"],
-      "@decoder/*": ["src/decoder/*"],
-      "@codec/*": ["src/codec/*"],
-      "@shared/*": ["src/shared/*"]
-    }
+    "skipLibCheck": true
   },
   "include": [
     "src/workers/**/*",
-    "src/core/wall-types.ts",
     "src/transport/**/*",
     "src/demuxer/**/*",
     "src/decoder/**/*",

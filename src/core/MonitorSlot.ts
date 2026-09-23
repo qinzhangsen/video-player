@@ -19,11 +19,10 @@ import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shar
 import type { SlotStats } from '../shared/stats';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
 import type { VideoFitMode } from './wall-types';
-import type { TransportWorkerHub } from './TransportWorkerHub';
 
-export type SlotStatus = SlotStats['status'];
+type SlotStatus = SlotStats['status'];
 
-export interface SlotOptions {
+interface SlotOptions {
   slotId: string;
   /** 为向后兼容保留的现有 canvas 目标。 */
   canvas?: HTMLCanvasElement;
@@ -44,9 +43,7 @@ export interface SlotOptions {
   videoBuffer?: number;
   /** 是否为直播流。 */
   isLive?: boolean;
-  autoStart?: boolean;
   decoderAssets?: DecoderAssetOptions;
-  transportHub?: TransportWorkerHub;
   /** 播放器初始音频状态；MSE/WebRTC 原生音轨与 WASM PCM 共用此出口。 */
   muted?: boolean;
   volume?: number;
@@ -59,8 +56,7 @@ interface SlotEvents {
   status: SlotStatus;
   stats: SlotStats;
   error: Error;
-  videoConfig: VideoConfig;
-  frame: { frame: VideoFrame; pts: number; duration: number };
+  rawFlvPts: number;
 }
 
 /**
@@ -83,7 +79,6 @@ export class MonitorSlot {
   private source: SourceOptions;
   private decoderBackend: RenderBackend | 'auto';
   private status: SlotStatus = 'idle';
-  private readonly autoStart: boolean;
   private readonly decoderAssets?: DecoderAssetOptions;
   private started = false;
 
@@ -106,7 +101,6 @@ export class MonitorSlot {
     this.video = opts.video ?? null;
     this.source = opts.source;
     this.decoderBackend = opts.decoderBackend ?? 'auto';
-    this.autoStart = opts.autoStart ?? true;
     this.decoderAssets = opts.decoderAssets;
     this.audio = new AudioEngine({
       muted: opts.muted,
@@ -158,7 +152,9 @@ export class MonitorSlot {
     if (!selfManaged) {
       this.transport = new TransportWorkerClient(this.slotId, {
         onOpen: () => this.setStatus('connecting'),
-        onClose: () => this.setStatus('error'),
+        onClose: () => {
+          if (this.started) this.setStatus('error');
+        },
         onVideoConfig: (config) => this.onVideoConfig(config),
         onVideoPacket: (packet) => this.onVideoPacket(packet),
         onAudioConfig: (config) => this.onAudioConfig(config),
@@ -168,7 +164,7 @@ export class MonitorSlot {
           this.emit('stats', this.stats);
         },
         onError: (err) => this.emit('error', err),
-      }, opts.transportHub);
+      });
     } else {
       // 用一个 stub 占位,start/pause/destroy 时跳过即可。
       this.transport = null;
@@ -181,18 +177,17 @@ export class MonitorSlot {
         hwAccelerated: backend === 'webcodecs-hw',
         fps: this.stats.decoder?.fps ?? 0,
         dropped: this.stats.decoder?.dropped ?? 0,
-        decodeLatencyMs: this.stats.decoder?.decodeLatencyMs ?? 0,
-        queueDepth: this.stats.decoder?.queueDepth ?? 0,
       };
       this.emit('stats', this.stats);
     });
     this.pipeline.on('frame', ({ pts }) => {
       this.stats.lastFramePts = pts;
       this.stats.lastFrameAt = performance.now();
-      if (this.status === 'no-signal' || this.status === 'frozen') {
+      if (this.status !== 'playing') {
         this.setStatus('playing');
       }
     });
+    this.pipeline.on('rawFlvPts', (pts) => this.emit('rawFlvPts', pts));
     this.pipeline.on('state', ({ status, error }) => {
       // 权威状态机由管线维护，槽位只负责反映状态。
       this.setStatus(status, error);
@@ -213,7 +208,6 @@ export class MonitorSlot {
       this.emit('error', new Error(`[${code}] ${err.message}`));
       this.emit('stats', this.stats);
     });
-    if (this.autoStart) this.start();
   }
 
   // ---------- 公开 API ----------
@@ -254,23 +248,24 @@ export class MonitorSlot {
   pause(): void {
     if (this.transport) {
       this.transport.close();
+      this.started = false;
     } else if (this.pipeline.pause) {
       this.pipeline.pause();
     } else if (this.pipeline.unload) {
       this.pipeline.unload();
+      this.started = false;
     }
     this.setStatus('paused');
   }
 
   resume(): void {
-    if (this.pipeline.resume) {
-      void this.pipeline.resume();
-      if (this.status !== 'error' && this.status !== 'frozen') {
-        this.setStatus('playing');
-      }
+    if (!this.started) {
+      this.start();
       return;
     }
-    this.start();
+    if (this.pipeline.resume) {
+      void this.pipeline.resume();
+    }
   }
 
   destroy(): void {
@@ -296,7 +291,7 @@ export class MonitorSlot {
   }
 
   getStats(): SlotStats {
-    // 合并管线的运行时统计(MSE fps / dropped / bufferAheadSec)
+    // 合并管线的运行时 fps / dropped 统计。
     const ps = this.pipeline.getStats();
     if (this.stats.decoder) {
       this.stats.decoder.fps = ps.fps;
@@ -306,7 +301,6 @@ export class MonitorSlot {
   }
 
   getSource(): SourceOptions { return { ...this.source }; }
-  getDecoderBackend(): RenderBackend | 'auto' { return this.decoderBackend; }
   getPipeline(): RenderPipeline { return this.pipeline; }
 
   // ---------- 内部实现 ----------
@@ -347,11 +341,11 @@ export class MonitorSlot {
   }
 
   private onVideoConfig(config: VideoConfig): void {
-    this.emit('videoConfig', config);
     this.pipeline.feedVideoConfig(config);
   }
 
   private onVideoPacket(packet: VideoPacket): void {
+    this.emit('rawFlvPts', packet.pts);
     this.pipeline.feedVideoPacket(packet);
   }
 

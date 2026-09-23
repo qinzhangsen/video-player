@@ -7,8 +7,6 @@ import { ErrorCode } from '../../shared/error-code';
 import { slotIdJitterMs } from '../../shared/jitter';
 
 export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implements ITransport {
-  readonly type = 'ws-flv' as const;
-  readonly latencyHint = 'ultra-low' as const;
 
   // WebSocket 使用 arraybuffer 接收，避免 Blob 转换带来的额外延迟和内存拷贝。
   readonly url: string;
@@ -23,7 +21,6 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
     bytesReceived: 0,
     packetsReceived: 0,
     reconnectCount: 0,
-    currentRttMs: 0,
     bitrateBps: 0,
   };
 
@@ -123,10 +120,6 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
       this.ws = null;
     }
     this.removeAllListeners();
-  }
-
-  getStats(): TransportStats {
-    return { ...this.stats };
   }
 
   private onBytes(bytes: Uint8Array): void {

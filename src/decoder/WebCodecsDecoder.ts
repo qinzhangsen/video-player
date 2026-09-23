@@ -1,8 +1,8 @@
 import { DecoderEmitter } from './IDecoder';
 import type { IDecoder, DecoderBackend } from './IDecoder';
 import { chooseBackend } from './DecoderProbe';
-import type { VideoConfig, VideoPacket } from '@shared/media';
-import type { DecoderStats } from '@shared/stats';
+import type { VideoConfig, VideoPacket } from '../shared/media';
+import type { DecoderStats } from '../shared/stats';
 
 /**
  * WebCodecs VideoDecoder 封装，支持自动软硬件选择、
@@ -19,7 +19,6 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
   // 统计信息
   private framesDecoded = 0;
   private framesDropped = 0;
-  private decodeLatencyMsAvg = 0;
   private fpsStartTime = 0;
   private fpsCount = 0;
   private lastStatsAt = 0;
@@ -28,17 +27,11 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
     hwAccelerated: false,
     fps: 0,
     dropped: 0,
-    decodeLatencyMs: 0,
-    queueDepth: 0,
   };
 
   /** 对外暴露的后端（configure 后可用）。 */
   get backend(): DecoderBackend {
     return this.currentBackend;
-  }
-
-  get hwAccelerated(): boolean {
-    return this.hwAcceleratedFlag;
   }
 
   async configure(config: VideoConfig): Promise<void> {
@@ -136,7 +129,6 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
         data: packet.data,
       });
       this.decoder.decode(chunk);
-      this.updateQueueDepth();
     } catch (e) {
       this.framesDropped++;
       this.onError({
@@ -172,10 +164,6 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
     this.waitingForKeyFrame = true;
   }
 
-  getStats(): DecoderStats {
-    return { ...this.stats };
-  }
-
   // ---------- 内部实现 ----------
   private onFrame(frame: VideoFrame): void {
     this.framesDecoded++;
@@ -187,20 +175,13 @@ export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
       const fps = elapsed > 0 ? this.fpsCount / elapsed : 0;
       this.stats.fps = fps;
       this.stats.dropped = this.framesDropped;
-      this.stats.decodeLatencyMs = this.decodeLatencyMsAvg;
-      this.updateQueueDepth();
       this.emit('stats', { ...this.stats });
       this.lastStatsAt = now;
       this.fpsStartTime = now;
       this.fpsCount = 0;
-      this.decodeLatencyMsAvg = 0;
     }
     this.emit('frame', frame);
     // 渲染完成后由调用方负责调用 frame.close()。
-  }
-
-  private updateQueueDepth(): void {
-    if (this.decoder) this.stats.queueDepth = this.decoder.decodeQueueSize;
   }
 
   private onError(e: DOMException | Error): void {

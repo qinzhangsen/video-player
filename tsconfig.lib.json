@@ -21,19 +21,7 @@
     "emitDeclarationOnly": true,
     "declarationDir": "dist/types",
     "composite": false,
-    "types": ["vite/client", "dom-webcodecs"],
-    "baseUrl": ".",
-    "paths": {
-      "@core/*": ["src/core/*"],
-      "@transport/*": ["src/transport/*"],
-      "@demuxer/*": ["src/demuxer/*"],
-      "@decoder/*": ["src/decoder/*"],
-      "@renderer/*": ["src/renderer/*"],
-      "@codec/*": ["src/codec/*"],
-      "@shared/*": ["src/shared/*"],
-      "@ui/*": ["src/ui/*"],
-      "@workers/*": ["src/workers/*"]
-    }
+    "types": ["vite/client", "dom-webcodecs"]
   },
   "include": ["src/index.ts", "src/core/**/*", "src/ui/**/*", "src/renderer/**/*", "src/decoder/IDecoder.ts", "src/shared/**/*", "src/env.d.ts"],
   "exclude": ["node_modules", "dist"]

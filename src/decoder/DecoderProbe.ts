@@ -6,7 +6,7 @@ import type { DecoderBackend } from './IDecoder';
  * 针对软硬件后端和不同 codec 字符串探测 VideoDecoder.isConfigSupported。
  * 供 DecoderManager 选择合适的后端。
  */
-export async function probeConfigSupport(config: VideoConfig): Promise<{
+async function probeConfigSupport(config: VideoConfig): Promise<{
   hw: boolean;
   sw: boolean;
 }> {

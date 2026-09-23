@@ -4,6 +4,16 @@ All notable changes to `hq-video-player` are documented in this file. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Removed
+
+- Removed the deprecated `hqVideoPlayer` static compatibility API and its
+  global player registry. Instantiate and manage `Player` objects directly.
+- Removed unused wall-layout types, no-op options, duplicate events, stale
+  telemetry fields and unsupported protocol declarations.
+- Removed the nonexistent `style.css` package export and related documentation.
+
 ## [0.3.0] — 2026-09-10
 
 ### Added — instance-based `Player` API
@@ -16,45 +26,23 @@ class. Existing `hqVideoPlayer` static API stays alive as a compat shim.
   screenshot / startRecord / stopRecord / mute / unmute / setVolume /
   setRotate / setScale / setWatermark / clearWatermark` surface.
 - **`PlayerOptions` / `PlayerEvents` / `PlayerEventsMap` types**
-  (`src/core/PlayerOptions.ts` / `PlayerEvents.ts`) — jessibuca-compatible
-  config (`useMSE / useWCS / useWebGPU / wcsUseVideoRender / isLive /
-  videoBuffer / heartbeat / timeout / showBandwidth / rotate / loadingText /
-  debug / decoder / keyboard / controls / watermark …`) plus package
-  extensions (`fitMode / volume / muted / autoplay / showLogo / logoUrl /
-  errorFormatter / controlAutoHideDelayMs / hasAudio …`).
+  (`src/core/PlayerOptions.ts` / `PlayerEvents.ts`) — instance configuration
+  and typed lifecycle events.
 - **`PlayerInternals`** (`src/core/PlayerInternals.ts`) — per-instance state:
-  current source, volume / muted / rotate / scale, record chunks, watermark,
-  heartbeat (frozen detection).
-- **UI suite** (`src/ui/`):
-  - `PlayerContainer` — auto-manages DOM (`<video>` / `<canvas>` / overlays /
-    control bar / watermark layer), wraps root with `class="hq-player"`,
-    handles ResizeObserver + fullscreen API + i18n.
-  - `PlayerControlBar` — play / pause / mute / volume / screenshot / record /
-    fullscreen buttons with hover auto-hide; optional rotate / scale /
-    watermark / clearWatermark / destroy buttons.
-  - `PlayerOverlays` — loading (`loadingText` + spinner), buffering
-    (transparent spinner), error (`ErrorCode` + message + 重连按钮),
-    no-signal overlays;互斥显示。
+  current source, volume / muted / rotate / scale, record chunks and heartbeat.
+- **UI helpers** (`src/ui/`):
+  - `PlayerContainer` — manages `<video>` / `<canvas>` DOM and fullscreen.
   - `PlayerScreenshot` — `<video>`/`<canvas>` 抽帧 → `Blob` → 自动下载。
   - `PlayerRecorder` — `MediaRecorder` over `video.captureStream()` 或
     `canvas.captureStream()`;优先 mp4,降级 webm。
-  - `PlayerWatermark` — 文本 / 图片水印浮层,支持 `posx / posy / fontSize /
-    color / alpha / intervalMs / textGenerator`。
-  - `icons/player-svg.ts` — 全部 SVG 图标内联,无 CDN 依赖。
-  - `i18n/player.ts` — zh-CN / en 双语文案;按 `navigator.language` 自动
-    选择。
-  - `styles/player.css` — 暗色皮肤、控制条布局、hover 显示、加载动画、error
-    重连按钮、水印层。打包进 `dist/style.css`。
-- **事件系统** — `player.on('play' | 'pause' | 'state' | 'status' | 'error' |
+- **事件系统** — `player.on('play' | 'pause' | 'state' | 'error' |
   'stats' | 'fullscreen' | 'volume' | 'screenshot' | 'recordStart' |
-  'recordProgress' | 'recordStop' | 'watermark' | 'rotate' | 'scale' |
+  'recordStop' | 'rotate' | 'scale' |
   'timeout' | 'destroy', listener)`;事件 payload 全部带 `ErrorCode`,与
   MonitorSlot 的 `lastError` 共用。
-- **键盘快捷键** (`keyboard: true` 默认) — `space`(播放/暂停)、`m`(静音切换)、
+- **键盘快捷键** — `space`(播放/暂停)、`m`(静音切换)、
   `f`(全屏切换)、`← / →`(音量 -5% / +5%)、`Esc`(退全屏)。绑定在容器
   上,不会抢全局。
-- **`useWebGPU` 兼容字段** — jessibuca 命名,本包当前不区分 GPU/非 GPU
-  探测,留作扩展位。
 
 ### Added — multi-instance correctness
 
@@ -63,8 +51,8 @@ class. Existing `hqVideoPlayer` static API stays alive as a compat shim.
   `MAX_SLOTS=64`,DecoderHub `MAX_SLOTS=36`;超限在 Player 构造时抛错。
 - **Player.slotId** —— 形如 `hq-player-<seq>-<jitter-base36>`,确定性
   FNV-1a 哈希,32 路同时重连错峰。
-- **`Player.destroy()` 必须显式调用** —— 由 Player 管理的 ResizeObserver、
-  心跳定时器、keyboard listener、video/canvas 节点都需要 `destroy()`
+- **`Player.destroy()` 必须显式调用** —— 由 Player 管理的心跳定时器、
+  keyboard listener、video/canvas 节点都需要 `destroy()`
   才被回收。源码注释里也提了"忘记调用会出现内存泄漏"。
 
 ### Changed
@@ -76,10 +64,6 @@ class. Existing `hqVideoPlayer` static API stays alive as a compat shim.
     clear / setFitMode / configure / getSlot / getSlotIds / slotCount`
     仍然工作,但内部为每个绑定创建一个独立的 Player,旧 API 标记
     `@deprecated`,将于 0.4.0 移除。
-- `package.json` `description`/`keywords` 不变;`exports`/`main`/`module`
-  不变;CSS 出口现在承载 Player 全部 UI 样式。
-- CSS 打包体增长约 +9.8 KB(原 `wall.css` 9.4 KB → 新 player.css + wall.css
-  9.84 KB,vite 自动合并)。
 
 ### Unchanged (intentional non-frozen surfaces)
 

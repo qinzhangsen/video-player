@@ -228,6 +228,9 @@ class PlayerEngineMainThread implements PlayerEngine {
         this._transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_RESET, () => {
             this._emitter.emit(PlayerEvents.EXTERNAL_AUDIO_RESET);
         });
+        this._transmuxer.on(TransmuxingEvents.RAW_FLV_VIDEO_PTS, (pts: number) => {
+            this._emitter.emit(PlayerEvents.RAW_FLV_VIDEO_PTS, pts);
+        });
         this._transmuxer.on(TransmuxingEvents.STATISTICS_INFO, (statInfo: any) => {
             this._statistics_info = this._fillStatisticsInfo(statInfo);
             this._emitter.emit(PlayerEvents.STATISTICS_INFO, Object.assign({}, statInfo));

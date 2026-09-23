@@ -40,10 +40,6 @@ export class TransportWorkerClient {
     this.hub.send({ type: 'init', slotId: this.slotId, opts });
   }
 
-  reset(): void {
-    this.hub.send({ type: 'reset', slotId: this.slotId });
-  }
-
   close(): void {
     this.hub.send({ type: 'close', slotId: this.slotId });
   }

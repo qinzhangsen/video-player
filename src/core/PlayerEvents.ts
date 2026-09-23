@@ -1,8 +1,7 @@
 /**
  * PlayerEvents:Player 对外暴露的事件集合。
  *
- * - 事件名沿用 jessibuca 的 camelCase 风格(play / pause / fullscreen / volume / stats 等),
- *   与现有 MonitorSlot 的 camelCase 小写事件(`status` / `stats` / `error`)一起对外分发。
+ * - 事件名沿用 jessibuca 的 camelCase 风格(play / pause / fullscreen / volume / stats 等)。
  * - player.on('error', cb) 回调签名是 `(err: PlayerErrorPayload, code: ErrorCode) => void`,
  *   第二个参数保持向后兼容并允许基于 ErrorCode 分支。
  */
@@ -69,12 +68,6 @@ export interface PlayerRotatePayload { rotate: number; }
 /** scale 切换 payload。 */
 export interface PlayerScalePayload { scale: number; }
 
-/** watermark 操作 payload。 */
-export interface PlayerWatermarkPayload {
-  /** 当前生效的水印配置(clear 时为 null)。 */
-  watermark: import('./PlayerOptions').PlayerWatermarkOptions | null;
-}
-
 /** stats 事件:除了继承 SlotStats,加一个 Player 级别的 currentSource。 */
 export interface PlayerStatsPayload extends SlotStats {
   currentSource: SourceOptions | null;
@@ -87,10 +80,10 @@ export interface PlayerEventsMap {
   play: void;
   /** 生命周期:调用 pause 或传输关闭 */
   pause: void;
-  /** 一帧被成功绘制(后端 fps 基础上叠加一次;高频事件,默认不监听) */
-  frame: { pts: number };
   /** 当前已呈现视频帧的 PTS 和相对/绝对回放时间。 */
   timeUpdate: PlayerTimeUpdatePayload;
+  /** 每个收到的 FLV 视频包的原始 PTS（毫秒）；不保证与当前显示帧同步。 */
+  rawFlvPts: { rawFlvPtsMs: number };
   /** 错误:错误码 + 结构化负载 */
   error: PlayerErrorPayload;
   /** Stats 变更(1~2 Hz) */
@@ -101,22 +94,16 @@ export interface PlayerEventsMap {
   volume: PlayerVolumePayload;
   /** 录像开始 */
   recordStart: PlayerRecordHandle;
-  /** 录像中段进度(可选) */
-  recordProgress: PlayerRecordHandle;
   /** 录像停止并产出 Blob */
   recordStop: PlayerRecordResult;
   /** 截图完成 */
   screenshot: PlayerScreenshotResult;
-  /** watermark 被设置或清除 */
-  watermark: PlayerWatermarkPayload;
   /** 旋转角度变更 */
   rotate: PlayerRotatePayload;
   /** 缩放变更 */
   scale: PlayerScalePayload;
   /** 状态字符串切换(对齐 MonitorSlot 的 status 事件;字段名沿用 jessibuca 的 'state')*/
   state: import('../shared/stats').SlotStatus;
-  /** 与 state 类似,但 payload 与 MonitorSlot.stats 镜像一致,便于老用户用 on('stats') */
-  status: import('../shared/stats').SlotStatus;
   /** 心跳超时:屏幕冻结或无信号 */
   timeout: { code: ErrorCode; message: string };
   /** 销毁(不可恢复) */

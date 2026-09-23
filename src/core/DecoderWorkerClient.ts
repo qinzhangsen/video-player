@@ -16,7 +16,7 @@ export interface DecoderWorkerHandlers {
   onConfigured?: (backend: DecoderBackend) => void;
   onFrame?: (frame: VideoFrame, pts: number, dur: number) => void;
   onAudio?: (frame: PcmAudioFrame) => void;
-  onStats?: (info: { fps: number; dropped: number; decodeLatencyMs: number }) => void;
+  onStats?: (info: { fps: number; dropped: number }) => void;
   onError?: (err: { code: string; fatal: boolean; message: string }) => void;
 }
 

@@ -33,14 +33,10 @@ export type RenderStatus = SlotStatus;
 
 export interface RenderPipelineStats {
   backend: RenderBackend;
-  /** 当前目标元素是否已经绘制过至少一帧 */
-  rendered: boolean;
   /** 解码后端专有 fps(wasm/webcodecs);MSE 通过 video.getVideoPlaybackQuality() 估算 */
   fps: number;
   /** 因背压/编码切换/丢帧累计 */
   dropped: number;
-  /** MSE 专属:SourceBuffer 中缓冲区相对 currentTime 的时长(秒) */
-  bufferAheadSec: number;
 }
 
 /**
@@ -56,15 +52,13 @@ export interface PipelineErrorPayload {
 
 export interface RenderPipelineEvents {
   configured: { backend: RenderBackend };
-  /** 自管理传输的管线选择了兼容性更低的兜底后端。 */
-  fallback: { from: RenderBackend; to: RenderBackend; code: ErrorCode; message: string };
+  /** Latest FLV video packet PTS at demux time; not synchronized to the displayed frame. */
+  rawFlvPts: number;
   /** 已呈现视频帧；pts/duration 统一使用毫秒。 */
   frame: { pts: number; duration: number };
-  buffering: void;
-  playing: void;
   /**
    * 状态机的权威事件。监听方（UI、监控面板）应订阅此事件，
-   * 不要从 `buffering` / `playing` 推断状态转换。
+   * 不要从媒体元素事件推断状态转换。
    * 当转换由结构化错误触发时会设置 `error` 字段。
    */
   state: { status: RenderStatus; error?: PipelineError };

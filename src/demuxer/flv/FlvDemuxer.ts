@@ -91,7 +91,6 @@ export interface FlvDemuxerOptions {
 }
 
 export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {
-  readonly type = 'flv' as const;
 
   private state: InternalState = {
     pending: new Uint8Array(new ArrayBuffer(0)),

@@ -8,9 +8,7 @@ export type SourceProtocol =
   | 'ws-h264'
   | 'ws-h265'
   | 'http-flv'
-  | 'hls'
-  | 'webrtc'
-  | 'webtransport';
+  | 'webrtc';
 
 export interface SourceOptions {
   protocol: SourceProtocol;
@@ -22,8 +20,6 @@ export interface SourceOptions {
     /** Unix milliseconds, Unix seconds, or an ISO date string. */
     endTime?: number | string;
   };
-  /** 可选：WebRTC 信令使用的房间 ID。 */
-  roomId?: string;
   /** WebRTC 的 ICE 服务器。使用结构化类型以保持本模块不依赖 DOM 库。 */
   iceServers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
   /** 关闭时自动重连。 */

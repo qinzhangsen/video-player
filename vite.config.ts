@@ -13,15 +13,6 @@ export default defineConfig({
     alias: {
       // 直接把 workspace fork 源码纳入主包，避免先生成独立 mpegts.js 产物。
       'mpegts.js': workspaceMpegtsEntry,
-      '@core': path.resolve(__dirname, 'src/core'),
-      '@transport': path.resolve(__dirname, 'src/transport'),
-      '@demuxer': path.resolve(__dirname, 'src/demuxer'),
-      '@decoder': path.resolve(__dirname, 'src/decoder'),
-      '@renderer': path.resolve(__dirname, 'src/renderer'),
-      '@codec': path.resolve(__dirname, 'src/codec'),
-      '@shared': path.resolve(__dirname, 'src/shared'),
-      '@ui': path.resolve(__dirname, 'src/ui'),
-      '@workers': path.resolve(__dirname, 'src/workers'),
     },
   },
   optimizeDeps: {

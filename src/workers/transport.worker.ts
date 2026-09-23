@@ -35,10 +35,6 @@ self.onmessage = async (e: MessageEvent<TransportWorkerInbound>) => {
         await init(msg.slotId, msg.opts);
         break;
       }
-      case 'reset': {
-        destroySlot(msg.slotId, 'reset');
-        break;
-      }
       case 'close': {
         destroySlot(msg.slotId, 'client-close');
         break;

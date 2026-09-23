@@ -36,21 +36,6 @@ export class TransportWorkerHub {
     return TransportWorkerHub.shared;
   }
 
-  dispose(): void {
-    this.worker.terminate();
-    this.handlers.clear();
-  }
-
-  /** 是否已实例化底层 Worker（用于验证共享池：无论多少路都应只有一个）。 */
-  static isInstantiated(): boolean {
-    return TransportWorkerHub.shared !== null;
-  }
-
-  /** 当前注册的 slot 数量。 */
-  get slotCount(): number {
-    return this.handlers.size;
-  }
-
   register(slotId: string, handlers: TransportWorkerHandlers): void {
     if (this.handlers.has(slotId)) {
       throw new Error(`TransportWorkerHub: duplicate slotId '${slotId}'`);

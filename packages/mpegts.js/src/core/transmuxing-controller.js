@@ -309,6 +309,9 @@ class TransmuxingController {
         this._demuxer.onSeiArrived = this._onSEI.bind(this);
         this._demuxer.onExternalAudioConfig = this._onExternalAudioConfig.bind(this);
         this._demuxer.onExternalAudioData = this._onExternalAudioData.bind(this);
+        this._demuxer.onVideoTimestamp = (pts) => {
+            this._emitter.emit(TransmuxingEvents.RAW_FLV_VIDEO_PTS, pts);
+        };
 
         this._remuxer.bindDataSource(this._demuxer
                         .bindDataSource(this._ioctl

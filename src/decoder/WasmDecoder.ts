@@ -17,12 +17,11 @@ interface WasmCallback {
 /**
  * Jessibuca decoder.cpp 的 FFmpeg-WASM 适配器。
  *
- * 该类把 hqVideoPlayer 的 VideoPacket 转换为 Jessibuca C++ 解码器
+ * 该类把 Player 管线的 VideoPacket 转换为 Jessibuca C++ 解码器
  * 需要的 FLV 视频包格式，并把 C++ 回调中的 YUV 平面封装为 VideoFrame。
  */
 export class WasmDecoder extends DecoderEmitter implements IDecoder {
   readonly backend = 'wasm-ffmpeg' as const;
-  readonly hwAccelerated = false;
 
   private module: JessibucaWasmModule | null = null;
   private decoder?: InstanceType<JessibucaWasmModule['VideoDecoder']>;
@@ -42,8 +41,6 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
     hwAccelerated: false,
     fps: 0,
     dropped: 0,
-    decodeLatencyMs: 0,
-    queueDepth: 0,
   };
 
   constructor(assets?: DecoderAssetOptions) {
@@ -152,10 +149,6 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
     this.removeAllListeners();
   }
 
-  getStats(): DecoderStats {
-    return { ...this.stats };
-  }
-
   private closeDecoder(): void {
     if (this.decoder) {
       try { this.decoder.clear?.(); } catch { /* 解码器可能已经释放 */ }
@@ -212,4 +205,3 @@ export class WasmDecoder extends DecoderEmitter implements IDecoder {
     this.emit('frame', frame);
   }
 }
-

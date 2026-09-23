@@ -4,7 +4,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>HQ Video Player — 单路播放演示</title>
-    <link rel="stylesheet" href="./dist/style.css" />
     <style>
       :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #080b10; color: #dce6f2; }
       * { box-sizing: border-box; }
@@ -212,8 +211,6 @@ player.on('error', (err, code) => ...);
           audioMode: 'auto',
           rotate: 0,
           scale: 1,
-          controls: true,
-          showBandwidth: false,
           heartbeat: 2000,
           timeout: 5000,
           debug: false,
@@ -234,7 +231,6 @@ player.on('error', (err, code) => ...);
         state.player.on('screenshot', (r) => writeLog('info', `截图 ${r.width}×${r.height} 已下载`));
         state.player.on('recordStart', (h) => writeLog('info', `开始录像 → ${h.suggestedFilename}`));
         state.player.on('recordStop',  (h) => writeLog('info', `录像已保存：${(h.bytesRecorded / 1024 / 1024).toFixed(2)}MB / ${(h.durationMs / 1000).toFixed(1)} 秒`));
-        state.player.on('watermark', ({ watermark }) => writeLog('info', `水印=${watermark ? watermark.text || '图片' : '已清除'}`));
         state.player.on('timeout',  ({ code, message }) => writeLog('warn', `播放超时 ${code}: ${message}`));
         state.player.on('error',    ({ code, message }) => {
           writeLog('error', `${code}: ${message}`);

@@ -71,7 +71,6 @@ npm notice 📦  hq-video-player@0.2.0
 npm notice === Tarball Contents ===
 npm notice 476.0kB  dist/index.js
 npm notice 280.0kB  dist/index.cjs
-npm notice  60.0kB  dist/style.css
 npm notice  14.0kB  dist/decoder.js
 npm notice  12.0kB  dist/transport.worker-*.js
 npm notice  ...
@@ -153,9 +152,7 @@ mkdir /tmp/hq-verify && cd /tmp/hq-verify
 npm init -y
 npm install hq-video-player
 node -e "import('hq-video-player').then(m => console.log(Object.keys(m)))"
-# Expected: ['hqVideoPlayer', 'MonitorSlot', 'ErrorCode', 'classifyError',
-#            'slotIdJitterMs', 'supportsWebRtcHevc', 'createRenderPipeline',
-#            'autoChoose', ...]
+# Expected: ['Player', 'ErrorCode', 'classifyError', 'slotIdJitterMs']
 ```
 
 The expected top-level exports are documented in [`README.md`](./README.md#api-reference).

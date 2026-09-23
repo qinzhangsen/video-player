@@ -38,7 +38,6 @@ export class PlayerRecorder {
   static start(
     target: HTMLVideoElement | HTMLCanvasElement,
     state: { chunks: Blob[]; bytesRecorded: number; recorder: MediaRecorder | null; startedAt: number; mimeType: string; active: boolean },
-    onProgress: (bytes: number) => void,
   ): MediaRecorder | null {
     if (typeof MediaRecorder === 'undefined') return null;
     let stream: MediaStream;
@@ -74,7 +73,6 @@ export class PlayerRecorder {
       if (e.data && e.data.size > 0) {
         state.chunks.push(e.data);
         state.bytesRecorded += e.data.size;
-        onProgress(state.bytesRecorded);
       }
     });
     recorder.start(1000);
@@ -92,12 +90,6 @@ export class PlayerRecorder {
   static suggestFilename(name: string | undefined, ext: string): string {
     const safe = (name ?? 'record').replace(/[^\w\-_.]/g, '_');
     return `${safe}-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
-  }
-
-  static finalize(chunks: Blob[], mimeType: string): { blob: Blob; url: string } {
-    const blob = new Blob(chunks, { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    return { blob, url };
   }
 
   static download(result: { blob: Blob; url: string }, filename: string): void {

@@ -78,10 +78,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private removeVideoListeners: Array<() => void> = [];
   private stats: RenderPipelineStats = {
     backend: 'webrtc',
-    rendered: false,
     fps: 0,
     dropped: 0,
-    bufferAheadSec: 0,
   };
   private state: RenderStatus = 'idle';
   private lastError: PipelineError | undefined;
@@ -160,7 +158,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.closePeerConnection();
     this.clearVideoStream();
     this.active = null;
-    this.stats = { backend: 'webrtc', rendered: false, fps: 0, dropped: 0, bufferAheadSec: 0 };
+    this.stats = { backend: 'webrtc', fps: 0, dropped: 0 };
   }
 
   dispose(): void {
@@ -219,10 +217,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.state = next;
     this.lastError = error;
     this.emit('state', { status: next, error });
-    if (next === 'buffering' || next === 'reconnecting' || next === 'connecting') {
-      this.emit('buffering', undefined);
-    }
-    if (next === 'playing') this.emit('playing', undefined);
   }
 
   private emitFatal(code: ErrorCode, message: string, detail?: unknown): void {
@@ -343,7 +337,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.clearFirstFrameTimer();
     this.clearFrozenWatchdog();
     this.lastError = undefined;
-    this.stats.rendered = true;
     this.setState('playing');
     this.startVideoClock(id);
     this.startStatsCollection(id);
@@ -357,7 +350,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
         this.videoFrameCallbackId = null;
         if (!this.video || !this.isCurrent(id) || this.active !== 'webrtc') return;
         if (Number.isFinite(metadata.mediaTime)) {
-          this.stats.rendered = true;
           this.emit('frame', { pts: metadata.mediaTime * 1000, duration: 0 });
         }
         this.videoFrameCallbackId = this.video.requestVideoFrameCallback(tick);
@@ -370,7 +362,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       const mediaTime = this.video.currentTime;
       if (Number.isFinite(mediaTime) && mediaTime !== this.lastVideoMediaTime) {
         this.lastVideoMediaTime = mediaTime;
-        this.stats.rendered = true;
         this.emit('frame', { pts: mediaTime * 1000, duration: 0 });
       }
     }, 100);
@@ -496,12 +487,11 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       return;
     }
 
-    this.emit('fallback', { from: 'webrtc', to: 'mse', code, message });
     this.stopVideoClock();
     this.setState('reconnecting', { code, severity: classifyError(code), message,
       detail: { fallback: fallback.protocol } });
     this.active = 'mse';
-    this.stats = { backend: 'mse', rendered: false, fps: 0, dropped: 0, bufferAheadSec: 0 };
+    this.stats = { backend: 'mse', fps: 0, dropped: 0 };
     const mse = new MpegtsRendererPipeline({
       slotId: `${this.slotId}-fallback`,
       audio: this.audio,
@@ -510,8 +500,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.mse = mse;
     mse.on('configured', (event) => this.emit('configured', event));
     mse.on('frame', (event) => this.emit('frame', event));
-    mse.on('buffering', () => this.emit('buffering', undefined));
-    mse.on('playing', () => { this.lastError = undefined; this.setState('playing'); });
     mse.on('state', (event) => this.setState(event.status, event.error));
     mse.on('error', (event) => this.emit('error', event));
     try {
@@ -662,7 +650,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 }
 
-export function supportsWebRtcHevc(): boolean {
+function supportsWebRtcHevc(): boolean {
   try {
     return RTCRtpReceiver.getCapabilities('video')?.codecs.some((codec) => /h265|hevc/i.test(codec.mimeType)) ?? false;
   } catch {
@@ -784,17 +772,4 @@ function isIceConnected(pc: RTCPeerConnection): boolean {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * 将信令抛出的错误映射为内部 {@link ErrorCode}。
- */
-export function signalingErrorCode(error: unknown): ErrorCode {
-  if (error instanceof SignalingHttpError) return error.signalingCode;
-  if (error instanceof SignalingError) return error.signalingCode;
-  if (error instanceof Error) {
-    const code = (error as Error & { code?: ErrorCode }).code;
-    if (code) return code;
-  }
-  return ErrorCode.WEBRTC_SIGNALING_FAILED;
 }

@@ -8,13 +8,11 @@
  *
  * 待实现:
  * - http-flv → HttpFlvTransport(fetch + ReadableStream)
- * - hls → HlsTransport(HLS.js 适配)
- * - webtransport → WebTransportTransport
  */
 
 import type { ITransport } from './ITransport';
 import { WebSocketFlvTransport } from './ws/WebSocketFlvTransport';
-import type { SourceOptions, SourceProtocol } from '../shared/protocol';
+import type { SourceOptions } from '../shared/protocol';
 
 export class TransportFactory {
   /**
@@ -30,8 +28,6 @@ export class TransportFactory {
       case 'webrtc':
         throw new Error('WebRTC must use WebRtcRendererPipeline instead of TransportFactory');
       case 'http-flv':
-      case 'hls':
-      case 'webtransport':
         throw new Error(`Transport not yet implemented: ${opts.protocol}`);
       default: {
         const _exhaustive: never = opts.protocol;
@@ -40,5 +36,3 @@ export class TransportFactory {
     }
   }
 }
-
-export type { SourceProtocol };

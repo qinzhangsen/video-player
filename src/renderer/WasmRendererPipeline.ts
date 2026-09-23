@@ -108,10 +108,8 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   private dropped = 0;
   private stats: RenderPipelineStats = {
     backend: 'wasm-ffmpeg',
-    rendered: false,
     fps: 0,
     dropped: 0,
-    bufferAheadSec: 0,
   };
 
   private disposed = false;
@@ -400,7 +398,6 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
     gl.viewport(0, 0, this.canvasWidth, this.canvasHeight);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
-    this.stats.rendered = true;
     frame.close();
   }
 

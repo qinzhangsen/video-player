@@ -12,17 +12,15 @@
 
 ## 主要特性
 
-- **单路实例化 Player** —— `new Player({ container })` 即可拿到完整的播放器实例，每个
-  实例独立生命周期、独立控制条、独立状态。键盘快捷键（空格/m/f/方向键）开箱即用。
-- **完整 UI 套件** —— 自动管理 DOM、控制条 + hover 显示/隐藏、loading/buffering/error/no-signal
-  浮层、截图（PNG/JPEG）、录像（webm/mp4）、旋转、缩放、水印（文本/图片）。
+- **单路实例化 Player** —— `new Player({ container })` 即可获得独立生命周期和状态的
+  播放器实例，截图、录像、水印、全屏和键盘快捷键开箱即用。
 - **多协议播放** —— 通过同一套 API 支持 `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`。
 - **五种渲染后端** —— MSE（mpegts.js）、WebCodecs 硬解 / 软解、FFmpeg-WASM、ZLMediaKit WebRTC。
 - **结构化错误码** —— 所有传输层 / 渲染管线失败都会被标记为 `ErrorCode` 枚举
-  （如 `WS_FLV_HTTP_403`、`WEBRTC_ICE_FAILED`、`WEBRTC_SIGNALING_AUTH_FAILED` …）并附
+  （如 `WS_FLV_CONNECT_FAILED`、`WEBRTC_ICE_FAILED`、`WEBRTC_SIGNALING_AUTH_FAILED` …）并附
   严重级别，使告警与自动恢复逻辑可以基于意图分支，而不是正则匹配。
 - **权威状态机** —— 渲染管线统一发出 `state` 事件；Player 镜像后转发为 jessibuca 风格的
-  `state` / `status` 事件，消费方只需订阅一次。
+  `state` 事件，消费方只需订阅一次。
 - **每槽位错峰重连** —— 当 32+ 个 Player 实例同时重连时，每个实例的重试窗口会按
   `slotId` 的 FNV-1a 哈希进行偏移，避免雪崩式并发重连。
 - **ZLMediaKit WebRTC 回退** —— 不具备 WebRTC HEVC 能力的 H.265 接收端会自动回退到
@@ -67,14 +65,12 @@ npm install hq-video-player
 ```ts
 // ESM
 import { Player } from 'hq-video-player';
-import 'hq-video-player/style.css';
 
 // CommonJS
 const { Player } = require('hq-video-player');
 ```
 
-打包好的 CSS 位于 `hq-video-player/style.css`，随 npm 包一起发布。**Player 的所有 UI
-样式（控制条 / 浮层 / 水印 / 状态徽章）都已打包进该 CSS**，无需额外引入。
+播放器不再导出单独的样式文件。video/canvas 尺寸和业务控制区样式由宿主应用负责。
 
 ---
 
@@ -90,7 +86,6 @@ const player = new Player({
   useMSE: true,           // jessibuca 兼容字段
   useWCS: true,
   decoderMode: 'auto',
-  loadingText: '加载中',
   heartbeat: 2000,
   timeout: 5000,
 });
@@ -104,7 +99,7 @@ player.on('error', ({ code, message }) => console.error(code, message));
 player.on('stats', (stats) => console.log(stats.decoder?.fps ?? 0, 'fps'));
 ```
 
-3 行代码即可得到一个含控制条 + 加载/缓冲/错误浮层 + 键盘快捷键的完整播放器。
+实例负责播放、截图、录像、水印和键盘交互。
 
 ---
 
@@ -134,7 +129,7 @@ const handle = await player.stopRecord();
 // handle: { blob, url, durationMs, bytesRecorded, suggestedFilename }
 ```
 
-录像中 Player 控制条上的"录制"按钮会自动变红闪烁;`recordProgress` 事件可选监听。
+停止录像后返回最终字节数和录像时长。
 
 ### 旋转 / 缩放
 
@@ -185,7 +180,7 @@ await player.quitFullscreen();
 player.isFullscreen();        // 当前是否全屏
 ```
 
-开启 `keyboard: true`（默认）后，玩家内可识别以下键：
+播放器可识别以下键：
 
 | 键位 | 行为 |
 | --- | --- |
@@ -256,8 +251,6 @@ const next = () => {
       container: slot,
       source: { protocol: 'ws-flv', url: urls[i]!, autoReconnect: true },
       decoderBackend: 'mse',
-      controls: false,                  // 压测场景隐藏控制条
-      keyboard: false,
       muted: true,
     });
     player.play(urls[i]!);
@@ -276,8 +269,8 @@ next();
 
 - 同一页面同时存在的 Player 数受 `TransportWorkerHub.MAX_SLOTS = 64` 限制
   （decoder hub 是 36）。`Player` 构造时会检查是否已超限。
-- 每个 Player 持有自己的 MonitorSlot 实例,但所有 MonitorSlot 共享 worker。
-- `destroy()` 必须被调用,否则 Player 的 ResizeObserver / heartbeat / keyboard
+- 每个 Player 持有自己的内部播放管线，但所有实例共享 worker。
+- `destroy()` 必须被调用,否则 Player 的 heartbeat / keyboard
   listener 不会解绑,会出现内存泄漏。
 
 ---
@@ -349,21 +342,9 @@ Jessibuca 的 1024 采样块 ScriptProcessor 队列播放。默认 `muted=true`�
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `heartbeat` | `number` | `2000` | 心跳间隔（ms），`0` 禁用。 |
-| `timeout` | `number` | `5000` | 心跳超时（ms），超时后切到 `no-signal` 浮层。 |
-| `showBandwidth` | `boolean` | `false` | 顶部叠加 fps / bitrate 信息条。 |
+| `timeout` | `number` | `5000` | 心跳超时（ms），超时后状态切到 `no-signal`。 |
 | `rotate` | `number` | `0` | 0/90/180/270 旋转（CSS transform）。 |
 | `scale` | `number` | `1` | 视频缩放倍数，1..4。 |
-
-### UI 控制条
-
-| 字段 | 类型 | 默认 | 说明 |
-| --- | --- | --- | --- |
-| `controls` | `boolean` | `true` | 是否显示控制条。 |
-| `autoHideControls` | `boolean` | `true` | mouseout 后自动隐藏。 |
-| `controlAutoHideDelayMs` | `number` | `2500` | 自动隐藏延迟（ms）。 |
-| `showLogo` | `boolean` | `false` | 是否显示角标 logo。 |
-| `logoUrl` | `string` | — | 自定义 logo URL；空则不显示。 |
-| `loadingText` | `string` | `'加载中' / 'Loading…'` | loading 浮层主文案。 |
 
 ### 录像 / 截图
 
@@ -383,7 +364,6 @@ Jessibuca 的 1024 采样块 ScriptProcessor 队列播放。默认 `muted=true`�
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `keyboard` | `boolean` | `true` | 启用键盘快捷键。 |
 | `debug` | `boolean` | `false` | 控制台输出 listener 异常。 |
 | `zIndex` | `number` | `100` | 容器 z-index。 |
 | `decoder` | `{ decoderUrl?, wasmUrl? }` | — | wasm-ffmpeg 后端的 decoder 资源。 |
@@ -456,22 +436,23 @@ off<E>(event: E, listener: PlayerEventListener<E>): void
 | --- | --- | --- |
 | `play` | play() 调用 | `void` |
 | `pause` | pause() 调用或状态切到 paused | `void` |
-| `frame` | 一帧被绘制（高频，默认不监听） | `{ pts }` |
 | `error` | 任何 ErrorCode | `{ code: ErrorCode, message, cause? }` |
 | `stats` | stats 更新（1~2 Hz） | `PlayerStatsPayload`（继承 `SlotStats` + `currentSource`） |
+| `timeUpdate` | 显示视频帧时 | `{ rawFlvPtsMs, displayTimeMs, currentTime, ... }` |
+| `rawFlvPts` | 每收到一个 FLV 视频包时 | `{ rawFlvPtsMs }`（毫秒） |
 | `state` | 状态字符串变化（jessibuca 风格） | `SlotStatus` |
-| `status` | 同上（兼容老 API 命名） | `SlotStatus` |
 | `fullscreen` | 进入 / 退出全屏 | `{ fullscreen }` |
 | `volume` | 音量 / 静音变化 | `{ volume, muted }` |
 | `screenshot` | 截图完成 | `{ blob, url, width, height, capturedAt }` |
 | `recordStart` | 录像开始 | `{ suggestedFilename, active, bytesRecorded }` |
-| `recordProgress` | 录像中段进度（可选） | 同上 |
 | `recordStop` | 录像停止，blob 准备好 | `{ blob, url, durationMs, bytesRecorded, suggestedFilename }` |
-| `watermark` | 水印 set / clear | `{ watermark: opts \| null }` |
 | `rotate` | `setRotate()` 调用 | `{ rotate }` |
 | `scale` | `setScale()` 调用 | `{ scale }` |
 | `timeout` | heartbeat 判定为 no-signal | `{ code: ErrorCode, message }` |
 | `destroy` | destroy() 调用 | `void` |
+
+`rawFlvPtsMs` 是最新收到的 ZLM FLV 视频包 PTS（毫秒），可能领先于当前画面；非 FLV 源为 `null`。
+`displayTimeMs` 是当前显示帧的媒体时间轴（毫秒），MSE 路径来自浏览器 `mediaTime`，不保证与原始 FLV PTS 同一时间基准。`getPlaybackTime()` 返回同样的快照；逐包排查跳变请监听 `rawFlvPts`，不要只采样 `timeUpdate`。
 
 ### PlayerStatsPayload
 
@@ -520,7 +501,7 @@ interface PipelineError {
 
 | 前缀 | 数量 | 来源 |
 | --- | --- | --- |
-| `WS_FLV_*` | 11 | `WebSocketFlvTransport` 与 `MpegtsRendererPipeline`（mpegts.js）。 |
+| `WS_FLV_*` | 7 | `WebSocketFlvTransport` 与 `MpegtsRendererPipeline`（mpegts.js）。 |
 | `WEBRTC_*` | 17 | `WebRtcRendererPipeline`，涵盖信令、ICE、回退、重连。 |
 | 通用 | 4 | `TARGET_INVALID`、`PROTOCOL_UNSUPPORTED`、`MEDIA_SOURCE_UNSUPPORTED`、`PIPELINE_DISPOSED`。 |
 
@@ -528,7 +509,7 @@ interface PipelineError {
 
 `classifyError(code)` 返回：
 
-- `'fatal'` — 例如 `WS_FLV_HTTP_403` / `WS_FLV_HTTP_404` / `WEBRTC_SIGNALING_AUTH_FAILED` /
+- `'fatal'` — 例如 `WEBRTC_SIGNALING_AUTH_FAILED` /
   资源耗尽 / 能力缺失（`WEBRTC_HEVC_UNSUPPORTED`、`MEDIA_SOURCE_UNSUPPORTED`）。永远不会自动重试。
 - `'recoverable'` — 管线会自动重试；告警仍可能有用。
 - `'warning'` — 例如 `WS_FLV_EOF_UNEXPECTED` / `WS_FLV_DECODE_ERROR`。降级但不一定会自动恢复。
@@ -544,19 +525,14 @@ player.on('error', ({ code, message }) => {
   }
 });
 
-player.on('stats', (stats) => {
-  if (stats.lastError?.code === ErrorCode.WS_FLV_HTTP_403) {
-    rotateTenantCredentials();
-  }
-});
 ```
 
 ---
 
 ## 状态机
 
-管线在每次状态转换时统一发出权威的 `state` 事件，Player 把它镜像到 `state` / `status`
-事件并维护 `SlotStats.status`。
+管线在每次状态转换时统一发出权威的 `state` 事件，Player 转发该事件并维护
+`SlotStats.status`。
 
 ```text
        idle ──► connecting ──► buffering ──► playing
@@ -635,8 +611,8 @@ const delay = baseDelay + jitter;
 
 ## 从 0.2.x 升级
 
-0.3.0 的主入口从静态类 `hqVideoPlayer` 迁移到实例化 `Player`。老 API 仍以 `@deprecated`
-形式保留为 compat shim：
+0.3.0 的主入口从静态类 `hqVideoPlayer` 迁移到实例化 `Player`。
+旧静态 API 的兼容 shim 现已移除，请使用下表完成迁移：
 
 | 0.2.x | 0.3.0 推荐 |
 | --- | --- |
@@ -647,13 +623,10 @@ const delay = baseDelay + jitter;
 | `hqVideoPlayer.pause()` | 遍历 `players[]` 调 `player.pause()` |
 | `hqVideoPlayer.clear()` | 遍历 `players[]` 调 `player.destroy()` |
 | `hqVideoPlayer.create(opts)` | `new Player(opts)` |
-| `slot.on('status', …)` | `player.on('state', …)`（同时也保留 `on('status')`） |
+| `slot.on('status', …)` | `player.on('state', …)` |
 | `slot.on('error', …)` | `player.on('error', ({ code, message }) => …)` |
 | `slot.getStats()` | `player.getStats()` |
 | `slot.getPipeline().on('configured', …)` | `player.on('stats', …)`（已包含 backend） |
-
-兼容 shim（`hqVideoPlayer` 静态类）将保留到 **0.4.0**，让存量代码有充足迁移窗口。0.4.0
-之后会移除。
 
 迁移步骤：
 
@@ -661,7 +634,7 @@ const delay = baseDelay + jitter;
 2. 把 `bindVideoChannel(videoEl, source, opts)` 替换为 `new Player({ container, source, ...opts }).play()`。
 3. 把 `slot.on('error', ...)` 替换为 `player.on('error', ({ code, message }) => ...)`。
 4. 把 `slot.getStats()` 等老方法对应改为 `player.getStats()`。
-5. UI 控制条 / 截图 / 录像 / 水印 等功能改由 Player 内置 UI 直接提供。
+5. 使用 Player 上对应的截图、录像和水印方法替换 slot 辅助方法。
 
 ---
 
@@ -711,7 +684,7 @@ npm run tag:beta
 - [x] AAC / G.711 音频解码与播放。
 - [x] 直播音视频 PTS 同步。
 - [ ] 长时间内存压力测试（24h × 32 通道）。
-- [ ] 0.4.0：移除 `hqVideoPlayer` compat shim。
+- [x] 移除 `hqVideoPlayer` compat shim。
 - [ ] 0.5.0：自适应码率 (ABR)、字幕轨道 (CEA-608/708)。
 - [ ] 0.6.0：5+ 种皮肤主题、可自定义快捷键。
 

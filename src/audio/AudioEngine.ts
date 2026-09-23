@@ -56,8 +56,6 @@ export class AudioEngine {
 
   get currentPath(): AudioPath { return this.path; }
 
-  get outputSampleRate(): number { return this.context?.sampleRate ?? 0; }
-
   setPath(path: AudioPath): void {
     if (this.disposed || this.path === path) return;
     this.path = path;

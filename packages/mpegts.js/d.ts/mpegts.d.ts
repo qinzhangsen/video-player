@@ -440,6 +440,7 @@ declare namespace Mpegts {
         EXTERNAL_AUDIO_CONFIG: string;
         EXTERNAL_AUDIO_DATA: string;
         EXTERNAL_AUDIO_RESET: string;
+        RAW_FLV_VIDEO_PTS: string;
         METADATA_ARRIVED: string;
         SCRIPTDATA_ARRIVED: string;
         TIMED_ID3_METADATA_ARRIVED: string;
