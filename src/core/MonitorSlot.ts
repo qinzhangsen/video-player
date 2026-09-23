@@ -18,7 +18,7 @@ import type { SourceOptions, DecoderAssetOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import type { SlotStats } from '../shared/stats';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
-import type { VideoFitMode } from './wall-types';
+import type { VideoFitMode } from './PlayerOptions';
 
 type SlotStatus = SlotStats['status'];
 
@@ -208,16 +208,6 @@ export class MonitorSlot {
       this.emit('error', new Error(`[${code}] ${err.message}`));
       this.emit('stats', this.stats);
     });
-  }
-
-  // ---------- 公开 API ----------
-
-  resize(size: { w: number; h: number }): void {
-    this.pipeline.resize(size);
-  }
-
-  setFitMode(mode: VideoFitMode): void {
-    this.pipeline.setFitMode(mode);
   }
 
   start(): void {

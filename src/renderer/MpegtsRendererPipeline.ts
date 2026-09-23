@@ -72,7 +72,7 @@ export interface MpegtsRendererPipelineOptions {
   videoBuffer?: number;
   isLive?: boolean;
   audio?: AudioEngine;
-  /** G.711 使用的 Jessibuca decoder.js / decoder.wasm 地址。 */
+  /** G.711 使用的  decoder.js / decoder.wasm 地址。 */
   assets?: DecoderAssetOptions;
 }
 
@@ -144,7 +144,6 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   // ---------- 生命周期 ----------
-
   async attach(target: RenderTarget): Promise<void> {
     if (this.disposed) throw new Error('MpegtsRendererPipeline: disposed');
     if (target.kind !== 'video') {
@@ -243,10 +242,6 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       cors: true,
       withCredentials: false,
       hasVideo: true,
-      // `hasAudio` describes the tracks advertised by the FLV stream; it is
-      // not an audio playback preference. When audio is enabled, leave it
-      // unset so mpegts.js can use the FLV header/tags. For video-only mode,
-      // explicitly ignore any audio tags to keep the MSE path video-only.
       ...(source.receiveAudio === true ? {} : { hasAudio: false }),
     };
 

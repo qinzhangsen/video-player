@@ -1,7 +1,7 @@
 /**
  * hq-video-player 公共 API。
  *
- * 主入口:Player(jessibuca 风格的实例化单路播放器)。
+ * 主入口:Player
  * - `new Player({ container })` + `player.play(url)` 是 0.3.0 之后的主路径。
  * - 渲染管线、MonitorSlot 与 Worker Hub 均为 Player 的内部基础设施。
  */
@@ -11,7 +11,6 @@ export { Player } from './core/Player';
 export type {
   PlayerOptions,
   PlayerContainer,
-  PlayerWatermarkOptions,
 } from './core/PlayerOptions';
 export type {
   PlayerEventsMap,
@@ -29,7 +28,7 @@ export type {
   PlayerTimeUpdatePayload,
 } from './core/PlayerEvents';
 
-export type { VideoFitMode } from './core/wall-types';
+export type { VideoFitMode } from './core/PlayerOptions';
 
 export type { DecoderMode } from './decoder/IDecoder';
 

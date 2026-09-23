@@ -190,19 +190,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       this.mse?.renderPlaceholder(status);
       return;
     }
-    if (!this.video) return;
-    const fills: Record<RenderStatus, string> = {
-      idle: '#1f2933',
-      paused: '#2c3340',
-      error: '#3a1d1d',
-      'no-signal': '#222',
-      buffering: '#1c2733',
-      reconnecting: '#1c2733',
-      frozen: '#3a2a1d',
-      connecting: '#1c2733',
-      playing: '#000',
-    };
-    this.video.style.background = fills[status];
   }
 
   getStats(): RenderPipelineStats {

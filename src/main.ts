@@ -1120,7 +1120,6 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     muted: true,
     rotate: Number(rotateSelect.value) as 0 | 90 | 180 | 270,
     scale: Number(scaleSelect.value),
-    watermark: { text: 'HQ-Demo', alpha: 0.35, color: '#4ad6ff', fontSize: 18 },
     heartbeat: 2000,
     timeout: 20 * 1000,
   });
@@ -1868,28 +1867,6 @@ function wireSinglePlayer() {
     singlePlayer.setRotate(0);
     singlePlayer.setScale(1);
   });
-
-  /* ── Watermark ─── */
-  const sWmText = document.getElementById('s-wm-text') as HTMLInputElement;
-  const sWmInterval = document.getElementById('s-wm-interval') as HTMLInputElement;
-  sWmSet.addEventListener('click', () => {
-    if (!singlePlayer) return;
-    const interval = parseInt(sWmInterval.value, 10) || 0;
-    const opts: Parameters<Player['setWatermark']>[0] = {
-      text: sWmText.value || undefined,
-      fontSize: 16,
-      color: '#4ad6ff',
-      alpha: 0.8,
-      posx: 0.02,
-      posy: 0.96,
-    };
-    if (interval > 0) {
-      opts.intervalMs = interval;
-      opts.textGenerator = () => `${sWmText.value} · ${new Date().toLocaleTimeString()}`;
-    }
-    singlePlayer.setWatermark(opts);
-  });
-  sWmClear.addEventListener('click', () => { singlePlayer?.setWatermark(null); });
 
   /* ── Volume ─── */
   sVol.addEventListener('input', () => {

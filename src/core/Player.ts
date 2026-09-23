@@ -16,7 +16,6 @@
  * player.setScale(1.5);           // 缩放
  * player.fullscreen();            // 进入全屏
  * player.quitFullscreen();        // 退出全屏
- * player.setWatermark({ ... });   // 水印
  * player.destroy();
  * ```
  *
@@ -37,7 +36,6 @@ import {
   resolveDecoderBackend,
   type PlayerOptions,
   type ResolvedPlayerCoreOptions,
-  type PlayerWatermarkOptions,
 } from './PlayerOptions';
 import type {
   PlayerEventsMap,
@@ -78,14 +76,8 @@ export class Player {
   private readonly state: PlayerInternalsState;
   private readonly options: ResolvedPlayerCoreOptions;
 
-  private keyboardHandler: ((e: KeyboardEvent) => void) | null = null;
   private fullscreenUnsub: (() => void) | null = null;
   private stopHeartbeat: (() => void) | null = null;
-
-  // 水印状态
-  private watermarkNode: HTMLElement | null = null;
-  private watermarkTimer: number | null = null;
-  private currentWatermark: PlayerWatermarkOptions | null = null;
 
   private destroyed = false;
   private playbackClock = new PlaybackClock();
@@ -126,14 +118,7 @@ export class Player {
     const useVideoRender = decoderBackend.startsWith('webcodecs') && Boolean(opts.wcsUseVideoRender);
     let videoEl: HTMLVideoElement | null = null;
     let canvasEl: HTMLCanvasElement | null = null;
-    if (useVideoRender) {
-      videoEl = document.createElement('video');
-      videoEl.muted = muted;
-      videoEl.playsInline = true;
-      videoEl.autoplay = false;
-      videoEl.disablePictureInPicture = true;
-      this.container.setVideoElement(videoEl);
-    } else if (decoderBackend === 'mse' || decoderBackend === 'webrtc' || (decoderBackend === 'auto' && (opts.useMSE !== false))) {
+    if (useVideoRender || decoderBackend === 'mse' || decoderBackend === 'webrtc' || (decoderBackend === 'auto')) {
       videoEl = document.createElement('video');
       videoEl.muted = muted;
       videoEl.playsInline = true;
@@ -147,7 +132,7 @@ export class Player {
       this.container.setCanvasElement(canvasEl);
     }
 
-    const resolvedCoreOptions: ResolvedPlayerCoreOptions = {
+    this.options = {
       width: opts.width ?? root.clientWidth ?? 640,
       height: opts.height ?? root.clientHeight ?? 360,
       fitMode: opts.fitMode ?? 'contain',
@@ -161,15 +146,9 @@ export class Player {
       decoder: opts.decoder,
       source: typeof opts.source === 'string' ? { protocol: 'ws-flv', url: opts.source } : opts.source,
     };
-    this.options = resolvedCoreOptions;
 
     let source: SourceOptions;
-    if (resolvedCoreOptions.source) {
-      source = resolvedCoreOptions.source;
-    } else {
-      // Placeholder 占位，play(url) 会覆盖。
-      source = { protocol: 'ws-flv', url: '' };
-    }
+    source = this.options?.source ?  this.options?.source : { protocol: 'ws-flv', url: '' };
     this.state.source = source;
 
     const slotOpts = {
@@ -177,22 +156,21 @@ export class Player {
       source,
       video: videoEl ?? undefined,
       canvas: canvasEl ?? undefined,
-      size: { w: resolvedCoreOptions.width, h: resolvedCoreOptions.height },
+      size: { w: this.options.width, h: this.options.height },
       decoderBackend: decoderBackend === 'auto' ? undefined : decoderBackend,
-      decoderMode: resolvedCoreOptions.decoderMode,
+      decoderMode: this.options.decoderMode,
       useVideoRender,
-      fitMode: resolvedCoreOptions.fitMode,
+      fitMode: this.options.fitMode,
       decoderAssets: opts.decoder,
-      videoBuffer: resolvedCoreOptions.videoBuffer,
-      isLive: resolvedCoreOptions.isLive,
+      videoBuffer: this.options.videoBuffer,
+      isLive: this.options.isLive,
       muted,
       volume,
-      audioMode: resolvedCoreOptions.audioMode,
+      audioMode: this.options.audioMode,
     };
     this.slot = new MonitorSlot(slotOpts);
 
     this.mountListeners();
-    this.installKeyboard();
     this.installFullscreenListener();
 
     // 启动心跳(由 PlayerInternals 把超时事件抛给 this)
@@ -201,9 +179,6 @@ export class Player {
       onTimeout: (code, message) => this.handleTimeout(code, message),
       onStatsChange: (status) => this.handleStatus(status as SlotStatus),
     });
-
-    // 可选启动水印
-    if (opts.watermark) this.setWatermark(opts.watermark);
 
     if (opts.autoplay) {
       // 异步启动,避免阻塞构造
@@ -282,10 +257,8 @@ export class Player {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    this.uninstallKeyboard();
     if (this.fullscreenUnsub) this.fullscreenUnsub();
     if (this.stopHeartbeat) this.stopHeartbeat();
-    this.clearWatermark();
     try {
       this.slot.destroy();
     } catch (err) {
@@ -315,7 +288,6 @@ export class Player {
   }
 
   // ---- 截图 ----
-
   async screenshot(name?: string): Promise<PlayerScreenshotResult | null> {
     const target = this.container.getVideoElement() ?? this.container.getCanvasElement();
     if (!target) return null;
@@ -436,92 +408,7 @@ export class Player {
 
   getScale(): number { return this.state.scale; }
 
-  // ---- 水印 ----
-
-  setWatermark(options: PlayerWatermarkOptions | null): void {
-    if (!options) {
-      this.clearWatermark();
-      return;
-    }
-    this.currentWatermark = options;
-    this.rebuildWatermark();
-    if (options.intervalMs && options.intervalMs > 0) {
-      if (this.watermarkTimer != null) window.clearInterval(this.watermarkTimer);
-      this.watermarkTimer = window.setInterval(() => this.rebuildWatermark(), options.intervalMs);
-    }
-  }
-
-  clearWatermark(): void {
-    if (this.watermarkTimer != null) {
-      window.clearInterval(this.watermarkTimer);
-      this.watermarkTimer = null;
-    }
-    if (this.watermarkNode) {
-      this.watermarkNode.remove();
-      this.watermarkNode = null;
-    }
-    this.currentWatermark = null;
-  }
-
-  private rebuildWatermark(): void {
-    if (!this.currentWatermark) return;
-    const opts = this.currentWatermark;
-    const text = opts.textGenerator ? opts.textGenerator() : (opts.text ?? '');
-    
-    // 创建水印容器（如果不存在）
-    if (!this.watermarkNode) {
-      this.watermarkNode = document.createElement('div');
-      this.watermarkNode.className = 'hq-watermark-node';
-      this.watermarkNode.style.position = 'absolute';
-      this.watermarkNode.style.pointerEvents = 'none';
-      this.watermarkNode.style.zIndex = '7';
-      this.watermarkNode.style.fontFamily = '-apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
-      this.watermarkNode.style.whiteSpace = 'pre';
-      this.watermarkNode.style.userSelect = 'none';
-      this.container.root.appendChild(this.watermarkNode);
-    }
-
-    const fontSize = opts.fontSize ?? 14;
-    const color = opts.color ?? 'rgba(255,255,255,0.7)';
-    const alpha = opts.alpha ?? 1;
-    
-    this.watermarkNode.innerHTML = '';
-    this.watermarkNode.style.color = color;
-    this.watermarkNode.style.opacity = String(alpha);
-    this.watermarkNode.style.fontSize = `${fontSize}px`;
-    this.watermarkNode.style.lineHeight = '1.2';
-
-    if (opts.url) {
-      const img = document.createElement('img');
-      img.src = opts.url;
-      img.alt = '';
-      img.style.maxWidth = '220px';
-      img.style.display = 'block';
-      this.watermarkNode.appendChild(img);
-    } else {
-      this.watermarkNode.textContent = text;
-    }
-
-    const posx = opts.posx ?? 0.02;
-    const posy = opts.posy ?? 0.96;
-    if (posx <= 0.5) {
-      this.watermarkNode.style.left = `${posx * 100}%`;
-      this.watermarkNode.style.right = 'auto';
-    } else {
-      this.watermarkNode.style.left = 'auto';
-      this.watermarkNode.style.right = `${(1 - posx) * 100}%`;
-    }
-    if (posy <= 0.5) {
-      this.watermarkNode.style.top = `${posy * 100}%`;
-      this.watermarkNode.style.bottom = 'auto';
-    } else {
-      this.watermarkNode.style.top = 'auto';
-      this.watermarkNode.style.bottom = `${(1 - posy) * 100}%`;
-    }
-  }
-
   // ---- 事件订阅 ----
-
   on<E extends PlayerEventName>(event: E, listener: PlayerEventListener<E>): () => void {
     if (!this.listeners.has(event)) this.listeners.set(event, new Set());
     this.listeners.get(event)!.add(listener as AnyListener);
@@ -534,10 +421,7 @@ export class Player {
 
   // ---- 状态查询 ----
 
-  getStatus(): SlotStatus { return this.state.lastStats.status; }
   getStats(): SlotStats { return { ...this.state.lastStats }; }
-  getSource(): SourceOptions | null { return this.state.source ? { ...this.state.source } : null; }
-  getBackend(): NonNullable<PlayerOptions['decoderBackend']> { return this.options.decoderBackend; }
 
   /**
    * Returns the relative playback position in seconds. The first rendered
@@ -555,7 +439,6 @@ export class Player {
   // ----------------------------------------------------------------------
   // 内部
   // ----------------------------------------------------------------------
-
   private mountListeners(): void {
     this.slot.on('rawFlvPts', (pts) => {
       this.rawFlvPtsMs = pts;
@@ -696,42 +579,6 @@ export class Player {
     this.emit('volume', { volume: this.state.volume, muted: this.state.muted });
   }
 
-  private installKeyboard(): void {
-    // 键盘快捷键功能保留，供外部使用
-    const handler = (e: KeyboardEvent) => {
-      // 仅在容器获得焦点或鼠标悬停时响应（避免抢占全局快捷键）。
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        this.togglePlayPause();
-      } else if (e.code === 'KeyM') {
-        e.preventDefault();
-        this.toggleMute();
-      } else if (e.code === 'KeyF') {
-        e.preventDefault();
-        this.toggleFullscreen();
-      } else if (e.code === 'ArrowLeft') {
-        e.preventDefault();
-        this.setVolume(Math.max(0, this.state.volume - 0.05));
-      } else if (e.code === 'ArrowRight') {
-        e.preventDefault();
-        this.setVolume(Math.min(1, this.state.volume + 0.05));
-      } else if (e.code === 'Escape' && this.container.isFullscreen()) {
-        e.preventDefault();
-        void this.container.quitFullscreen();
-      }
-    };
-    this.keyboardHandler = handler;
-    window.addEventListener('keydown', handler);
-  }
-
-  private uninstallKeyboard(): void {
-    if (this.keyboardHandler) {
-      window.removeEventListener('keydown', this.keyboardHandler);
-      this.keyboardHandler = null;
-    }
-  }
 
   private installFullscreenListener(): void {
     this.fullscreenUnsub = this.container.onFullscreenChange(() => {
@@ -739,16 +586,6 @@ export class Player {
       this.container.setFullscreen(flag);
       this.emit('fullscreen', { fullscreen: flag });
     });
-  }
-
-  private togglePlayPause(): void {
-    if (this.state.lastStats.status === 'playing') this.pause();
-    else if (this.state.source) this.play(this.state.source);
-  }
-
-  private toggleFullscreen(): void {
-    if (this.container.isFullscreen()) void this.container.quitFullscreen();
-    else void this.container.requestFullscreen();
   }
 
   private emit<E extends PlayerEventName>(event: E, payload: PlayerEventsMap[E]): void {

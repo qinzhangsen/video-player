@@ -19,28 +19,13 @@
 
 import type { SourceOptions } from '../shared/protocol';
 import type { DecoderMode } from '../decoder/IDecoder';
-import type { VideoFitMode } from '../core/wall-types';
 import type { AudioMode } from '../audio/types';
 
 export type PlayerContainer = string | HTMLElement;
 
-export interface PlayerWatermarkOptions {
-  text?: string;
-  url?: string;            // 远程图片(可选,优先级高于 text)
-  fontSize?: number;       // px
-  color?: string;          // 默认 rgba(255,255,255,0.7)
-  alpha?: number;          // 0..1
-  posx?: number;           // 0..1,默认 0.02
-  posy?: number;           // 0..1,默认 0.96
-  /** ms;>0 时开启文字定时刷新(播报时间等) */
-  intervalMs?: number;
-  /** 自定义文本生成器,intervalMs>0 时使用 */
-  textGenerator?: () => string;
-}
-
 /**
- * jessibuca 兼容字段 + 本包扩展字段的并集。
- * 字段尽量保持 jessibuca 的命名风格(useMSE / useWCS 等),但兼容本包的原生命名(decoderBackend)。
+ *  兼容字段 + 本包扩展字段的并集。
+ * 兼容本包的原生命名(decoderBackend)。
  */
 export interface PlayerOptions {
   // ---------- 容器 / 形态 ----------
@@ -52,14 +37,6 @@ export interface PlayerOptions {
   /** 视频适配模式;默认 'contain'。 */
   fitMode?: VideoFitMode;
 
-  // ---------- 协议 / 后端选择(jessibuca-compat)----------
-  /**
-   * 是否启用 MSE(mpegts.js)后端。等价于 `decoderBackend === 'mse'`。
-   * 与 `useWCS` 同时为 true 时退化为 'auto',按 MSE → WebCodecs HW → ... 探测。
-   */
-  useMSE?: boolean;
-  /** 是否启用 WebCodecs(WCS)后端。等价于 `decoderBackend === 'webcodecs-hw' | 'webcodecs-sw'`。 */
-  useWCS?: boolean;
   /** WebCodecs 内部 'auto' | 'hardware' | 'software';默认 'auto'。 */
   decoderMode?: DecoderMode;
   /** 强制覆盖 jessibuca 字段组合出的后端选择;优先级最高。 */
@@ -101,15 +78,17 @@ export interface PlayerOptions {
     wasmUrl?: string;
   };
 
-  // ---------- 水印 ----------
-  watermark?: PlayerWatermarkOptions;
-
   // ---------- 调试 ----------
   /** 调试日志;默认 false。 */
   debug?: boolean;
   /** CSS z-index;默认 100。 */
   zIndex?: number;
 }
+
+/**
+ * 充模式:contain 留黑边 / stretch 撑满
+ */
+export type VideoFitMode = 'contain' | 'stretch';
 
 /**
  * Player 与 MonitorSlot 之间的"内部规范化"形态:
@@ -173,15 +152,8 @@ function wrapRoot(el: HTMLElement, zIndex: number): HTMLElement {
 }
 
 /**
- * 把 jessibuca 兼容的 useMSE/useWCS/decoderBackend 字段归一为最终的 RenderBackend。
- * 优先级:显式 decoderBackend > (useMSE,useWCS) > 默认 'auto'。
+ * 优先级:显式 decoderBackend 默认 'auto'。
  */
 export function resolveDecoderBackend(opts: PlayerOptions): NonNullable<PlayerOptions['decoderBackend']> {
-  if (opts.decoderBackend && opts.decoderBackend !== 'auto') return opts.decoderBackend;
-  const useMSE = opts.useMSE !== false;       // jessibuca 默认 true
-  const useWCS = opts.useWCS !== false;       // jessibuca 默认 true
-  if (useMSE && useWCS) return 'auto';
-  if (useMSE) return 'mse';
-  if (useWCS) return 'webcodecs-hw';
-  return 'wasm-ffmpeg';
+  return opts.decoderBackend ?? 'auto';
 }

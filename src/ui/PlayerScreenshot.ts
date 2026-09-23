@@ -79,7 +79,7 @@ export class PlayerScreenshot {
     return PlayerScreenshot.captureFromCanvas(target);
   }
 
-  /** 推荐文件名(jessibuca 约定:`name` + 时间戳 + 后缀) */
+  /** 推荐文件名(约定:`name` + 时间戳 + 后缀) */
   static suggestFilename(name: string | undefined, ext: string): string {
     const safe = (name ?? 'capture').replace(/[^\w\-_.]/g, '_');
     return `${safe}-${new Date().toISOString().replace(/[:.]/g, '-')}.${ext}`;
