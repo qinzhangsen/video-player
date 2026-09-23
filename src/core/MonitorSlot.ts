@@ -252,9 +252,10 @@ export class MonitorSlot {
   }
 
   pause(): void {
-    this.started = false;
     if (this.transport) {
       this.transport.close();
+    } else if (this.pipeline.pause) {
+      this.pipeline.pause();
     } else if (this.pipeline.unload) {
       this.pipeline.unload();
     }
@@ -262,6 +263,13 @@ export class MonitorSlot {
   }
 
   resume(): void {
+    if (this.pipeline.resume) {
+      void this.pipeline.resume();
+      if (this.status !== 'error' && this.status !== 'frozen') {
+        this.setStatus('playing');
+      }
+      return;
+    }
     this.start();
   }
 

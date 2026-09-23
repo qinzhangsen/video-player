@@ -93,8 +93,16 @@ export interface RenderPipeline {
    */
   load?(source: SourceOptions): void;
   /**
-   * 当 ownsTransport === true 时由 MonitorSlot.pause() 调用,代替 transport.close()。
-   * 默认实现 no-op。
+   * 软暂停（可选）。MonitorSlot.pause() 优先调用此方法，避免销毁式 unload。
+   * 同一管线后续可被 resume() 唤醒。
+   */
+  pause?(): void;
+  /**
+   * 软恢复（可选）。与 pause() 配对，MonitorSlot.resume() 优先调用。
+   */
+  resume?(): Promise<void>;
+  /**
+   * 硬销毁（可选）。MonitorSlot 仅在 destroy/dispose 时调用；pause 不会触发。
    */
   unload?(): void;
 

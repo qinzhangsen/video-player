@@ -29,6 +29,7 @@ import {
 } from './types';
 import { ErrorCode, classifyError } from '../shared/error-code';
 import { slotIdJitterMs } from '../shared/jitter';
+import { placeholderColor } from './utils/pipeline-utils';
 
 interface PlaceholderConfig {
   fill: string;
@@ -258,7 +259,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       // AAC 原生音轨可以跟随 MSE 追赶；fork 识别到外置 G.711 后会动态关闭直接 seek，
       // 避免连续 PCM 因视频 currentTime 跳变而被反复截断。
       enableStashBuffer: true,
-      stashInitialSize: 256,        // KB
+      stashInitialSize: 512,        // KB
       isLive: this.isLive,
       liveBufferLatencyChasing: this.isLive,
       liveBufferLatencyMinRemain: this.videoBuffer / 2,
@@ -363,6 +364,32 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     }, delayMs);
 
     this.clearWatchdog();
+  }
+
+  /** 暂停 */
+  pause(): void {
+    if (!this.player) return;
+    try {
+      this.player.pause();
+      if (this.hybridAudio) this.audio.suspendMediaClock();
+      this.setState('paused');
+    } catch { /* ignore */ }
+  }
+
+  /** 恢复播放 */
+  async resume(): Promise<void> {
+    if (!this.player) return;
+    try {
+      const p = this.player.play();
+      if (p && typeof (p as Promise<unknown>).then === 'function') {
+        await (p as Promise<void>).catch(() => {});
+      }
+    } catch { /* ignore */ }
+    this.startVideoClock();
+    if (this.hybridAudio && this.video) {
+      this.publishVideoClock(this.video.currentTime, 0, performance.now(), true);
+    }
+    this.setState('playing');
   }
 
   // ---------- 输入（自管理管线为空操作） ----------
@@ -660,6 +687,24 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.audio.setVideoClock(mediaTimeSeconds * 1000, video.playbackRate, contextTimeOffset);
   }
 
+  /**
+   * 停止 video clock 轮询（requestVideoFrameCallback / setInterval）。
+   * 与 stopHybridAudio() 的区别：不终止 audio decoder、不清 hybridAudio 状态。
+   */
+  private stopVideoClock(): void {
+    if (this.videoFrameCallbackId !== null && this.video
+      && typeof this.video.cancelVideoFrameCallback === 'function') {
+      this.video.cancelVideoFrameCallback(this.videoFrameCallbackId);
+    }
+    this.videoFrameCallbackId = null;
+    this.lastObservedVideoTime = -1;
+
+    if (this.videoClockTimer !== null) {
+      clearInterval(this.videoClockTimer);
+      this.videoClockTimer = null;
+    }
+  }
+
   private stopHybridAudio(): void {
     this.audioGeneration++;
     this.hybridAudio = false;
@@ -668,17 +713,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.pendingAudio = [];
     this.externalAudioDecoder?.terminate();
     this.externalAudioDecoder = null;
-    if (this.video && this.videoFrameCallbackId !== null
-      && typeof this.video.cancelVideoFrameCallback === 'function') {
-      this.video.cancelVideoFrameCallback(this.videoFrameCallbackId);
-    }
-    this.videoFrameCallbackId = null;
-    this.lastObservedVideoTime = -1;
-    this.lastVideoClockPublishedAt = -Infinity;
-    if (this.videoClockTimer !== null) {
-      clearInterval(this.videoClockTimer);
-      this.videoClockTimer = null;
-    }
+    this.stopVideoClock();
     this.audio.reset();
   }
 
@@ -708,21 +743,6 @@ function hasExternalAudioEvents(): boolean {
   return typeof events.EXTERNAL_AUDIO_CONFIG === 'string'
     && typeof events.EXTERNAL_AUDIO_DATA === 'string'
     && typeof events.EXTERNAL_AUDIO_RESET === 'string';
-}
-
-function placeholderColor(status: RenderStatus): string {
-  switch (status) {
-    case 'idle': return '#1f2933';
-    case 'paused': return '#2c3340';
-    case 'error': return '#3a1d1d';
-    case 'no-signal': return '#222';
-    case 'reconnecting': return '#1c2733';
-    case 'frozen': return '#3a2a1d';
-    case 'buffering': return '#1c2733';
-    case 'connecting': return '#1c2733';
-    case 'playing': return '#000';
-    default: return '#000';
-  }
 }
 
 /**

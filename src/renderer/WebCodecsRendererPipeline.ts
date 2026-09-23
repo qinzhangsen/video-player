@@ -26,6 +26,7 @@ import {
   RenderPipelineEmitter,
 } from './types';
 import { ErrorCode, classifyError } from '../shared/error-code';
+import { placeholderColor, mapDecoderErrorCode } from './utils/pipeline-utils';
 
 const VERTEX_SHADER_2 = `#version 300 es
 in vec2 a_pos;
@@ -317,7 +318,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
     }
   }
 
-  renderPlaceholder(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): void {
+  renderPlaceholder(status: RenderStatus): void {
     if (this.streamCanvas && this.streamContext) {
       const fill = placeholderColor(status);
       if (this.placeholder?.fill === fill) return;
@@ -455,15 +456,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
   }
 }
 
-function mapDecoderErrorCode(raw: string): ErrorCode {
-  const code = raw.toUpperCase();
-  if (code.includes('DECODE')) return ErrorCode.WS_FLV_DECODE_ERROR;
-  if (code.includes('NETWORK')) return ErrorCode.WS_FLV_CONNECT_FAILED;
-  if (code.includes('UNSUPPORT')) return ErrorCode.WS_FLV_DECODE_ERROR;
-  if (code.includes('TIMEOUT')) return ErrorCode.WS_FLV_NETWORK_TIMEOUT;
-  if (code in ErrorCode) return ErrorCode[code as keyof typeof ErrorCode];
-  return ErrorCode.WS_FLV_DECODE_ERROR;
-}
+/** 尽力将解码器报告的字符串错误码映射为 ErrorCode 枚举(已在 utils/pipeline-utils 中共享实现) */
 
 function compileShader(gl: WebGL2RenderingContext | WebGLRenderingContext, type: number, source: string): WebGLShader {
   const sh = gl.createShader(type);
@@ -478,13 +471,4 @@ function compileShader(gl: WebGL2RenderingContext | WebGLRenderingContext, type:
   return sh;
 }
 
-function placeholderColor(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): string {
-  switch (status) {
-    case 'idle': return '#1f2933';
-    case 'paused': return '#2c3340';
-    case 'error': return '#3a1d1d';
-    case 'no-signal': return '#222';
-    case 'buffering': return '#1c2733';
-    default: return '#000';
-  }
-}
+/** 占位背景色已迁至 utils/pipeline-utils 中的 placeholderColor() */

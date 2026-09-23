@@ -23,7 +23,7 @@ import type { SourceProtocol } from '@shared/protocol';
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.30.57.152/live/test.live.flv';
+const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/34020000001320000112_34020000001320000210.live.flv?originTypeStr=rtp_push&videoCodec=H264';
 const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
 
 // 网格规格
@@ -41,8 +41,27 @@ app.innerHTML = `
   <header class="topbar">
     <span class="brand">▶ HQ Monitor Wall</span>
     <span class="subtitle" id="mode-subtitle">32 路 · 共享 Worker</span>
+    <div class="mode-tabs" style="display:flex;gap:8px;margin-left:auto">
+      <button class="mode-tab active" id="tab-wall" data-mode="wall">📺 监控墙</button>
+      <button class="mode-tab" id="tab-single" data-mode="single">🎮 单路演示</button>
+    </div>
   </header>
-  <main class="stress-stage">
+
+  <!-- ── Single-player view ─────────────────────────── -->
+  <div id="single-view" class="single-view" style="display:none;height:calc(100vh - 56px);overflow:hidden;">
+    <div class="single-video-area">
+      <div class="single-wrap">
+        <div id="single-host"></div>
+        <div class="single-placeholder" id="single-placeholder">▶ 点击「连接」启动播放</div>
+      </div>
+    </div>
+    <div class="single-panel" id="single-panel">
+      <!-- filled by inline script below -->
+    </div>
+  </div>
+
+  <!-- ── Wall view (existing) ─────────────────────── -->
+  <main class="stress-stage" id="wall-view">
     <div class="stress-viewport">
       <div id="video-grid" class="stress-grid"></div>
     </div>
@@ -673,6 +692,227 @@ style.textContent = `
       max-height: 50vh;
     }
   }
+
+  /* ── Mode Tabs ───────────────────────────────────────── */
+  .mode-tab {
+    padding: 5px 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 20px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-family: var(--font-sans);
+    cursor: pointer;
+    transition: all 0.18s;
+  }
+  .mode-tab:hover {
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
+  }
+  .mode-tab.active {
+    background: var(--accent-cyan-dim);
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
+  }
+
+  /* ── Single View ──────────────────────────────────────── */
+  .single-view {
+    display: flex;
+    flex-direction: row;
+    height: calc(100vh - 56px);
+    overflow: hidden;
+    min-height: 0;
+  }
+  .single-video-area {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    background: #000;
+    padding: 12px;
+    overflow: hidden;
+  }
+  /* wrap 用 JS 计算保持 16:9 并填满可用空间,避免纯 CSS 的 width/height/aspect-ratio 互相干扰 */
+  .single-wrap {
+    position: relative;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #000;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.5);
+    /* width / height 由 fitSingleWrap() 在每次布局变化时设置 */
+  }
+  #single-host {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .single-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #1a2332;
+    color: var(--text-muted);
+    font-size: 14px;
+    font-family: var(--font-mono);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .single-placeholder.hidden { display: none; }
+  .single-panel {
+    width: 340px;
+    flex-shrink: 0;
+    background: var(--bg-secondary);
+    border-left: 1px solid var(--border-color);
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .single-panel::-webkit-scrollbar { width: 5px; }
+  .single-panel::-webkit-scrollbar-track { background: var(--bg-secondary); }
+  .single-panel::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 3px; }
+  .single-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: 12px;
+  }
+  .single-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-cyan);
+    margin-bottom: 8px;
+  }
+  .single-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin-bottom: 8px;
+  }
+  .single-row:last-child { margin-bottom: 0; }
+  .single-row label {
+    font-size: 9px;
+    font-weight: 500;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .single-row input,
+  .single-row select {
+    padding: 7px 9px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    color: var(--text-primary);
+    font-size: 11px;
+    font-family: var(--font-mono);
+    outline: none;
+    width: 100%;
+  }
+  .single-row input:focus,
+  .single-row select:focus { border-color: var(--accent-cyan); }
+  .single-row select option { background: var(--bg-tertiary); }
+  .single-btns {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+  .single-btn {
+    flex: 1;
+    min-width: 60px;
+    padding: 7px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.18s;
+    text-align: center;
+  }
+  .single-btn:hover:not(:disabled) {
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
+  }
+  .single-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .single-btn.primary {
+    background: linear-gradient(135deg, var(--accent-cyan) 0%, #38bdf8 100%);
+    color: var(--bg-primary);
+    border-color: transparent;
+  }
+  .single-btn.danger { border-color: rgba(248,113,113,0.4); color: var(--accent-red); }
+  .single-btn.danger:hover:not(:disabled) { background: rgba(248,113,113,0.1); }
+  .single-btn.active { border-color: var(--accent-green); color: var(--accent-green); background: rgba(74,222,128,0.08); }
+  .single-btn.recording { animation: rec-blink 1s step-end infinite; border-color: var(--accent-red); color: var(--accent-red); }
+  @keyframes rec-blink { 50% { opacity: 0.4; } }
+  .single-vol {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .single-vol-icon { font-size: 14px; cursor: pointer; flex-shrink: 0; }
+  .single-vol-slider {
+    flex: 1;
+    -webkit-appearance: none;
+    height: 3px;
+    background: var(--bg-tertiary);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+  }
+  .single-vol-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--accent-cyan);
+    cursor: pointer;
+  }
+  .single-vol-val { font-size: 10px; font-family: var(--font-mono); color: var(--text-muted); min-width: 28px; text-align: right; }
+  .single-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .single-stat { background: var(--bg-tertiary); border-radius: var(--radius-md); padding: 6px 8px; }
+  .single-stat-lbl { font-size: 8px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.4px; }
+  .single-stat-val { font-size: 14px; font-weight: 700; font-family: var(--font-mono); color: var(--text-primary); margin-top: 1px; }
+  .single-stat-val.accent { color: var(--accent-cyan); }
+  .single-stat-val.green { color: var(--accent-green); }
+  .single-stat-val.red { color: var(--accent-red); }
+  .single-kv { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.04); font-size: 10px; }
+  .single-kv:last-child { border-bottom: none; }
+  .single-kv span { color: var(--text-secondary); }
+  .single-kv b { font-family: var(--font-mono); color: var(--text-primary); font-weight: 500; }
+  .single-kv b.ok { color: var(--accent-green); }
+  .single-kv b.err { color: var(--accent-red); }
+  .single-kv b.accent { color: var(--accent-cyan); }
+  .single-time { font-size: 18px; font-weight: 700; font-family: var(--font-mono); color: var(--accent-cyan); margin-bottom: 6px; }
+  .single-time-lbl { font-size: 8px; color: var(--text-muted); text-transform: uppercase; margin-bottom: 1px; }
+  #single-error-banner {
+    position: fixed;
+    top: 62px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(248,113,113,0.15);
+    border: 1px solid var(--accent-red);
+    border-radius: var(--radius-md);
+    padding: 8px 16px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    color: var(--accent-red);
+    z-index: 9999;
+    display: none;
+    max-width: 480px;
+    text-align: center;
+  }
+  #single-error-banner.show { display: block; }
+
 `;
 document.head.appendChild(style);
 
@@ -876,7 +1116,7 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     decoderBackend: protocol === 'webrtc' ? 'webrtc' : 'mse',
     decoderMode: 'auto',
     fitMode: 'contain',
-    isLive: true,
+    isLive: false,
     autoplay: true,
     muted: true,
     rotate: Number(rotateSelect.value) as 0 | 90 | 180 | 270, // != 0 时控制条出现旋转按钮
@@ -1204,3 +1444,533 @@ log('info', '提示:本压测采用 N 个独立 Player 实例;Transport / Decode
 if (typeof MediaSource === 'undefined') {
   log('error', '当前环境不支持 MediaSource，WS-FLV/MSE 播放与 H.265 回退不可用');
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 单路完整功能演示
+// ═══════════════════════════════════════════════════════════════
+
+const DEFAULT_SINGLE_WS = 'ws://172.168.80.238:80/rtp/34020000001320000112_34020000001320000210.live.flv?originTypeStr=rtp_push&videoCodec=H264';
+const DEFAULT_SINGLE_WEBRTC = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
+
+/* ── Build single-panel HTML ──────────────────────────────── */
+function buildSinglePanel() {
+  const panel = document.getElementById('single-panel')!;
+  panel.innerHTML = `
+    <!-- ① 视频源 -->
+    <div class="single-card">
+      <div class="single-title">视频源</div>
+      <div class="single-row">
+        <label>协议</label>
+        <select id="s-protocol">
+          <option value="ws-flv" selected>ws-flv</option>
+          <option value="http-flv">http-flv</option>
+          <option value="webrtc">ZLM WebRTC</option>
+        </select>
+      </div>
+      <div class="single-row">
+        <label>URL / SDP</label>
+        <input id="s-url" type="text" placeholder="wss://..." />
+      </div>
+      <div class="single-row" id="s-row-audio">
+        <label>音频</label>
+        <select id="s-audio">
+          <option value="disabled" selected>关闭音频</option>
+          <option value="auto">自动识别（AAC / PCMA / PCMU）</option>
+        </select>
+      </div>
+      <div class="single-row" id="s-row-webrtc" style="display:none">
+        <label>优先编码</label>
+        <select id="s-codec">
+          <option value="h264" selected>H.264</option>
+          <option value="h265">H.265 (回退 MSE)</option>
+        </select>
+      </div>
+      <div class="single-btns">
+        <button class="single-btn primary" id="s-connect">▶ 连接</button>
+        <button class="single-btn danger" id="s-disconnect">■ 断开</button>
+      </div>
+    </div>
+
+    <!-- ② 截图 / 录像 -->
+    <div class="single-card">
+      <div class="single-title">截图 / 录像</div>
+      <div class="single-btns">
+        <button class="single-btn" id="s-screenshot" disabled>📷 截图</button>
+        <button class="single-btn" id="s-record">⏺ 录像</button>
+      </div>
+      <div class="single-kv" style="margin-top:6px">
+        <span>录像时长</span><b id="s-rec-time">—</b>
+      </div>
+      <div class="single-kv">
+        <span>录像大小</span><b id="s-rec-size">—</b>
+      </div>
+    </div>
+
+    <!-- ③ 播放时间 -->
+    <div class="single-card">
+      <div class="single-title">播放时间</div>
+      <div class="single-time" id="s-pts">00:00.000</div>
+      <div class="single-kv">
+        <span>回放时间</span><b id="s-playback">—</b>
+      </div>
+    </div>
+
+    <!-- ④ 播放控制 -->
+    <div class="single-card">
+      <div class="single-title">播放控制</div>
+      <div class="single-vol">
+        <span class="single-vol-icon" id="s-vol-icon">🔈</span>
+        <input class="single-vol-slider" id="s-vol" type="range" min="0" max="100" value="100" />
+        <span class="single-vol-val" id="s-vol-val">100%</span>
+      </div>
+      <div class="single-btns">
+        <button class="single-btn" id="s-pause" disabled>⏸ 暂停</button>
+        <button class="single-btn" id="s-resume" disabled>▶ 恢复</button>
+        <button class="single-btn" id="s-fullscreen" disabled>⛶ 全屏</button>
+      </div>
+      <div class="single-btns" style="margin-top:5px">
+        <button class="single-btn" id="s-rotate" disabled>↻ 旋转</button>
+        <button class="single-btn" id="s-scale" disabled>🔍 缩放</button>
+        <button class="single-btn" id="s-reset" disabled>⟳ 重置</button>
+      </div>
+    </div>
+
+    <!-- ⑤ 水印 -->
+    <div class="single-card">
+      <div class="single-title">水印</div>
+      <div class="single-row">
+        <label>水印文字</label>
+        <input id="s-wm-text" type="text" placeholder="CAM-01 大厅" value="CAM-01 大厅" />
+      </div>
+      <div class="single-row">
+        <label>刷新间隔 (ms, 0=静态)</label>
+        <input id="s-wm-interval" type="number" min="0" max="60000" value="0" />
+      </div>
+      <div class="single-btns">
+        <button class="single-btn" id="s-wm-set" disabled>💧 设置</button>
+        <button class="single-btn" id="s-wm-clear" disabled>✕ 清除</button>
+      </div>
+    </div>
+
+    <!-- ⑥ 播放统计 -->
+    <div class="single-card">
+      <div class="single-title">播放统计</div>
+      <div class="single-stats">
+        <div class="single-stat">
+          <div class="single-stat-lbl">解码后端</div>
+          <div class="single-stat-val accent" id="s-be">—</div>
+        </div>
+        <div class="single-stat">
+          <div class="single-stat-lbl">FPS</div>
+          <div class="single-stat-val accent" id="s-fps2">0.0</div>
+        </div>
+        <div class="single-stat">
+          <div class="single-stat-lbl">码率</div>
+          <div class="single-stat-val" id="s-br">—</div>
+        </div>
+        <div class="single-stat">
+          <div class="single-stat-lbl">丢帧</div>
+          <div class="single-stat-val" id="s-drop">0</div>
+        </div>
+      </div>
+      <div class="single-kv" style="margin-top:6px">
+        <span>状态</span><b id="s-stat-status">idle</b>
+      </div>
+      <div class="single-kv">
+        <span>错误</span><b id="s-err" class="err">—</b>
+      </div>
+    </div>
+
+    <!-- ⑦ 键盘快捷键 -->
+    <div class="single-card">
+      <div class="single-title">键盘快捷键</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:3px;font-size:10px;color:var(--text-secondary)">
+        <span><kbd style="padding:1px 4px;background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:3px;font-family:var(--font-mono);font-size:9px">Space</kbd> 播放/暂停</span>
+        <span><kbd style="padding:1px 4px;background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:3px;font-family:var(--font-mono);font-size:9px">M</kbd> 静音</span>
+        <span><kbd style="padding:1px 4px;background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:3px;font-family:var(--font-mono);font-size:9px">F</kbd> 全屏</span>
+        <span><kbd style="padding:1px 4px;background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:3px;font-family:var(--font-mono);font-size:9px">S</kbd> 截图</span>
+        <span><kbd style="padding:1px 4px;background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:3px;font-family:var(--font-mono);font-size:9px">← →</kbd> 音量</span>
+        <span><kbd style="padding:1px 4px;background:var(--bg-tertiary);border:1px solid var(--border-color);border-radius:3px;font-family:var(--font-mono);font-size:9px">Esc</kbd> 退出全屏</span>
+      </div>
+    </div>
+  `;
+}
+
+/* ── Single player state ──────────────────────────────────── */
+let singlePlayer: Player | null = null;
+let sIsPlaying = false;
+let sIsRecording = false;
+let sRecTimer: ReturnType<typeof setInterval> | null = null;
+let sRecStartMs = 0;
+let sCurrentRotate = 0;
+let sCurrentScale = 1;
+
+/* ── Single player wiring ─────────────────────────────────── */
+function wireSinglePlayer() {
+  const sProtocol = document.getElementById('s-protocol') as HTMLSelectElement;
+  const sUrl = document.getElementById('s-url') as HTMLInputElement;
+  const sAudio = document.getElementById('s-audio') as HTMLSelectElement;
+  const sRowWebrtc = document.getElementById('s-row-webrtc') as HTMLElement;
+  const sCodec = document.getElementById('s-codec') as HTMLSelectElement;
+  const sConnect = document.getElementById('s-connect') as HTMLButtonElement;
+  const sDisconnect = document.getElementById('s-disconnect') as HTMLButtonElement;
+  const sScreenshot = document.getElementById('s-screenshot') as HTMLButtonElement;
+  const sRecord = document.getElementById('s-record') as HTMLButtonElement;
+  const sPause = document.getElementById('s-pause') as HTMLButtonElement;
+  const sResume = document.getElementById('s-resume') as HTMLButtonElement;
+  const sFullscreen = document.getElementById('s-fullscreen') as HTMLButtonElement;
+  const sRotate = document.getElementById('s-rotate') as HTMLButtonElement;
+  const sScaleEl = document.getElementById('s-scale') as HTMLButtonElement;
+  const sReset = document.getElementById('s-reset') as HTMLButtonElement;
+  const sWmSet = document.getElementById('s-wm-set') as HTMLButtonElement;
+  const sWmClear = document.getElementById('s-wm-clear') as HTMLButtonElement;
+  const sVol = document.getElementById('s-vol') as HTMLInputElement;
+  const sVolVal = document.getElementById('s-vol-val') as HTMLElement;
+  const sVolIcon = document.getElementById('s-vol-icon') as HTMLElement;
+  const sPts = document.getElementById('s-pts') as HTMLElement;
+  const sPlayback = document.getElementById('s-playback') as HTMLElement;
+  const sRecTime = document.getElementById('s-rec-time') as HTMLElement;
+  const sRecSize = document.getElementById('s-rec-size') as HTMLElement;
+  const sBe = document.getElementById('s-be') as HTMLElement;
+  const sFps2 = document.getElementById('s-fps2') as HTMLElement;
+  const sBr = document.getElementById('s-br') as HTMLElement;
+  const sDrop = document.getElementById('s-drop') as HTMLElement;
+  const sStatStatus = document.getElementById('s-stat-status') as HTMLElement;
+  const sErr = document.getElementById('s-err') as HTMLElement;
+  const sPlaceholder = document.getElementById('single-placeholder') as HTMLElement;
+  const sBackendBadge = document.getElementById('backend-badge') as HTMLElement;
+
+  function enableSingleControls(enabled: boolean) {
+    sScreenshot.disabled = !enabled;
+    sPause.disabled = !enabled;
+    sResume.disabled = !enabled;
+    sFullscreen.disabled = !enabled;
+    sRotate.disabled = !enabled;
+    sScaleEl.disabled = !enabled;
+    sReset.disabled = !enabled;
+    sWmSet.disabled = !enabled;
+    sWmClear.disabled = !enabled;
+  }
+
+  function fmtPts(ptsSec: number | null | undefined): string {
+    if (ptsSec == null) return '—';
+    const ms = Math.floor(ptsSec * 1000);
+    const m = Math.floor(ms / 60000);
+    const s = Math.floor((ms % 60000) / 1000);
+    const msStr = String(ms % 1000).padStart(3, '0');
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${msStr}`;
+  }
+
+  function sBuildSource() {
+    if (sProtocol.value === 'webrtc') {
+      return {
+        protocol: 'webrtc' as const,
+        url: sUrl.value.trim() || DEFAULT_SINGLE_WEBRTC,
+        signaling: 'zlm-sdk' as const,
+        preferredCodec: sCodec.value as 'h264' | 'h265',
+        receiveAudio: false,
+        autoReconnect: true,
+        maxReconnectAttempts: 5,
+        reconnectDelayMs: 2000,
+        firstFrameTimeoutMs: 8000,
+        fallback: { protocol: 'ws-flv' as const, url: DEFAULT_SINGLE_WS },
+      };
+    }
+    return {
+      protocol: sProtocol.value as SourceProtocol,
+      url: sUrl.value.trim() || DEFAULT_SINGLE_WS,
+      receiveAudio: sAudio.value === 'auto',
+      autoReconnect: true,
+      maxReconnectAttempts: 5,
+      reconnectDelayMs: 2000,
+    };
+  }
+
+  function sConnectPlayer() {
+    if (singlePlayer) { singlePlayer.destroy(); singlePlayer = null; }
+    sPlaceholder.classList.add('hidden');
+    singlePlayer = new Player({
+      container: '#single-host',
+      source: sBuildSource() as SourceOptions,
+      decoderBackend: (sProtocol.value === 'webrtc' ? 'webrtc' : 'mse') as 'mse' | 'webrtc',
+      decoderMode: 'auto',
+      fitMode: 'contain',
+      isLive: false,
+      autoplay: true,
+      muted: false,
+      heartbeat: 2000,
+      timeout: 10_000,
+      showBandwidth: true,
+    });
+    sIsPlaying = false;
+    enableSingleControls(false);
+    sStatStatus.textContent = 'connecting';
+    sStatStatus.className = 'ok';
+
+    singlePlayer.on('play', () => {
+      sIsPlaying = true;
+      enableSingleControls(true);
+      sStatStatus.textContent = 'playing';
+      sStatStatus.className = 'ok';
+      sBackendBadge.textContent = sProtocol.value === 'webrtc' ? 'WebRTC' : 'MSE';
+    });
+    singlePlayer.on('state', (status) => {
+      sStatStatus.textContent = status;
+      sStatStatus.className = status === 'playing' ? 'ok' : status === 'buffering' ? '' : status === 'error' || status === 'no-signal' ? 'err' : '';
+      sPause.disabled = !(status === 'playing');
+      sResume.disabled = !(status === 'paused');
+    });
+    singlePlayer.on('stats', (stats) => {
+      if (stats.decoder) {
+        sBe.textContent = stats.decoder.backend;
+        sFps2.textContent = stats.decoder.fps?.toFixed(1) ?? '—';
+        sDrop.textContent = String(stats.decoder.dropped ?? 0);
+      }
+      if (stats.transport?.bitrateBps) {
+        const bps = stats.transport.bitrateBps;
+        sBr.textContent = bps >= 1_000_000 ? `${(bps / 1_000_000).toFixed(2)} Mbps` : `${(bps / 1_000).toFixed(0)} Kbps`;
+      }
+      sErr.textContent = stats.lastError?.code ?? '—';
+    });
+    singlePlayer.on('timeUpdate', ({ currentTime, pts }) => {
+      sPts.textContent = fmtPts(pts);
+      sPlayback.textContent = fmtPts(currentTime);
+    });
+    singlePlayer.on('error', ({ code, message }) => {
+      sErr.textContent = `${code}`;
+      console.error('[single]', code, message);
+    });
+    singlePlayer.on('volume', ({ volume, muted }) => {
+      sVol.value = String(Math.round(volume * 100));
+      sVolVal.textContent = `${Math.round(volume * 100)}%`;
+      sVolIcon.textContent = muted ? '🔇' : (volume < 0.3 ? '🔉' : '🔈');
+    });
+    singlePlayer.on('fullscreen', ({ fullscreen }) => {
+      sFullscreen.textContent = fullscreen ? '⛶ 退出' : '⛶ 全屏';
+      sFullscreen.classList.toggle('active', fullscreen);
+    });
+    singlePlayer.on('recordStart', () => {
+      sIsRecording = true;
+      sRecStartMs = performance.now();
+      sRecord.textContent = '⏹ 停止';
+      sRecord.classList.add('recording');
+      sRecTime.textContent = '0:00';
+      sRecSize.textContent = '0 KB';
+      sRecTimer = setInterval(() => {
+        const sec = Math.floor((performance.now() - sRecStartMs) / 1000);
+        sRecTime.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      }, 1000);
+    });
+    singlePlayer.on('recordStop', (result) => {
+      sIsRecording = false;
+      if (sRecTimer != null) { clearInterval(sRecTimer); sRecTimer = null; }
+      sRecord.textContent = '⏺ 录像';
+      sRecord.classList.remove('recording');
+      if (result) sRecSize.textContent = `${(result.bytesRecorded / 1024 / 1024).toFixed(2)} MB`;
+    });
+    singlePlayer.on('destroy', () => {
+      sIsPlaying = false;
+      enableSingleControls(false);
+      sPlaceholder.classList.remove('hidden');
+      sBackendBadge.textContent = '未连接';
+      sStatStatus.textContent = 'idle';
+      sStatStatus.className = '';
+      if (sIsRecording) {
+        sIsRecording = false;
+        if (sRecTimer != null) { clearInterval(sRecTimer); sRecTimer = null; }
+        sRecord.textContent = '⏺ 录像';
+        sRecord.classList.remove('recording');
+        sRecTime.textContent = '—';
+        sRecSize.textContent = '—';
+      }
+      singlePlayer = null;
+    });
+  }
+
+  function sDisconnectPlayer() {
+    if (singlePlayer) singlePlayer.destroy();
+    sPlaceholder.classList.remove('hidden');
+    sIsPlaying = false;
+    enableSingleControls(false);
+    sBackendBadge.textContent = '未连接';
+    sStatStatus.textContent = 'idle';
+    sStatStatus.className = '';
+    if (sIsRecording) {
+      sIsRecording = false;
+      if (sRecTimer != null) { clearInterval(sRecTimer); sRecTimer = null; }
+      sRecord.textContent = '⏺ 录像';
+      sRecord.classList.remove('recording');
+      sRecTime.textContent = '—';
+      sRecSize.textContent = '—';
+    }
+    singlePlayer = null;
+  }
+
+  /* ── Protocol UI ─── */
+  sProtocol.addEventListener('change', () => {
+    const isWebRTC = sProtocol.value === 'webrtc';
+    sRowWebrtc.style.display = isWebRTC ? 'block' : 'none';
+    document.getElementById('s-row-audio')!.style.display = isWebRTC ? 'none' : 'block';
+    sUrl.placeholder = isWebRTC ? DEFAULT_SINGLE_WEBRTC : DEFAULT_SINGLE_WS;
+  });
+
+  /* ── Buttons ─── */
+  sConnect.addEventListener('click', sConnectPlayer);
+  sDisconnect.addEventListener('click', sDisconnectPlayer);
+
+  sScreenshot.addEventListener('click', async () => {
+    const result = await singlePlayer?.screenshot('hq-single');
+    if (result) console.info('[single] 截图:', result.width, 'x', result.height);
+  });
+
+  sRecord.addEventListener('click', () => {
+    if (!singlePlayer) return;
+    if (sIsRecording) { singlePlayer.stopRecord(); }
+    else { singlePlayer.startRecord('hq-single'); }
+  });
+
+  sPause.addEventListener('click', () => { singlePlayer?.pause(); });
+  sResume.addEventListener('click', () => { singlePlayer?.resume(); });
+
+  sFullscreen.addEventListener('click', () => {
+    if (!singlePlayer) return;
+    if (singlePlayer.isFullscreen()) singlePlayer.quitFullscreen();
+    else singlePlayer.fullscreen();
+  });
+
+  sRotate.addEventListener('click', () => {
+    if (!singlePlayer) return;
+    sCurrentRotate = (sCurrentRotate + 90) % 360;
+    singlePlayer.setRotate(sCurrentRotate);
+  });
+
+  sScaleEl.addEventListener('click', () => {
+    if (!singlePlayer) return;
+    sCurrentScale = sCurrentScale >= 2 ? 1 : +(sCurrentScale + 0.5).toFixed(1);
+    singlePlayer.setScale(sCurrentScale);
+  });
+
+  sReset.addEventListener('click', () => {
+    if (!singlePlayer) return;
+    sCurrentRotate = 0;
+    sCurrentScale = 1;
+    singlePlayer.setRotate(0);
+    singlePlayer.setScale(1);
+  });
+
+  /* ── Watermark ─── */
+  const sWmText = document.getElementById('s-wm-text') as HTMLInputElement;
+  const sWmInterval = document.getElementById('s-wm-interval') as HTMLInputElement;
+  sWmSet.addEventListener('click', () => {
+    if (!singlePlayer) return;
+    const interval = parseInt(sWmInterval.value, 10) || 0;
+    const opts: Parameters<Player['setWatermark']>[0] = {
+      text: sWmText.value || undefined,
+      fontSize: 16,
+      color: '#4ad6ff',
+      alpha: 0.8,
+      posx: 0.02,
+      posy: 0.96,
+    };
+    if (interval > 0) {
+      opts.intervalMs = interval;
+      opts.textGenerator = () => `${sWmText.value} · ${new Date().toLocaleTimeString()}`;
+    }
+    singlePlayer.setWatermark(opts);
+  });
+  sWmClear.addEventListener('click', () => { singlePlayer?.setWatermark(null); });
+
+  /* ── Volume ─── */
+  sVol.addEventListener('input', () => {
+    singlePlayer?.setVolume(Number(sVol.value) / 100);
+  });
+  sVolIcon.addEventListener('click', () => { singlePlayer?.toggleMute(); });
+
+  /* ── Keyboard shortcuts ─── */
+  document.addEventListener('keydown', (e) => {
+    if (!singlePlayer) return;
+    if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'SELECT') return;
+    if (e.code === 'Space') { e.preventDefault(); sIsPlaying ? singlePlayer.pause() : singlePlayer.resume(); }
+    else if (e.code === 'KeyM') { e.preventDefault(); singlePlayer.toggleMute(); }
+    else if (e.code === 'KeyF') { e.preventDefault(); singlePlayer.isFullscreen() ? singlePlayer.quitFullscreen() : singlePlayer.fullscreen(); }
+    else if (e.code === 'KeyS' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); singlePlayer.screenshot('hq-keyboard'); }
+    else if (e.code === 'ArrowLeft') { e.preventDefault(); singlePlayer.setVolume(Math.max(0, singlePlayer.getVolume() - 0.05)); }
+    else if (e.code === 'ArrowRight') { e.preventDefault(); singlePlayer.setVolume(Math.min(1, singlePlayer.getVolume() + 0.05)); }
+  });
+}
+
+/* ── Mode tab switching ────────────────────────────────────── */
+type DemoMode = 'wall' | 'single';
+let currentMode: DemoMode = 'wall';
+
+/* 让 .single-wrap 在 (video-area - padding) 内维持 16:9,
+   当父容器尺寸变化(窗口缩放、切 tab、播放器内嵌全屏)时同步重算。 */
+function fitSingleWrap(): void {
+  const wrap = document.querySelector('.single-wrap') as HTMLElement | null;
+  const area = document.querySelector('.single-video-area') as HTMLElement | null;
+  if (!wrap || !area) return;
+  const aw = area.clientWidth - 24;  // 减去 padding (12 * 2)
+  const ah = area.clientHeight - 24;
+  if (aw <= 0 || ah <= 0) return;
+  // 16:9 = width = height * 16/9
+  let w: number;
+  let h: number;
+  if (aw / ah > 16 / 9) {
+    // 父容器更宽 → 受高度限制
+    h = ah;
+    w = h * 16 / 9;
+  } else {
+    // 父容器更窄 → 受宽度限制
+    w = aw;
+    h = w * 9 / 16;
+  }
+  wrap.style.width = `${Math.floor(w)}px`;
+  wrap.style.height = `${Math.floor(h)}px`;
+}
+
+const singleResizeObserver = new ResizeObserver(() => fitSingleWrap());
+
+function switchMode(mode: DemoMode) {
+  if (mode === currentMode) return;
+
+  // disconnect wall if switching away
+  if (currentMode === 'wall') {
+    disconnectAll();
+  } else if (currentMode === 'single') {
+    // single player disconnect handled by its own button
+  }
+
+  currentMode = mode;
+
+  const wallView = document.getElementById('wall-view') as HTMLElement;
+  const singleView = document.getElementById('single-view') as HTMLElement;
+  const tabWall = document.getElementById('tab-wall') as HTMLButtonElement;
+  const tabSingle = document.getElementById('tab-single') as HTMLButtonElement;
+
+  if (mode === 'wall') {
+    wallView.style.display = 'grid';
+    singleView.style.display = 'none';
+    tabWall.classList.add('active');
+    tabSingle.classList.remove('active');
+    singleResizeObserver.disconnect();
+  } else {
+    wallView.style.display = 'none';
+    singleView.style.display = 'flex';
+    tabWall.classList.remove('active');
+    tabSingle.classList.add('active');
+    // 启动 ResizeObserver 跟踪容器尺寸变化,保证 wrap 始终 16:9 + 完整可见
+    const area = document.querySelector('.single-video-area');
+    if (area) singleResizeObserver.observe(area);
+    requestAnimationFrame(fitSingleWrap);
+  }
+}
+
+document.getElementById('tab-wall')!.addEventListener('click', () => switchMode('wall'));
+document.getElementById('tab-single')!.addEventListener('click', () => switchMode('single'));
+
+/* ── Bootstrap single view ──────────────────────────────────── */
+buildSinglePanel();
+wireSinglePlayer();
+
+/* 安全网:窗口尺寸变化时也触发 fitSingleWrap() (某些浏览器 ResizeObserver 对顶层 resize 不触发) */
+window.addEventListener('resize', fitSingleWrap);

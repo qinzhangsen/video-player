@@ -200,7 +200,7 @@ player.on('error', (err, code) => ...);
         if (state.player) { state.player.destroy(); state.player = null; }
         state.player = new Player({
           container: playerHost,
-          isLive: true,
+          isLive: false,
           videoBuffer: 0.8,
           useMSE: true, useWCS: true,
           decoderBackend: $('backend').value === 'auto' ? 'auto' : $('backend').value,

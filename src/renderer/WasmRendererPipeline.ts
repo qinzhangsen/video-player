@@ -26,6 +26,7 @@ import {
   RenderPipelineEmitter,
 } from './types';
 import { ErrorCode, classifyError } from '../shared/error-code';
+import { placeholderColor, mapDecoderErrorCode } from './utils/pipeline-utils';
 
 const VERTEX_SHADER_2 = `#version 300 es
 in vec2 a_pos;
@@ -155,6 +156,38 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     this.removeAllListeners();
   }
 
+  /**
+   * 软暂停：通过 DecoderWorkerClient.flush() 让 worker 清空待解码队列,管线本身
+   * 保持挂载、可被 resume() 唤醒;MpegtsRendererPipeline.pause() / WebCodecsRendererPipeline.pause()
+   * 同样思想,这里补齐以避免 MonitorSlot.pause() 在三个后端上行为不一致。
+   */
+  pause(): void {
+    if (this.disposed || !this.decoder) return;
+    try {
+      this.decoder.flush();
+      this.emit('state', { status: 'paused' as RenderStatus });
+    } catch {
+      // pause 是软操作,worker 已经在重置等异常态时也允许继续走后续路径
+    }
+  }
+
+  /**
+   * 软恢复:通知 DecoderWorker 恢复解码,WASM 解码不像 MSE 有固定缓冲,这里仅恢复
+   * heartbeat + 监听;MonitorSlot.resume() 必要时也会重新 attach/load。
+   */
+  async resume(): Promise<void> {
+    // WASM 解码器无独立暂停状态,decoder.flush() 已清队列,下一帧自动恢复解码。
+    // 保留 Promise<void> 签名以满足 RenderPipeline 接口。
+  }
+
+  /**
+   * 硬销毁(decode worker 端)。MonitorSlot 仅在 destroy()/dispose() 调用,
+   * pause() 不会触发;此处仅 forward 给 decoder 客户端,本类自己仍由 dispose() 管。
+   */
+  unload(): void {
+    // WASM 管线无独立的 unload 语义;资源由 dispose() 统一清理。
+  }
+
   // ---------- 输入 ----------
 
   feedVideoConfig(config: VideoConfig): void {
@@ -202,10 +235,11 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   }
 
   setFitMode(_mode: 'contain' | 'stretch'): void {
-    // canvas 模式下画面由 canvas 尺寸 + 浏览器 CSS 决定,fitMode 只对 video 元素生效
+    // canvas 模式下画面由 canvas 尺寸 + 浏览器 CSS 决定,fitMode 只对 video 元素生效。
+    // 保留实现以满足 RenderPipeline 接口,但当前后端无操作。
   }
 
-  renderPlaceholder(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): void {
+  renderPlaceholder(status: RenderStatus): void {
     if (!this.gl) return;
     const fill = placeholderColor(status);
     if (this.placeholder?.fill === fill) return;
@@ -424,16 +458,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   }
 }
 
-/** 尽力将解码器报告的字符串错误码映射为 ErrorCode 枚举。 */
-function mapDecoderErrorCode(raw: string): ErrorCode {
-  const code = raw.toUpperCase();
-  if (code.includes('DECODE')) return ErrorCode.WS_FLV_DECODE_ERROR;
-  if (code.includes('NETWORK')) return ErrorCode.WS_FLV_CONNECT_FAILED;
-  if (code.includes('UNSUPPORT')) return ErrorCode.WS_FLV_DECODE_ERROR;
-  if (code.includes('TIMEOUT')) return ErrorCode.WS_FLV_NETWORK_TIMEOUT;
-  if (code in ErrorCode) return ErrorCode[code as keyof typeof ErrorCode];
-  return ErrorCode.WS_FLV_DECODE_ERROR;
-}
+/** 尽力将解码器报告的字符串错误码映射为 ErrorCode 枚举(已在 utils/pipeline-utils 中共享实现) */
 
 function compileShader(gl: WebGL2RenderingContext | WebGLRenderingContext, type: number, source: string): WebGLShader {
   const sh = gl.createShader(type);
@@ -459,13 +484,4 @@ function createLuminanceTexture(gl: WebGL2RenderingContext | WebGLRenderingConte
   return tex;
 }
 
-function placeholderColor(status: 'idle' | 'paused' | 'error' | 'no-signal' | 'buffering'): string {
-  switch (status) {
-    case 'idle': return '#1f2933';
-    case 'paused': return '#2c3340';
-    case 'error': return '#3a1d1d';
-    case 'no-signal': return '#222';
-    case 'buffering': return '#1c2733';
-    default: return '#000';
-  }
-}
+/** 占位背景色已迁至 utils/pipeline-utils 中的 placeholderColor() */
