@@ -22,6 +22,9 @@
   （默认 25 fps）。每个裸流 WebSocket 二进制消息在进入 JMuxer 前会跳过
   `source.rawPacketHeaderBytes` 字节（默认 28；消息直接以 Annex-B 起始码开头时设为 `0`）。
 - **五种渲染后端** —— MSE（mpegts.js）、WebCodecs 硬解 / 软解、FFmpeg-WASM、ZLMediaKit WebRTC。
+- **统一 FLV Demux/Remux** —— 项目 Worker 与 mpegts.js MSE 路线共同使用
+  `@hq-video/fmp4-remuxer` 中的流式 FLV demux；H.264/H.265、AAC、G.711 的容器解析只维护一份。
+  mpegts.js 继续负责网络 IO、Worker、SourceBuffer、背压、缓冲清理和直播延迟控制。
 - **结构化错误码** —— 所有传输层 / 渲染管线失败都会被标记为 `ErrorCode` 枚举
   （如 `WS_FLV_CONNECT_FAILED`、`WEBRTC_ICE_FAILED`、`WEBRTC_SIGNALING_AUTH_FAILED` …）并附
   严重级别，使告警与自动恢复逻辑可以基于意图分支，而不是正则匹配。

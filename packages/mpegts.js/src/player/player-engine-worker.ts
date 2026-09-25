@@ -239,7 +239,12 @@ const PlayerEngineWorker = (self: DedicatedWorkerGlobalScope) => {
             emitPlayerEventsExtraData(PlayerEvents.EXTERNAL_AUDIO_CONFIG, config);
         });
         transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_DATA, (packet: any) => {
-            emitPlayerEventsExtraData(PlayerEvents.EXTERNAL_AUDIO_DATA, packet, [packet.data]);
+            const data = toTransferableArrayBuffer(packet.data);
+            emitPlayerEventsExtraData(
+                PlayerEvents.EXTERNAL_AUDIO_DATA,
+                {...packet, data},
+                [data],
+            );
         });
         transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_RESET, () => {
             emitPlayerEventsExtraData(PlayerEvents.EXTERNAL_AUDIO_RESET, undefined);
@@ -358,6 +363,18 @@ const PlayerEngineWorker = (self: DedicatedWorkerGlobalScope) => {
             event: event,
             extraData: extraData,
         } as WorkerMessagePacketPlayerEventExtraData, transfer ?? []);
+    }
+
+    function toTransferableArrayBuffer(data: unknown): ArrayBuffer {
+        if (data instanceof ArrayBuffer) {
+            return data;
+        }
+        if (ArrayBuffer.isView(data)) {
+            // TypedArray 本身不能放入 transfer list；复制成独立 ArrayBuffer，避免
+            // detach 仍被 demuxer 或其他 packet 引用的底层网络缓冲。
+            return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+        }
+        throw new TypeError('External audio packet data must be an ArrayBuffer or TypedArray');
     }
 
     function onLogcatCallback(type: string, str: string): void {

@@ -160,10 +160,22 @@ let TransmuxingWorker = function (self) {
     }
 
     function onExternalAudioData(packet) {
+        const data = toTransferableArrayBuffer(packet.data);
         self.postMessage({
             msg: TransmuxingEvents.EXTERNAL_AUDIO_DATA,
-            data: packet
-        }, [packet.data]);
+            data: Object.assign({}, packet, {data})
+        }, [data]);
+    }
+
+    function toTransferableArrayBuffer(data) {
+        if (data instanceof ArrayBuffer) {
+            return data;
+        }
+        if (ArrayBuffer.isView(data)) {
+            // 兼容第三方 demuxer 返回 TypedArray；复制可避免 detach 共享输入缓冲。
+            return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+        }
+        throw new TypeError('External audio packet data must be an ArrayBuffer or TypedArray');
     }
 
     function onExternalAudioReset() {

@@ -2,7 +2,8 @@
  * MSE 渲染管线 —— 基于 mpegts.js 的实现。
  *
  * 与原 MseRendererPipeline(自己写 fMP4 muxer / 手动 appendBuffer 到 MediaSource)的差别:
- * - WS-FLV 流的解复用 + fMP4 mux + MediaSource 喂数据全部交给 mpegts.js。
+ * - mpegts.js 继续负责 WS/HTTP IO、Worker、MediaSource、SourceBuffer 与直播缓冲控制；
+ *   FLV demux 和 fMP4 remux 则通过适配器统一到 `@hq-video/fmp4-remuxer`。
  * - 整个传输(WebSocket 连接)也由 mpegts.js 内部管理,所以这个管线声明 ownsTransport = true,
  *   MonitorSlot 不会为它创建 TransportWorkerClient,直接调用 pipeline.load(source)。
  * - 我们只负责把 mpegts.js 的事件(MEDIA_INFO / ERROR / STATISTICS_INFO / RECOVERED_EARLY_EOF)
@@ -264,7 +265,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       autoCleanupSourceBuffer: true,
       // 音频开启后补齐不连续的时间戳间隙，避免 AAC 断续和音画同步抖动。
       fixAudioTimestampGap: true,
-      // 仅替换 fMP4 转换；网络、解复用、MSE、背压和 seek 仍由 mpegts.js 管理。
+      // fMP4 remux 使用 workspace package；网络、MSE、背压和 seek 仍由 mpegts.js 管理。
       remuxerImplementation: 'native',
       deferLoadAfterSourceOpen: true,
       headers: source.headers,

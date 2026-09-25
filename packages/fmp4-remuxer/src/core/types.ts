@@ -54,6 +54,19 @@ export interface VideoMetadata extends CommonMetadata {
   codecHeight: number;
   presentWidth: number;
   presentHeight: number;
+  profile?: string;
+  level?: string;
+  bitDepth?: number;
+  refFrames?: number;
+  chromaFormat?: number;
+  chromaFormatString?: string;
+  sarRatio?: { width: number; height: number };
+  frameRate?: {
+    fixed: boolean;
+    fps: number;
+    fps_num: number;
+    fps_den: number;
+  };
   avcc?: Uint8Array;
   hvcc?: Uint8Array;
 }

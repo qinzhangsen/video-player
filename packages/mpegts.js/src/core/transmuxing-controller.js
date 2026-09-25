@@ -20,10 +20,9 @@ import EventEmitter from 'events';
 import Log from '../utils/logger.js';
 import Browser from '../utils/browser.js';
 import MediaInfo from './media-info.js';
-import FLVDemuxer from '../demux/flv-demuxer.js';
 import TSDemuxer from '../demux/ts-demuxer';
 import MP4Remuxer from '../remux/mp4-remuxer.js';
-import {MpegtsRemuxerAdapter} from '@hq-video/fmp4-remuxer';
+import {MpegtsFlvDemuxerAdapter, MpegtsRemuxerAdapter} from '@hq-video/fmp4-remuxer';
 import DemuxErrors from '../demux/demux-errors.js';
 import IOController from '../io/io-controller.js';
 import TransmuxingEvents from './transmuxing-events';
@@ -77,7 +76,7 @@ class TransmuxingController {
         }
 
         this._mediaInfo = null;
-        /** @type {FLVDemuxer | TSDemuxer} */
+        /** @type {MpegtsFlvDemuxerAdapter | TSDemuxer} */
         this._demuxer = null;
         this._remuxer = null;
         this._ioctl = null;
@@ -258,7 +257,7 @@ class TransmuxingController {
             let probeData = null;
 
             // Try probing input data as FLV first
-            probeData = FLVDemuxer.probe(data);
+            probeData = MpegtsFlvDemuxerAdapter.probe(data);
             if (probeData.match) {
                 // Hit as FLV
                 this._setupFLVDemuxerRemuxer(probeData);
@@ -291,7 +290,7 @@ class TransmuxingController {
     }
 
     _setupFLVDemuxerRemuxer(probeData) {
-        this._demuxer = new FLVDemuxer(probeData, this._config);
+        this._demuxer = new MpegtsFlvDemuxerAdapter(probeData, this._config);
 
         if (!this._remuxer) {
             this._remuxer = this._createRemuxer();

@@ -26,6 +26,10 @@
   when the message starts directly with an Annex-B start code).
 - **Five render backends** — MSE (mpegts.js), WebCodecs HW/SW, FFmpeg-WASM,
   ZLMediaKit WebRTC.
+- **Unified FLV demux/remux** — the project worker and the mpegts.js MSE route
+  share the streaming FLV demuxer in `@hq-video/fmp4-remuxer`, so H.264/H.265,
+  AAC and G.711 container parsing has one implementation. mpegts.js continues
+  to own network IO, workers, SourceBuffer backpressure, cleanup and live-latency control.
 - **Structured error codes** — every failure emits an `ErrorCode`
   (`WS_FLV_CONNECT_FAILED`, `WEBRTC_ICE_FAILED`, `WEBRTC_SIGNALING_AUTH_FAILED`, …)
   plus a severity level so alerts and auto-recovery can branch on intent, not
