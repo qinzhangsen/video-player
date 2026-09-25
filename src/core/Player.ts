@@ -30,7 +30,7 @@
  */
 
 import { MonitorSlot } from './MonitorSlot';
-import type { SourceOptions } from '../shared/protocol';
+import { isMseProtocol, type SourceOptions } from '../shared/protocol';
 import {
   resolveContainer,
   resolveDecoderBackend,
@@ -460,7 +460,8 @@ export class Player {
       const code = (m?.[1] ?? ErrorCode.WS_FLV_DECODE_ERROR) as ErrorCode;
       const msg = m?.[2] ?? err.message;
       this.state.lastError = { code, message: msg };
-      this.emitError(code, msg, err);
+      const detail = (err as Error & { detail?: unknown }).detail;
+      this.emitError(code, msg, err, detail);
     });
     // pipeline 帧 / 配置事件
     this.slot.getPipeline().on('configured', () => {
@@ -509,13 +510,18 @@ export class Player {
     this.emit('timeout', { code, message });
   }
 
-  private emitError(code: ErrorCode, message: string, cause?: PipelineError | Error): void {
-    const payload: PlayerErrorPayload = { code, message, cause };
+  private emitError(
+    code: ErrorCode,
+    message: string,
+    cause?: PipelineError | Error,
+    detail?: unknown,
+  ): void {
+    const payload: PlayerErrorPayload = { code, message, cause, detail };
     this.emit('error', payload);
   }
 
   /**
-   * 不同协议可能要求不同的渲染目标（例如 WebRTC 必须使用 video，裸 H.264 自动路径使用 canvas）。
+   * 不同协议可能要求不同的渲染目标（例如 WebRTC 和 MSE 使用 video）。
    * 因此跨协议换源时重建槽位和管线；同协议换 URL 则由 MonitorSlot 原地重启。
    */
   private rebuildSlotForProtocol(source: SourceOptions): void {
@@ -570,7 +576,7 @@ export class Player {
       return this.options.useVideoRender;
     }
     if (this.options.decoderBackend === 'auto') {
-      return source.protocol === 'ws-flv' || source.protocol === 'http-flv';
+      return isMseProtocol(source.protocol);
     }
     return false;
   }

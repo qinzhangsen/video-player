@@ -47,6 +47,10 @@ export const defaultConfig = {
 
     fixAudioTimestampGap: true,
 
+    // Select the fragmented MP4 remuxer. Keep legacy as the upstream-compatible
+    // default; applications can opt into the workspace native implementation.
+    remuxerImplementation: 'legacy',
+
     // Route FLV G.711 A-law/mu-law frames to public events instead of MP4/MSE.
     // MSE cannot decode G.711, so applications can decode these frames to PCM.
     enableExternalAudio: false,

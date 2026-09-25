@@ -7,18 +7,24 @@
  *   上层可以用 decoderBackend 显式覆盖。
  *
  * 当前实现:
- * - mse → MpegtsRendererPipeline(基于 mpegts.js,自管传输 + MSE)。
+ * - FLV + MSE → MpegtsRendererPipeline（mpegts.js）；
+ * - 裸 H.264/H.265 + MSE → JMuxerRawMseRendererPipeline（JMuxer）；
  * - wasm-ffmpeg → WasmRendererPipeline(canvas + WASM 解码 + WebGL 渲染)
  * - webcodecs-hw/sw → WebCodecsRendererPipeline(canvas + WebCodecs + WebGL 渲染)
  */
 
-import type { DecoderAssetOptions } from '../shared/protocol';
+import {
+  isMseFlvProtocol,
+  isRawAnnexBProtocol,
+  type DecoderAssetOptions,
+} from '../shared/protocol';
 import type { DecoderMode } from '../decoder/IDecoder';
 import mpegts from 'mpegts.js';
 import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
 import { WasmRendererPipeline } from './WasmRendererPipeline';
 import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
 import { WebRtcRendererPipeline } from './WebRtcRendererPipeline';
+import { JMuxerRawMseRendererPipeline } from './JMuxerRawMseRendererPipeline';
 import { AudioEngine } from '../audio/AudioEngine';
 import type { SourceOptions } from '../shared/protocol';
 import { type RenderBackend, type RenderPipeline, type RenderTarget } from './types';
@@ -61,6 +67,9 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
   const audio = opts.audio ?? new AudioEngine();
   switch (backend) {
     case 'mse':
+      if (opts.source && isRawAnnexBProtocol(opts.source.protocol)) {
+        return new JMuxerRawMseRendererPipeline(opts.source);
+      }
       return new MpegtsRendererPipeline({
         slotId,
         videoBuffer: opts.videoBuffer,
@@ -99,9 +108,12 @@ function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipelin
       assets: opts.assets,
     });
   }
-  // 1. MSE：仅在 target 是 video 且环境支持 MediaSource + mpegts.js 时选择
-  if (opts.target.kind === 'video' && typeof MediaSource !== 'undefined') {
-    if (canMpegtsRun()) {
+  // 1. MSE：裸流交给 JMuxer，FLV 交给 mpegts.js。
+  if (opts.target.kind === 'video' && opts.source && typeof MediaSource !== 'undefined') {
+    if (isRawAnnexBProtocol(opts.source.protocol)) {
+      return new JMuxerRawMseRendererPipeline(opts.source);
+    }
+    if (isMseFlvProtocol(opts.source.protocol) && canMpegtsRun()) {
       return new MpegtsRendererPipeline({
         slotId: opts.slotId,
         videoBuffer: opts.videoBuffer,

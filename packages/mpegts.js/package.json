@@ -21,6 +21,7 @@
     "node": ">=20.9.0"
   },
   "dependencies": {
+    "@hq-video/fmp4-remuxer": "workspace:*",
     "es6-promise": "^4.2.8",
     "events": "^3.3.0"
   },

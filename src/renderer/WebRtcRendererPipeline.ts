@@ -17,7 +17,7 @@
 
 import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
 import { AudioEngine } from '../audio/AudioEngine';
-import type { DecoderAssetOptions, SourceOptions } from '../shared/protocol';
+import { isMseFlvProtocol, type DecoderAssetOptions, type SourceOptions } from '../shared/protocol';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import {
   type RenderPipeline,
@@ -463,9 +463,9 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       this.emitFatal(code, message);
       return;
     }
-    if (!isFlvProtocol(fallback.protocol)) {
+    if (!isMseFlvProtocol(fallback.protocol)) {
       this.emitFatal(ErrorCode.WEBRTC_FALLBACK_PROTOCOL_INVALID,
-        `Fallback must be ws-flv/http-flv/https-flv, got ${fallback.protocol}`);
+        `Fallback must be ws-flv/http-flv, got ${fallback.protocol}`);
       return;
     }
     if (!this.target || this.target.kind !== 'video') {
@@ -747,10 +747,6 @@ function toHttpUrl(url: string): string {
     return `${location.protocol === 'https:' ? 'https' : 'http'}://${url.slice('webrtc://'.length)}`;
   }
   return url;
-}
-
-function isFlvProtocol(protocol: string): boolean {
-  return protocol === 'ws-flv' || protocol === 'http-flv' || protocol === 'https-flv';
 }
 
 function isIceConnected(pc: RTCPeerConnection): boolean {

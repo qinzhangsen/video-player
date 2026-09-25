@@ -79,14 +79,19 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@hq-video/fmp4-remuxer": "workspace:*",
     "@types/dom-webcodecs": "^0.1.11",
     "@types/node": "^20.11.0",
     "eslint": "^10.9.0",
     "globals": "^17.11.0",
+    "mpegts.js": "workspace:*",
     "rimraf": "^5.0.5",
     "typescript": "^5.4.0",
     "typescript-eslint": "^8.67.0",
     "vite": "^5.2.0",
-    "mpegts.js": "workspace:*"
+    "ws": "^8.20.0"
+  },
+  "dependencies": {
+    "jmuxer": "2.1.4"
   }
 }

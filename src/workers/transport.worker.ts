@@ -1,9 +1,11 @@
 /// <reference lib="webworker" />
 
-/** 传输 Worker：负责网络接收、FLV 解复用，并将媒体包转发给主线程。
+/**
+ * 共享传输 Worker。
  *
- * 32 路视频墙下改为共享 Worker：内部按 slotId 维护多路 transport/demuxer，
- * 每条回传消息都带上 slotId，主线程 Hub 据此路由到对应通道。
+ * - FLV：在 Worker 内解复用为 VideoConfig/VideoPacket/AudioPacket；
+ * - 裸 H.264/H.265：剥离每个 WebSocket 消息的私有头后，原样交给主线程 JMuxer；
+ * - 每路连接由 slotId 隔离，所有回传消息都携带 slotId。
  */
 
 import { TransportFactory } from '../transport/TransportFactory';
@@ -11,14 +13,15 @@ import { createDemuxer } from '../demuxer/DemuxerFactory';
 import type { TransportWorkerInbound, TransportWorkerOutbound } from '../shared/messages';
 import type { ITransport } from '../transport/ITransport';
 import type { IDemuxer } from '../demuxer/IDemuxer';
-import type { SourceOptions } from '../shared/protocol';
+import { isRawAnnexBProtocol, type SourceOptions } from '../shared/protocol';
 import type { AudioPacket, VideoPacket } from '../shared/media';
 
 declare const self: DedicatedWorkerGlobalScope;
 
 interface SlotContext {
   transport: ITransport;
-  demuxer: IDemuxer;
+  /** 裸 Annex-B 不需要项目内 Demuxer，因此该字段为空。 */
+  demuxer?: IDemuxer;
 }
 
 const slots = new Map<string, SlotContext>();
@@ -53,7 +56,7 @@ self.onmessage = async (e: MessageEvent<TransportWorkerInbound>) => {
 function destroySlot(slotId: string, reason: string): void {
   const ctx = slots.get(slotId);
   if (!ctx) return;
-  ctx.demuxer.reset();
+  ctx.demuxer?.reset();
   ctx.transport.close(reason);
   slots.delete(slotId);
 }
@@ -63,13 +66,57 @@ async function init(slotId: string, opts: SourceOptions): Promise<void> {
   destroySlot(slotId, 're-init');
 
   const transport = TransportFactory.create(opts, slotId);
-  const demuxer = createDemuxer(opts.protocol);
+  const rawAnnexB = isRawAnnexBProtocol(opts.protocol);
+  const demuxer = rawAnnexB ? undefined : createDemuxer(opts.protocol);
   slots.set(slotId, { transport, demuxer });
 
   transport.on('open', () => {
     post({ type: 'open', slotId });
   });
 
+  if (rawAnnexB) {
+    bindRawAnnexBTransport(transport, slotId, opts.rawPacketHeaderBytes);
+  } else if (demuxer) {
+    bindDemuxedTransport(transport, demuxer, slotId);
+  }
+
+  transport.on('stats', (stats) => {
+    post({ type: 'stats', slotId, stats });
+  });
+
+  transport.on('error', (err) => {
+    post({ type: 'error', slotId, code: 'TRANSPORT_ERROR', message: err.message });
+  });
+
+  transport.on('close', (c) => post({ type: 'close', slotId, reason: c.reason }));
+
+  await transport.connect();
+}
+
+/**
+ * 裸流消息只做协议层处理，不在 Worker 内解析 NALU。
+ *
+ * 私有头必须按“每条 WebSocket 二进制消息”剥离，而不能在连续码流中统一跳过一次。
+ * 剥离后的 ArrayBuffer 通过 transferable 发送，避免主线程再复制一份视频数据。
+ */
+function bindRawAnnexBTransport(
+  transport: ITransport,
+  slotId: string,
+  configuredHeaderBytes: number | undefined,
+): void {
+  const headerBytes = normalizeRawPacketHeaderBytes(configuredHeaderBytes);
+  transport.on('data', (bytes) => {
+    if (bytes.byteLength <= headerBytes) return;
+    const payload = bytes.subarray(headerBytes);
+    const data = payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength
+      ? payload.buffer
+      : payload.slice().buffer;
+    post({ type: 'rawVideoData', slotId, data }, [data]);
+  });
+}
+
+/** 将 FLV 字节送入解复用器，并转发结构化音视频数据。 */
+function bindDemuxedTransport(transport: ITransport, demuxer: IDemuxer, slotId: string): void {
   transport.on('data', (bytes) => {
     try {
       demuxer.feed(bytes);
@@ -83,35 +130,22 @@ async function init(slotId: string, opts: SourceOptions): Promise<void> {
     }
   });
 
-  transport.on('stats', (stats) => {
-    post({ type: 'stats', slotId, stats });
-  });
-
-  transport.on('error', (err) => {
-    post({ type: 'error', slotId, code: 'TRANSPORT_ERROR', message: err.message });
-  });
-
-  transport.on('close', (c) => post({ type: 'close', slotId, reason: c.reason }));
-
-  demuxer.on('videoConfig', (config) => {
-    post({ type: 'videoConfig', slotId, config });
-  });
-
-  demuxer.on('audioConfig', (config) => {
-    post({ type: 'audioConfig', slotId, config });
-  });
-
+  demuxer.on('videoConfig', (config) => post({ type: 'videoConfig', slotId, config }));
+  demuxer.on('audioConfig', (config) => post({ type: 'audioConfig', slotId, config }));
   demuxer.on('videoPacket', (packet: VideoPacket) => {
     post({ type: 'videoPacket', slotId, packet }, [packet.data]);
   });
-
   demuxer.on('audioPacket', (packet: AudioPacket) => {
     post({ type: 'audioPacket', slotId, packet }, [packet.data]);
   });
-
   demuxer.on('error', (err) => {
     post({ type: 'error', slotId, code: 'DEMUXER_ERROR', message: err.message });
   });
+}
 
-  await transport.connect();
+/** 规范化私有头长度：未配置或非法时使用设备当前默认值 28。 */
+function normalizeRawPacketHeaderBytes(value: number | undefined): number {
+  if (value === undefined) return 28;
+  if (!Number.isFinite(value) || value < 0) return 28;
+  return Math.floor(value);
 }

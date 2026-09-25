@@ -438,6 +438,8 @@
         <label>协议</label>
         <select id="sel-protocol">
           <option value="ws-flv" selected>ws-flv (WebSocket FLV)</option>
+          <option value="ws-h264">ws-h264 (raw Annex-B)</option>
+          <option value="ws-h265">ws-h265 (raw Annex-B)</option>
           <option value="http-flv">http-flv (Fetch FLV)</option>
           <option value="webrtc">ZLM WebRTC</option>
         </select>
@@ -445,6 +447,10 @@
       <div class="form-row">
         <label>URL / SDP</label>
         <input id="in-url" type="text" placeholder="wss://..." />
+      </div>
+      <div class="form-row" id="row-raw-header">
+        <label>私有头长度</label>
+        <input id="in-raw-header-bytes" type="number" min="0" step="1" value="28" />
       </div>
       <div class="form-row" id="row-audio">
         <label>音频</label>
@@ -600,6 +606,8 @@ const backendBadge = document.getElementById('backend-badge');
 
 const selProtocol = document.getElementById('sel-protocol');
 const inUrl = document.getElementById('in-url');
+const inRawHeaderBytes = document.getElementById('in-raw-header-bytes');
+const rowRawHeader = document.getElementById('row-raw-header');
 const selAudio = document.getElementById('sel-audio');
 const rowWebrtc = document.getElementById('row-webrtc');
 const selCodec = document.getElementById('sel-codec');
@@ -640,7 +648,9 @@ const errorBanner = document.getElementById('error-banner');
 /* ── Protocol UI ───────────────────────────────────────── */
 function updateProtocolUi() {
   const isWebRTC = selProtocol.value === 'webrtc';
+  const isRawAnnexB = selProtocol.value === 'ws-h264' || selProtocol.value === 'ws-h265';
   rowWebrtc.style.display = isWebRTC ? 'block' : 'none';
+  rowRawHeader.style.display = isRawAnnexB ? 'flex' : 'none';
   document.getElementById('row-audio').style.display = isWebRTC ? 'none' : 'block';
   if (isWebRTC) {
     inUrl.placeholder = DEFAULT_WEBRTC_SDP;
@@ -670,6 +680,7 @@ function buildSource() {
   return {
     protocol: selProtocol.value,
     url: inUrl.value.trim() || DEFAULT_WS_URL,
+    rawPacketHeaderBytes: Math.max(0, Math.floor(Number(inRawHeaderBytes.value) || 0)),
     receiveAudio: selAudio.value === 'auto',
     autoReconnect: true,
     maxReconnectAttempts: 5,

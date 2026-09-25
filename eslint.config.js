@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'packages/mpegts.js/**', 'public/decoder.js'],
+    ignores: ['dist/**', 'node_modules/**', 'packages/mpegts.js/**', 'packages/fmp4-remuxer/dist/**', 'public/decoder.js'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,

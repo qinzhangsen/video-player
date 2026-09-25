@@ -183,6 +183,12 @@ declare namespace Mpegts {
         fixAudioTimestampGap?: boolean;
 
         /**
+         * @desc Select the legacy mpegts.js remuxer or the workspace fMP4 remuxer.
+         * @defaultvalue 'legacy'
+         */
+        remuxerImplementation?: 'legacy' | 'native';
+
+        /**
          * @desc Accurate seek to any frame, not limited to video IDR frame, but may a bit slower.
          *          Available on Chrome > 50, FireFox and Safari.
          * @defaultvalue false

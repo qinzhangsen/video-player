@@ -2,12 +2,14 @@ import { defineConfig } from 'vite';
 import path from 'node:path';
 
 const workspaceMpegtsEntry = path.resolve(__dirname, 'packages/mpegts.js/src/mpegts.js');
+const workspaceFmp4RemuxerEntry = path.resolve(__dirname, 'packages/fmp4-remuxer/src/index.ts');
 
 export default defineConfig({
   resolve: {
     alias: {
       // 发布构建直接内嵌 workspace fork 源码，不依赖独立的 mpegts.js 产物。
       'mpegts.js': workspaceMpegtsEntry,
+      '@hq-video/fmp4-remuxer': workspaceFmp4RemuxerEntry,
     },
   },
   define: {

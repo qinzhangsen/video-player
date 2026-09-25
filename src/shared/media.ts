@@ -14,6 +14,8 @@ export interface VideoConfig {
   codedWidth: number;
   codedHeight: number;
   displayAspectRatio?: number;
+  /** 裸流生成时间轴时使用的名义帧率。 */
+  frameRate?: number;
   /** 长度前缀字节数减一；FLV AVC/HEVC 通常为 3，即每个 NALU 前有 4 字节长度。 */
   lengthSizeMinusOne?: number;
 }

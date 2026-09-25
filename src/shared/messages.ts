@@ -18,6 +18,8 @@ export type TransportWorkerInbound =
 
 export type TransportWorkerOutbound =
   | { type: 'open'; slotId: string }
+  /** 已剥离单个 WebSocket 消息私有头的 H.264/H.265 Annex-B 字节。 */
+  | { type: 'rawVideoData'; slotId: string; data: ArrayBuffer }
   | { type: 'videoConfig'; slotId: string; config: VideoConfig }
   | { type: 'videoPacket'; slotId: string; packet: VideoPacket }
   | { type: 'audioConfig'; slotId: string; config: AudioConfig }

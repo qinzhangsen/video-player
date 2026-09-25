@@ -22,7 +22,7 @@ import { Player } from './core/Player';
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
 
-const DEFAULT_URL = 'ws://172.168.80.238:80/rtp/34020000001320000112_34020000001320000210.live.flv?originTypeStr=rtp_push&videoCodec=H264';
+const DEFAULT_URL = 'ws://172.30.57.152/live/test.live.flv';
 const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
 
 // 网格规格
@@ -79,9 +79,15 @@ app.innerHTML = `
           <label for="protocol">协议选择</label>
           <select id="protocol">
             <option value="ws-flv" selected>ws-flv</option>
+            <option value="ws-h264">ws-h264（裸 Annex-B）</option>
+            <option value="ws-h265">ws-h265（裸 Annex-B）</option>
             <option value="http-flv">http-flv</option>
             <option value="webrtc">ZLM WebRTC</option>
           </select>
+        </div>
+        <div class="row" id="raw-header-options">
+          <label for="raw-header-bytes">私有头长度</label>
+          <input id="raw-header-bytes" type="number" min="0" step="1" value="28" />
         </div>
       </div>
 
@@ -919,6 +925,8 @@ document.head.appendChild(style);
 
 const urlInput = document.getElementById('url') as HTMLInputElement;
 const protocolSelect = document.getElementById('protocol') as HTMLSelectElement;
+const rawHeaderBytesInput = document.getElementById('raw-header-bytes') as HTMLInputElement;
+const rawHeaderOptions = document.getElementById('raw-header-options') as HTMLDivElement;
 const webRtcOptions = document.getElementById('webrtc-options') as HTMLDivElement;
 const webRtcUrlInput = document.getElementById('webrtc-url') as HTMLInputElement;
 const webRtcSignalingSelect = document.getElementById('webrtc-signaling') as HTMLSelectElement;
@@ -985,8 +993,10 @@ function isWebRtcMode(): boolean {
 
 function updateProtocolUi(): void {
   const webRtc = isWebRtcMode();
+  const rawAnnexB = protocolSelect.value === 'ws-h264' || protocolSelect.value === 'ws-h265';
   webRtcOptions.hidden = !webRtc;
   flvAudioOptions.hidden = webRtc;
+  rawHeaderOptions.hidden = !rawAnnexB;
   mConnectionLabel.textContent = webRtc ? 'PeerConnection 数 (估计)' : '连接数 (估计)';
   modeSubtitle.textContent = webRtc
     ? '多 Player 实例 · ZLM WebRTC + 共享 worker'
@@ -1094,6 +1104,7 @@ function buildSource(): SourceOptions {
   return {
     protocol: protocolSelect.value as SourceProtocol,
     url: urlInput.value.trim() || DEFAULT_URL,
+    rawPacketHeaderBytes: parseHeaderBytes(rawHeaderBytesInput.value),
     receiveAudio,
     autoReconnect: true,
     maxReconnectAttempts: 5,
@@ -1446,7 +1457,7 @@ if (typeof MediaSource === 'undefined') {
 // 单路完整功能演示
 // ═══════════════════════════════════════════════════════════════
 
-const DEFAULT_SINGLE_WS = 'ws://172.168.80.238:80/rtp/34020000001320000112_34020000001320000210.live.flv?originTypeStr=rtp_push&videoCodec=H264';
+const DEFAULT_SINGLE_WS = 'ws://172.30.57.152/live/test.live.flv';
 const DEFAULT_SINGLE_WEBRTC = 'http://172.168.80.238:80/index/api/webrtc?app=rtp&stream=35020000001320000111_35020000001320000222&type=play&originTypeStr=rtp_push&audioCodec=AAC&videoCodec=H264';
 
 /* ── Build single-panel HTML ──────────────────────────────── */
@@ -1460,6 +1471,8 @@ function buildSinglePanel() {
         <label>协议</label>
         <select id="s-protocol">
           <option value="ws-flv" selected>ws-flv</option>
+          <option value="ws-h264">ws-h264（裸 Annex-B）</option>
+          <option value="ws-h265">ws-h265（裸 Annex-B）</option>
           <option value="http-flv">http-flv</option>
           <option value="webrtc">ZLM WebRTC</option>
         </select>
@@ -1467,6 +1480,10 @@ function buildSinglePanel() {
       <div class="single-row">
         <label>URL / SDP</label>
         <input id="s-url" type="text" placeholder="wss://..." />
+      </div>
+      <div class="single-row" id="s-row-raw-header">
+        <label>私有头长度</label>
+        <input id="s-raw-header-bytes" type="number" min="0" step="1" value="28" />
       </div>
       <div class="single-row" id="s-row-audio">
         <label>音频</label>
@@ -1612,6 +1629,8 @@ let sCurrentScale = 1;
 function wireSinglePlayer() {
   const sProtocol = document.getElementById('s-protocol') as HTMLSelectElement;
   const sUrl = document.getElementById('s-url') as HTMLInputElement;
+  const sRawHeaderBytes = document.getElementById('s-raw-header-bytes') as HTMLInputElement;
+  const sRowRawHeader = document.getElementById('s-row-raw-header') as HTMLElement;
   const sAudio = document.getElementById('s-audio') as HTMLSelectElement;
   const sRowWebrtc = document.getElementById('s-row-webrtc') as HTMLElement;
   const sCodec = document.getElementById('s-codec') as HTMLSelectElement;
@@ -1684,6 +1703,7 @@ function wireSinglePlayer() {
     return {
       protocol: sProtocol.value as SourceProtocol,
       url: sUrl.value.trim() || DEFAULT_SINGLE_WS,
+      rawPacketHeaderBytes: parseHeaderBytes(sRawHeaderBytes.value),
       receiveAudio: sAudio.value === 'auto',
       autoReconnect: true,
       maxReconnectAttempts: 5,
@@ -1746,9 +1766,9 @@ function wireSinglePlayer() {
     singlePlayer.on('rawFlvPts', ({ rawFlvPtsMs }) => {
       sRawFlvPts.textContent = `${rawFlvPtsMs} ms`;
     });
-    singlePlayer.on('error', ({ code, message }) => {
-      sErr.textContent = `${code}`;
-      console.error('[single]', code, message);
+    singlePlayer.on('error', (error) => {
+      sErr.textContent = `${error.code}`;
+      console.error('[single]', error);
     });
     singlePlayer.on('volume', ({ volume, muted }) => {
       sVol.value = String(Math.round(volume * 100));
@@ -1819,10 +1839,13 @@ function wireSinglePlayer() {
   /* ── Protocol UI ─── */
   sProtocol.addEventListener('change', () => {
     const isWebRTC = sProtocol.value === 'webrtc';
+    const isRawAnnexB = sProtocol.value === 'ws-h264' || sProtocol.value === 'ws-h265';
     sRowWebrtc.style.display = isWebRTC ? 'block' : 'none';
+    sRowRawHeader.style.display = isRawAnnexB ? 'flex' : 'none';
     document.getElementById('s-row-audio')!.style.display = isWebRTC ? 'none' : 'block';
     sUrl.placeholder = isWebRTC ? DEFAULT_SINGLE_WEBRTC : DEFAULT_SINGLE_WS;
   });
+  sProtocol.dispatchEvent(new Event('change'));
 
   /* ── Buttons ─── */
   sConnect.addEventListener('click', sConnectPlayer);
@@ -1885,6 +1908,11 @@ function wireSinglePlayer() {
     else if (e.code === 'ArrowLeft') { e.preventDefault(); void singlePlayer.setVolume(Math.max(0, singlePlayer.getVolume() - 0.05)); }
     else if (e.code === 'ArrowRight') { e.preventDefault(); void singlePlayer.setVolume(Math.min(1, singlePlayer.getVolume() + 0.05)); }
   });
+}
+
+function parseHeaderBytes(value: string): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 28;
 }
 
 /* ── Mode tab switching ────────────────────────────────────── */

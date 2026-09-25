@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "./packages/fmp4-remuxer/tsconfig.json" },
     { "path": "./tsconfig.app.json" },
     { "path": "./tsconfig.worker.json" },
     { "path": "./tsconfig.node.json" }

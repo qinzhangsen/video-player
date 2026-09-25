@@ -1,4 +1,4 @@
-// WS-FLV 传输实现：处理连接、二进制数据接收、重连和传输统计。
+// WebSocket 二进制传输：可承载 FLV 或 Annex-B，由上层 demuxer 解释字节。
 import type { SourceOptions } from '../../shared/protocol';
 import type { ITransport, ITransportEvents, TransportErrorPayload } from '../ITransport';
 import { TypedEmitter } from '../ITransport';

@@ -94,40 +94,45 @@ export function parseSps(sps: Uint8Array): SpsInfo {
     bottom = br.readUE();
   }
   let fps = 0;
-  if (br.available() >= 1) {
-    const vuiPresent = br.readU1();
-    if (vuiPresent) {
-    const sarPresent = br.readU1();
-    if (sarPresent) {
-      const aspectRatioIdc = br.readU(8);
-      // Extended_SAR 还携带两个 16 位尺寸值。
-      if (aspectRatioIdc === 255) br.skip(32);
-    }
-      const overscanPresent = br.readU1();
-      if (overscanPresent) br.skip(1);
-      const videoSignalPresent = br.readU1();
-      if (videoSignalPresent) {
-        br.skip(4);
-        if (br.readU1()) {
-          br.skip(24);
+  try {
+    if (br.available() >= 1) {
+      const vuiPresent = br.readU1();
+      if (vuiPresent) {
+        const sarPresent = br.readU1();
+        if (sarPresent) {
+          const aspectRatioIdc = br.readU(8);
+          // Extended_SAR 还携带两个 16 位尺寸值。
+          if (aspectRatioIdc === 255) br.skip(32);
         }
-      }
-      const chromaLocPresent = br.readU1();
-      if (chromaLocPresent) {
-        br.readUE();
-        br.readUE();
-      }
-      const timingPresent = br.readU1();
-      if (timingPresent) {
-        const fixedFrameRate = br.readU1();
-        if (fixedFrameRate) {
-          // 时间单位数 + 时间刻度（num_units_in_tick + time_scale）
+        const overscanPresent = br.readU1();
+        if (overscanPresent) br.skip(1);
+        const videoSignalPresent = br.readU1();
+        if (videoSignalPresent) {
+          br.skip(4);
+          if (br.readU1()) {
+            br.skip(24);
+          }
+        }
+        const chromaLocPresent = br.readU1();
+        if (chromaLocPresent) {
+          br.readUE();
+          br.readUE();
+        }
+        const timingPresent = br.readU1();
+        if (timingPresent) {
           const numUnits = br.readU(32);
           const timeScale = br.readU(32);
-          if (timeScale > 0 && numUnits > 0) fps = timeScale / (2 * numUnits);
+          const fixedFrameRate = br.readU1();
+          if (fixedFrameRate && timeScale > 0 && numUnits > 0) {
+            fps = timeScale / (2 * numUnits);
+          }
         }
       }
     }
+  } catch {
+    // VUI 是可选信息。部分实时编码器会省略尾部字段或携带非标准扩展；
+    // 尺寸/profile/level 已经解析成功时，不应仅因帧率读取失败而丢弃整个 SPS。
+    fps = 0;
   }
   const width = (picWidthInMbsMinus1 + 1) * 16 - (left + right) * 2;
   const height = (2 - frameMbsOnlyFlag) * (picHeightInMapUnitsMinus1 + 1) * 16 - (top + bottom) * 2;

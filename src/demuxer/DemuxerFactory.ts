@@ -1,4 +1,9 @@
-// 解复用器工厂，当前 ws-flv 使用 FLV 解复用器。
+/**
+ * 容器解复用器工厂。
+ *
+ * ws-h264/ws-h265 裸 Annex-B 由 JMuxer 直接解析，不再进入此工厂；
+ * 这里仅负责需要先拆容器的 FLV 输入。
+ */
 import { FlvDemuxer } from './flv/FlvDemuxer';
 import type { IDemuxer } from './IDemuxer';
 import type { SourceProtocol } from '../shared/protocol';
@@ -6,11 +11,6 @@ import type { SourceProtocol } from '../shared/protocol';
 export function createDemuxer(protocol: SourceProtocol): IDemuxer {
   switch (protocol) {
     case 'ws-flv':
-      return new FlvDemuxer();
-    case 'ws-h264':
-    case 'ws-h265':
-      // 使用同一个 FLV 解析器，编码格式由序列头决定。
-      return new FlvDemuxer();
     case 'http-flv':
       return new FlvDemuxer();
     default:

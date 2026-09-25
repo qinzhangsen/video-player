@@ -23,6 +23,7 @@ import MediaInfo from './media-info.js';
 import FLVDemuxer from '../demux/flv-demuxer.js';
 import TSDemuxer from '../demux/ts-demuxer';
 import MP4Remuxer from '../remux/mp4-remuxer.js';
+import {MpegtsRemuxerAdapter} from '@hq-video/fmp4-remuxer';
 import DemuxErrors from '../demux/demux-errors.js';
 import IOController from '../io/io-controller.js';
 import TransmuxingEvents from './transmuxing-events';
@@ -86,6 +87,13 @@ class TransmuxingController {
         this._pendingExternalAudioPackets = [];
 
         this._statisticsReporter = null;
+    }
+
+    _createRemuxer() {
+        if (this._config.remuxerImplementation === 'native') {
+            return new MpegtsRemuxerAdapter(this._config);
+        }
+        return new MP4Remuxer(this._config);
     }
 
     destroy() {
@@ -286,7 +294,7 @@ class TransmuxingController {
         this._demuxer = new FLVDemuxer(probeData, this._config);
 
         if (!this._remuxer) {
-            this._remuxer = new MP4Remuxer(this._config);
+            this._remuxer = this._createRemuxer();
         }
 
         let mds = this._mediaDataSource;
@@ -325,7 +333,7 @@ class TransmuxingController {
         let demuxer = this._demuxer = new TSDemuxer(probeData, this._config);
 
         if (!this._remuxer) {
-            this._remuxer = new MP4Remuxer(this._config);
+            this._remuxer = this._createRemuxer();
         }
 
         demuxer.onError = this._onDemuxException.bind(this);

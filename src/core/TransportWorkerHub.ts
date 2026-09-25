@@ -2,7 +2,8 @@
  * 共享传输 Worker 池的"集线器"：全局只有一个实例，持有唯一的 transport Worker，
  * 负责把 Worker 回传的消息按 slotId 路由到对应的 TransportWorkerClient 回调。
  *
- * FLV 解复用是轻量工作，32 路共享单个 Worker 足够；如需并行可后续扩为小池。
+ * FLV 解复用与裸流私有头剥离都属于轻量工作，32 路共享单个 Worker 足够；
+ * 如后续加入高开销解析，可再扩展为固定大小的 Worker 池。
  */
 
 import TransportWorker from '../workers/transport.worker?worker&inline';
@@ -63,6 +64,9 @@ export class TransportWorkerHub {
         break;
       case 'close':
         handlers.onClose?.(msg.reason);
+        break;
+      case 'rawVideoData':
+        handlers.onRawVideoData?.(new Uint8Array(msg.data));
         break;
       case 'videoConfig':
         handlers.onVideoConfig?.(msg.config);

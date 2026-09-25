@@ -155,6 +155,7 @@ export class MonitorSlot {
         onClose: () => {
           if (this.started) this.setStatus('error');
         },
+        onRawVideoData: (data) => this.onRawVideoData(data),
         onVideoConfig: (config) => this.onVideoConfig(config),
         onVideoPacket: (packet) => this.onVideoPacket(packet),
         onAudioConfig: (config) => this.onAudioConfig(config),
@@ -205,7 +206,9 @@ export class MonitorSlot {
         message: err.message,
         detail: err.detail,
       };
-      this.emit('error', new Error(`[${code}] ${err.message}`));
+      const forwarded = new Error(`[${code}] ${err.message}`) as Error & { detail?: unknown };
+      forwarded.detail = err.detail;
+      this.emit('error', forwarded);
       this.emit('stats', this.stats);
     });
   }
@@ -332,6 +335,14 @@ export class MonitorSlot {
 
   private onVideoConfig(config: VideoConfig): void {
     this.pipeline.feedVideoConfig(config);
+  }
+
+  private onRawVideoData(data: Uint8Array): void {
+    if (!this.pipeline.feedRawVideoData) {
+      this.emit('error', new Error(`[${ErrorCode.PROTOCOL_UNSUPPORTED}] Raw Annex-B pipeline is unavailable`));
+      return;
+    }
+    this.pipeline.feedRawVideoData(data);
   }
 
   private onVideoPacket(packet: VideoPacket): void {

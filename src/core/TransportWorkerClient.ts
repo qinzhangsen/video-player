@@ -18,6 +18,8 @@ import { TransportWorkerHub } from './TransportWorkerHub';
 export interface TransportWorkerHandlers {
   onOpen?: () => void;
   onClose?: (reason: string) => void;
+  /** 已剥离单条 WebSocket 消息私有头的 Annex-B 字节。 */
+  onRawVideoData?: (data: Uint8Array) => void;
   onVideoConfig?: (config: VideoConfig) => void;
   onAudioConfig?: (config: AudioConfig) => void;
   onVideoPacket?: (packet: VideoPacket) => void;

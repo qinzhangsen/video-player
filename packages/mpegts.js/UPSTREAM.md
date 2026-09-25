@@ -11,5 +11,7 @@ Local changes are intentionally limited to:
 - video-only MP4 remuxing when G.711 is selected;
 - a bounded startup queue and MSE-timeline timestamp normalization;
 - Set-based logging configuration fan-out for 32/64-player monitor walls.
+- optional `@hq-video/fmp4-remuxer` integration behind the
+  `remuxerImplementation` configuration switch.
 
 Keep these changes isolated when rebasing onto a newer upstream release.

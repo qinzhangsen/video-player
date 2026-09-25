@@ -4,8 +4,9 @@
  *
  * 设计要点:
  * - RenderTarget 用 kind 区分 canvas 和 video 元素;具体管线自行决定是否支持某类 target。
- * - feedVideoConfig / feedVideoPacket 直接消费 transport.worker 解复用后的产物(FLV demuxer 输出),
- *   MSE 管线内部完成 fMP4 mux,wasm/webcodecs 管线内部转发到 DecoderWorker。
+ * - FLV 经 transport.worker 解复用后使用 feedVideoConfig/feedVideoPacket；
+ * - 裸 Annex-B 使用 feedRawVideoData，由 JMuxer 完成解析和 fMP4 封装；
+ * - wasm/webcodecs 管线把结构化媒体包转发到 DecoderWorker。
  * - 内部事件:'configured'(真实后端确认)、'frame'(只 wasm/webcodecs 触发,MSE 不直接产出 VideoFrame)、
  *   'buffering'(MSE 启动期)、'error'。
  */
@@ -72,7 +73,7 @@ export interface RenderPipeline {
 
   /**
    * 可选:如果 true,管线自己管理传输层(WebSocket 握手、字节接收、解复用、fMP4 mux
-   * 全部内部完成,例如 mpegts.js)。MonitorSlot 会跳过 TransportWorkerClient 的创建,
+   * 全部内部完成,例如 FLV/mpegts.js)。MonitorSlot 会跳过 TransportWorkerClient 的创建,
    * 改为调用 `load(source)` 启动。
    */
   readonly ownsTransport?: boolean;
@@ -102,6 +103,8 @@ export interface RenderPipeline {
 
   feedVideoConfig(config: VideoConfig): void;
   feedVideoPacket(packet: VideoPacket): void;
+  /** WebSocket 裸 H.264/H.265 Annex-B 字节；由支持裸流的管线直接消费。 */
+  feedRawVideoData?(data: Uint8Array): void;
   feedAudioConfig(config: AudioConfig): void;
   feedAudioPacket(packet: AudioPacket): void;
 

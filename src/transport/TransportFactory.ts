@@ -2,7 +2,8 @@
  * 传输工厂:按 SourceOptions.protocol 派发到具体实现。
  *
  * 已实现:
- * - ws-flv / ws-h264 / ws-h265 → WebSocketFlvTransport(三者都走 FLV demuxer,差异在 sequence header)
+ * - ws-flv → WebSocket + FLV 字节流
+ * - ws-h264 / ws-h265 → WebSocket + Annex-B 裸码流
  *
  * WebRTC 由 WebRtcRendererPipeline 自管理,不会经过本工厂。
  *
@@ -22,8 +23,10 @@ export class TransportFactory {
   static create(opts: SourceOptions, slotId: string): ITransport {
     switch (opts.protocol) {
       case 'ws-flv':
+        return new WebSocketFlvTransport(opts.url, slotId, opts);
       case 'ws-h264':
       case 'ws-h265':
+        // 传输层只负责 WebSocket 字节；容器/裸流差异由 DemuxerFactory 处理。
         return new WebSocketFlvTransport(opts.url, slotId, opts);
       case 'webrtc':
         throw new Error('WebRTC must use WebRtcRendererPipeline instead of TransportFactory');

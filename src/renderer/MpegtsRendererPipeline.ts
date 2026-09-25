@@ -11,14 +11,14 @@
  * mpegts.js 1.8.x 在 Chromium / Firefox 上原生支持 H.264 和 H.265(后者需要浏览器硬件支持,
  *   旧 Edge 或部分 Linux Chrome 可能不可用 —— isSupported() / getFeatureList() 会报告)。
  *
- * 仅支持 ws-flv / http-flv / https-flv 这类 FLV 直传协议;其他 protocol
- *   (webrtc / ws-h264 / ws-h265 自家裸流)继续走 WebCodecs/WASM 管线。
+ * 仅支持 ws-flv / http-flv 这些 FLV 字节流协议。
+ * ws-h264/ws-h265 是裸 Annex-B，走 JMuxerRawMseRendererPipeline。
  */
 
 import mpegts from 'mpegts.js';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DecoderWorkerClient } from '../core/DecoderWorkerClient';
-import type { DecoderAssetOptions, SourceOptions } from '../shared/protocol';
+import { isMseFlvProtocol, type DecoderAssetOptions, type SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import {
   type RenderPipeline,
@@ -210,9 +210,9 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       return;
     }
 
-    if (!isFlvLikeProtocol(source.protocol)) {
+    if (!isMseFlvProtocol(source.protocol)) {
       this.emitFatal(ErrorCode.PROTOCOL_UNSUPPORTED,
-        `MpegtsRendererPipeline only supports ws-flv / http-flv / https-flv, got ${source.protocol}`);
+        `MpegtsRendererPipeline only supports ws-flv / http-flv, got ${source.protocol}`);
       return;
     }
 
@@ -264,6 +264,8 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       autoCleanupSourceBuffer: true,
       // 音频开启后补齐不连续的时间戳间隙，避免 AAC 断续和音画同步抖动。
       fixAudioTimestampGap: true,
+      // 仅替换 fMP4 转换；网络、解复用、MSE、背压和 seek 仍由 mpegts.js 管理。
+      remuxerImplementation: 'native',
       deferLoadAfterSourceOpen: true,
       headers: source.headers,
     };
@@ -702,10 +704,6 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       detail,
     });
   }
-}
-
-function isFlvLikeProtocol(protocol: string): boolean {
-  return protocol === 'ws-flv' || protocol === 'http-flv' || protocol === 'https-flv';
 }
 
 function clamp(value: number, min: number, max: number): number {

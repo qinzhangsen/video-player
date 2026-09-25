@@ -1,7 +1,8 @@
 /**
  * 数据源协议定义。
  */
-// 协议类型是播放入口的唯一输入；renderer-owned 协议(如 WebRTC/MSE)不经过 worker Transport。
+// 协议类型是播放入口的唯一输入。
+// WebRTC 由渲染管线自管连接；FLV 和裸 Annex-B 使用共享 Transport Worker。
 
 export type SourceProtocol =
   | 'ws-flv'
@@ -9,6 +10,22 @@ export type SourceProtocol =
   | 'ws-h265'
   | 'http-flv'
   | 'webrtc';
+
+/** 输入内容为 FLV 字节流，可交给 mpegts.js FLV demuxer。 */
+export function isMseFlvProtocol(protocol: string): protocol is 'ws-flv' | 'http-flv' {
+  return protocol === 'ws-flv'
+    || protocol === 'http-flv';
+}
+
+/** WebSocket 直接承载 H.264/H.265 Annex-B 裸码流。 */
+export function isRawAnnexBProtocol(protocol: string): protocol is 'ws-h264' | 'ws-h265' {
+  return protocol === 'ws-h264' || protocol === 'ws-h265';
+}
+
+/** 可以输出 fMP4 并由 MSE 播放的视频协议。 */
+export function isMseProtocol(protocol: string): protocol is Exclude<SourceProtocol, 'webrtc'> {
+  return isMseFlvProtocol(protocol) || isRawAnnexBProtocol(protocol);
+}
 
 export interface SourceOptions {
   protocol: SourceProtocol;
@@ -35,6 +52,16 @@ export interface SourceOptions {
   /** 优先尝试 WebRTC，不支持时使用此处指定的 WS-FLV 数据源。 */
   fallback?: SourceOptions;
   receiveAudio?: boolean;
+  /**
+   * 裸 Annex-B 流没有容器时间戳时交给 JMuxer 使用的名义帧率，默认 25。
+   * 如果码流 SPS 中包含可靠帧率且未显式设置，JMuxer 可从码流更新帧率。
+   */
+  frameRate?: number;
+  /**
+   * ws-h264/ws-h265 每个 WebSocket 二进制消息前需要跳过的私有协议头字节数。
+   * 默认 28；设置为 0 表示消息从 Annex-B 起始码开始，不剥离协议头。
+   */
+  rawPacketHeaderBytes?: number;
   /** 临时 WebRTC 断开后开始恢复前的宽限期，默认为 5000 毫秒。 */
   iceDisconnectGraceMs?: number;
   /** 回退或重建 PeerConnection 前的 SDP ICE 重启尝试次数，默认为 2。 */

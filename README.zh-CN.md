@@ -15,6 +15,12 @@
 - **单路实例化 Player** —— `new Player({ container })` 即可获得独立生命周期和状态的
   播放器实例，截图、录像、水印、全屏和键盘快捷键开箱即用。
 - **多协议播放** —— 通过同一套 API 支持 `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`。
+- **WebSocket 裸流路由** —— `ws-h264`、`ws-h265` 表示 WebSocket 直接承载
+  H.264/H.265 Annex-B 裸码流，不包含 FLV 容器。在 `mse` / `auto` 模式下，
+  共享传输 Worker 将原始字节交给 JMuxer，由 JMuxer 完成 Annex-B Access Unit 解析、
+  fMP4 封装和 MSE 缓冲。由于裸流没有容器时间戳，`source.frameRate` 提供名义帧率
+  （默认 25 fps）。每个裸流 WebSocket 二进制消息在进入 JMuxer 前会跳过
+  `source.rawPacketHeaderBytes` 字节（默认 28；消息直接以 Annex-B 起始码开头时设为 `0`）。
 - **五种渲染后端** —— MSE（mpegts.js）、WebCodecs 硬解 / 软解、FFmpeg-WASM、ZLMediaKit WebRTC。
 - **结构化错误码** —— 所有传输层 / 渲染管线失败都会被标记为 `ErrorCode` 枚举
   （如 `WS_FLV_CONNECT_FAILED`、`WEBRTC_ICE_FAILED`、`WEBRTC_SIGNALING_AUTH_FAILED` …）并附

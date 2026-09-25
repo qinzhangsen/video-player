@@ -5,4 +5,5 @@ dist
 .vite
 .npm-cache
 .pnpm-store
+packages/fmp4-remuxer/tsconfig.tsbuildinfo
 packages/mpegts.js/d.ts/src

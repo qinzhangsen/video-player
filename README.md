@@ -16,6 +16,14 @@
   independent lifecycle per instance.
 - **Multi-protocol playback** — `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`
   from one API.
+- **Raw WebSocket codec routes** — `ws-h264` and `ws-h265` carry H.264/H.265
+  Annex-B elementary streams directly, without an FLV container. In `mse` /
+  `auto` mode raw WebSocket bytes are passed through the shared transport worker
+  to JMuxer, which handles Annex-B access units, fMP4 remuxing and MSE buffering.
+  Because an elementary stream has no container timestamps, `source.frameRate`
+  supplies the nominal frame rate (default: 25 fps). Each raw WebSocket message
+  skips `source.rawPacketHeaderBytes` bytes before JMuxer (default: 28; use `0`
+  when the message starts directly with an Annex-B start code).
 - **Five render backends** — MSE (mpegts.js), WebCodecs HW/SW, FFmpeg-WASM,
   ZLMediaKit WebRTC.
 - **Structured error codes** — every failure emits an `ErrorCode`
