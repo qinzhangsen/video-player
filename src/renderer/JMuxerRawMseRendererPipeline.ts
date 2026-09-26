@@ -76,40 +76,28 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     this.applyObjectFit();
     this.setState('buffering');
 
-    try {
-      this.jmuxer = new JMuxer({
-        node: this.video,
-        mode: 'video',
-        videoCodec: this.source.protocol === 'ws-h265' ? 'H265' : 'H264',
-        fps: validFrameRate(this.source.frameRate) ? this.source.frameRate : DEFAULT_FRAME_RATE,
-        live: true,
-        flushingTime: 0,
-        maxDelay: 250,
-        clearBuffer: true,
-        readFpsFromTrack: !validFrameRate(this.source.frameRate),
-        onReady: () => {
-          if (this.disposed || this.failed) return;
-          this.ready = true;
-          this.emit('configured', { backend: 'mse' });
-          this.flushQueued();
-          const play = this.video?.play();
-          if (play) void play.catch(() => { /* autoplay may require a gesture */ });
-        },
-        onUnsupportedCodec: (codec) => {
-          this.emitPipelineError(`MSE does not support JMuxer codec ${codec}`, true, { codec });
-        },
-        onError: (error) => {
-          this.emitPipelineError('JMuxer failed to append an fMP4 segment', true, error);
-        },
-      });
-    } catch (error) {
-      this.emitPipelineError(
-        error instanceof Error ? error.message : String(error),
-        true,
-        error,
-      );
-    }
+    this.createMuxer();
     this.attached = true;
+    this.startFrameObserver();
+  }
+
+  /** 浏览器 MediaError 或 SourceBuffer fatal 后重建整条 MSE 链路。 */
+  recover(): void {
+    if (!this.failed || this.disposed || !this.attached || !this.video) return;
+    this.stopFrameObserver();
+    this.video.removeEventListener('error', this.onVideoError);
+    try { this.jmuxer?.destroy(); } catch { /* MSE may already be closed */ }
+    this.jmuxer = null;
+    this.ready = false;
+    this.queued = [];
+    this.queuedBytes = 0;
+    try { this.video.pause(); } catch { /* ignore teardown races */ }
+    this.video.removeAttribute('src');
+    try { this.video.load(); } catch { /* ignore teardown races */ }
+    this.failed = false;
+    this.video.addEventListener('error', this.onVideoError);
+    this.setState('buffering');
+    this.createMuxer();
     this.startFrameObserver();
   }
 
@@ -180,6 +168,41 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
 
   getStats(): RenderPipelineStats {
     return { ...this.stats };
+  }
+
+  private createMuxer(): void {
+    if (!this.video) return;
+    try {
+      this.jmuxer = new JMuxer({
+        node: this.video,
+        mode: 'video',
+        videoCodec: this.source.protocol === 'ws-h265' ? 'H265' : 'H264',
+        fps: validFrameRate(this.source.frameRate) ? this.source.frameRate : DEFAULT_FRAME_RATE,
+        live: true,
+        flushingTime: 0,
+        maxDelay: 250,
+        clearBuffer: true,
+        readFpsFromTrack: !validFrameRate(this.source.frameRate),
+        onReady: () => {
+          if (this.disposed || this.failed) return;
+          this.ready = true;
+          this.emit('configured', { backend: 'mse' });
+          this.flushQueued();
+          const play = this.video?.play();
+          if (play) void play.catch(() => { /* autoplay may require a gesture */ });
+        },
+        onUnsupportedCodec: (codec) => {
+          this.emitPipelineError(`MSE does not support JMuxer codec ${codec}`, true, { codec });
+        },
+        onError: (error) => {
+          this.emitPipelineError('JMuxer failed to append an fMP4 segment', true, error);
+        },
+      });
+    } catch (error) {
+      this.emitPipelineError(
+        error instanceof Error ? error.message : String(error), true, error,
+      );
+    }
   }
 
   private flushQueued(): void {

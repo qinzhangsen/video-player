@@ -47,7 +47,7 @@ import {
     WorkerMessagePacketLogcatCallback,
 } from './player-engine-worker-msg-def.js';
 
-const PlayerEngineWorker = (self: DedicatedWorkerGlobalScope) => {
+const PlayerEngineWorker = (self: any) => {
     const TAG: string = 'PlayerEngineWorker';
 
     const logcat_callback: (type: string, str: string) => void = onLogcatCallback.bind(this);
@@ -158,7 +158,7 @@ const PlayerEngineWorker = (self: DedicatedWorkerGlobalScope) => {
             getReadyState: () => media_element_ready_state,
         });
 
-        let handle = mse_controller.getHandle();
+        const handle = mse_controller.getHandle();
         self.postMessage({
             msg: 'mse_init',
             handle: handle,

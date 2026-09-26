@@ -13,10 +13,10 @@ import { TransportWorkerClient } from './TransportWorkerClient';
 import { AudioEngine } from '../audio/AudioEngine';
 import type { AudioMode } from '../audio/types';
 import { createRenderPipeline } from '../renderer/RendererPipelineFactory';
-import type { RenderBackend, RenderPipeline, RenderTarget } from '../renderer/types';
+import type { PipelineErrorPayload, RenderBackend, RenderPipeline, RenderTarget } from '../renderer/types';
 import type { SourceOptions, DecoderAssetOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
-import type { SlotStats } from '../shared/stats';
+import { snapshotSlotStats, type SlotStats } from '../shared/stats';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
 import type { VideoFitMode } from './PlayerOptions';
 
@@ -55,7 +55,7 @@ type Listener<T> = (data: T) => void;
 interface SlotEvents {
   status: SlotStatus;
   stats: SlotStats;
-  error: Error;
+  error: PipelineErrorPayload;
   rawFlvPts: number;
 }
 
@@ -81,6 +81,8 @@ export class MonitorSlot {
   private status: SlotStatus = 'idle';
   private readonly decoderAssets?: DecoderAssetOptions;
   private started = false;
+  private destroyed = false;
+  private statsTimer: ReturnType<typeof setInterval> | null = null;
 
   private stats: SlotStats = {
     slotId: '',
@@ -106,7 +108,13 @@ export class MonitorSlot {
       muted: opts.muted,
       volume: opts.volume,
       mode: opts.audioMode,
-      onError: (error) => this.emit('error', error),
+      onError: (error) => this.emit('error', {
+        code: ErrorCode.WS_FLV_DECODE_ERROR,
+        severity: classifyError(ErrorCode.WS_FLV_DECODE_ERROR),
+        fatal: false,
+        message: error.message,
+        detail: error,
+      }),
     });
 
     const fitMode = opts.fitMode ?? 'contain';
@@ -162,7 +170,6 @@ export class MonitorSlot {
         onAudioPacket: (packet) => this.onAudioPacket(packet),
         onStats: (s) => {
           this.stats.transport = s;
-          this.emit('stats', this.stats);
         },
         onError: (err) => this.emit('error', err),
       });
@@ -179,7 +186,6 @@ export class MonitorSlot {
         fps: this.stats.decoder?.fps ?? 0,
         dropped: this.stats.decoder?.dropped ?? 0,
       };
-      this.emit('stats', this.stats);
     });
     this.pipeline.on('frame', ({ pts }) => {
       this.stats.lastFramePts = pts;
@@ -195,26 +201,25 @@ export class MonitorSlot {
     });
     this.pipeline.on('error', (err) => {
       if (err.fatal) {
-        // 自管理管线已耗尽自身的恢复路径。将槽位置为终态后，
-        // 后续 resume()/connect() 仍可重新启动管线。
+        // fatal 后停止上游，避免继续向失效的 MSE/解码器实例传输数据。
+        this.transport?.close();
         this.started = false;
       }
-      const code = (err.code as ErrorCode) ?? ErrorCode.PIPELINE_DISPOSED;
+      const code = err.code;
       this.stats.lastError = {
         code,
         severity: err.severity ?? classifyError(code),
         message: err.message,
         detail: err.detail,
       };
-      const forwarded = new Error(`[${code}] ${err.message}`) as Error & { detail?: unknown };
-      forwarded.detail = err.detail;
-      this.emit('error', forwarded);
-      this.emit('stats', this.stats);
+      this.emit('error', { ...err, code, severity: err.severity ?? classifyError(code) });
     });
+    this.statsTimer = setInterval(() => this.emitStats(), 1_000);
   }
 
   start(): void {
     if (this.started) return;
+    this.pipeline.recover?.();
     this.started = true;
     this.startCurrentSource();
   }
@@ -234,7 +239,12 @@ export class MonitorSlot {
     } else if (this.pipeline.load) {
       this.pipeline.load(this.source);
     } else {
-      this.emit('error', new Error(`[${this.slotId}] no transport and no pipeline.load()`));
+      this.emit('error', {
+        code: ErrorCode.PIPELINE_DISPOSED,
+        severity: classifyError(ErrorCode.PIPELINE_DISPOSED),
+        fatal: true,
+        message: `[${this.slotId}] no transport and no pipeline.load()`,
+      });
     }
   }
 
@@ -262,11 +272,16 @@ export class MonitorSlot {
   }
 
   destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    if (this.statsTimer !== null) clearInterval(this.statsTimer);
+    this.statsTimer = null;
     if (this.transport) {
       this.transport.terminate();
     }
     this.pipeline.dispose();
     this.audio.close();
+    this.listeners.clear();
   }
 
   setMuted(muted: boolean): void {
@@ -290,7 +305,7 @@ export class MonitorSlot {
       this.stats.decoder.fps = ps.fps;
       this.stats.decoder.dropped = ps.dropped;
     }
-    return { ...this.stats };
+    return snapshotSlotStats(this.stats);
   }
 
   getSource(): SourceOptions { return { ...this.source }; }
@@ -310,7 +325,6 @@ export class MonitorSlot {
     }
     this.updateHealth();
     this.emit('status', status);
-    this.emit('stats', this.stats);
     if (status === 'error' || status === 'paused' || status === 'no-signal'
       || status === 'reconnecting' || status === 'frozen' || status === 'buffering'
       || status === 'connecting' || status === 'idle') {
@@ -339,7 +353,12 @@ export class MonitorSlot {
 
   private onRawVideoData(data: Uint8Array): void {
     if (!this.pipeline.feedRawVideoData) {
-      this.emit('error', new Error(`[${ErrorCode.PROTOCOL_UNSUPPORTED}] Raw Annex-B pipeline is unavailable`));
+      this.emit('error', {
+        code: ErrorCode.PROTOCOL_UNSUPPORTED,
+        severity: classifyError(ErrorCode.PROTOCOL_UNSUPPORTED),
+        fatal: true,
+        message: 'Raw Annex-B pipeline is unavailable',
+      });
       return;
     }
     this.pipeline.feedRawVideoData(data);
@@ -371,5 +390,11 @@ export class MonitorSlot {
       }
     }
     return true;
+  }
+
+  private emitStats(): void {
+    if (this.destroyed) return;
+    this.updateHealth();
+    this.emit('stats', this.getStats());
   }
 }

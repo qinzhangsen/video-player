@@ -96,6 +96,8 @@ export interface RenderPipeline {
    * 软恢复（可选）。与 pause() 配对，MonitorSlot.resume() 优先调用。
    */
   resume?(): Promise<void>;
+  /** fatal 后原地重建内部媒体资源；不需要恢复的管线可以省略。 */
+  recover?(): void;
   /**
    * 硬销毁（可选）。MonitorSlot 仅在 destroy/dispose 时调用；pause 不会触发。
    */

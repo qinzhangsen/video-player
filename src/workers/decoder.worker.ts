@@ -10,12 +10,21 @@ import type { IDecoder, DecoderMode } from '../decoder/IDecoder';
 import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/messages';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import type { DecoderAssetOptions } from '../shared/protocol';
+import {
+  MAX_PENDING_AUDIO_BYTES,
+  MAX_PENDING_AUDIO_DURATION_MS,
+  MAX_PENDING_AUDIO_PACKETS,
+  MAX_PENDING_VIDEO_BYTES,
+  MAX_PENDING_VIDEO_DURATION_MS,
+  MAX_PENDING_VIDEO_PACKETS,
+} from '../shared/defaults';
 
 declare const self: DedicatedWorkerGlobalScope;
 
 const decoders = new Map<string, IDecoder>();
 const configuring = new Set<string>();
 const pendingPackets = new Map<string, VideoPacket[]>();
+const pendingVideoNeedsKeyframe = new Set<string>();
 const audioDecoders = new Map<string, WasmAudioDecoder>();
 const audioConfiguring = new Set<string>();
 const pendingAudioPackets = new Map<string, AudioPacket[]>();
@@ -34,9 +43,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
       }
       case 'decode': {
         if (configuring.has(msg.slotId)) {
-          const queue = pendingPackets.get(msg.slotId) ?? [];
-          queue.push(msg.packet);
-          pendingPackets.set(msg.slotId, queue);
+          enqueuePendingVideo(msg.slotId, msg.packet);
         } else {
           decode(msg.slotId, msg.packet);
         }
@@ -48,9 +55,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
       }
       case 'decodeAudio': {
         if (audioConfiguring.has(msg.slotId)) {
-          const queue = pendingAudioPackets.get(msg.slotId) ?? [];
-          queue.push(msg.packet);
-          pendingAudioPackets.set(msg.slotId, queue);
+          enqueuePendingAudio(msg.slotId, msg.packet);
         } else {
           audioDecoders.get(msg.slotId)?.decode(msg.packet);
         }
@@ -67,6 +72,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
         decoders.delete(msg.slotId);
         configuring.delete(msg.slotId);
         pendingPackets.delete(msg.slotId);
+        pendingVideoNeedsKeyframe.delete(msg.slotId);
         disposeAudio(msg.slotId);
         break;
       }
@@ -76,6 +82,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
         decoders.delete(msg.slotId);
         configuring.delete(msg.slotId);
         pendingPackets.delete(msg.slotId);
+        pendingVideoNeedsKeyframe.delete(msg.slotId);
         disposeAudio(msg.slotId);
         break;
       }
@@ -121,8 +128,61 @@ async function configure(slotId: string, config: VideoConfig, mode: DecoderMode,
 
   const queued = pendingPackets.get(slotId);
   pendingPackets.delete(slotId);
+  pendingVideoNeedsKeyframe.delete(slotId);
   if (queued) {
     for (const packet of queued) decode(slotId, packet);
+  }
+}
+
+function enqueuePendingVideo(slotId: string, packet: VideoPacket): void {
+  if (pendingVideoNeedsKeyframe.has(slotId)) {
+    if (!packet.isKeyFrame) return;
+    pendingVideoNeedsKeyframe.delete(slotId);
+  }
+
+  const queue = pendingPackets.get(slotId) ?? [];
+  queue.push(packet);
+  pendingPackets.set(slotId, queue);
+  if (!videoQueueExceeded(queue)) return;
+
+  let latestKeyframe = -1;
+  for (let index = queue.length - 1; index >= 0; index--) {
+    if (queue[index]?.isKeyFrame) {
+      latestKeyframe = index;
+      break;
+    }
+  }
+  if (latestKeyframe < 0) {
+    queue.length = 0;
+    pendingVideoNeedsKeyframe.add(slotId);
+    return;
+  }
+  if (latestKeyframe > 0) queue.splice(0, latestKeyframe);
+  while (queue.length > 1 && videoQueueExceeded(queue)) queue.shift();
+  while (queue.length > 0 && !queue[0]?.isKeyFrame) queue.shift();
+}
+
+function videoQueueExceeded(queue: VideoPacket[]): boolean {
+  if (queue.length > MAX_PENDING_VIDEO_PACKETS) return true;
+  let bytes = 0;
+  for (const packet of queue) bytes += packet.data.byteLength;
+  if (bytes > MAX_PENDING_VIDEO_BYTES) return true;
+  const first = queue[0];
+  const last = queue[queue.length - 1];
+  return Boolean(first && last && last.dts - first.dts > MAX_PENDING_VIDEO_DURATION_MS);
+}
+
+function enqueuePendingAudio(slotId: string, packet: AudioPacket): void {
+  const queue = pendingAudioPackets.get(slotId) ?? [];
+  queue.push(packet);
+  pendingAudioPackets.set(slotId, queue);
+  let bytes = queue.reduce((total, item) => total + item.data.byteLength, 0);
+  while (queue.length > 1) {
+    const first = queue[0];
+    const last = queue[queue.length - 1];
+    const overDuration = Boolean(first && last && last.dts - first.dts > MAX_PENDING_AUDIO_DURATION_MS);
+    if (queue.length <= MAX_PENDING_AUDIO_PACKETS && bytes <= MAX_PENDING_AUDIO_BYTES && !overDuration) break;
+    bytes -= queue.shift()?.data.byteLength ?? 0;
   }
 }
 

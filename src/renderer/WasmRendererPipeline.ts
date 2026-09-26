@@ -27,6 +27,8 @@ import {
 } from './types';
 import { ErrorCode, classifyError } from '../shared/error-code';
 import { placeholderColor, mapDecoderErrorCode } from './utils/pipeline-utils';
+import { LatestFrameScheduler } from './utils/LatestFrameScheduler';
+import { MAX_PENDING_AUDIO_PACKETS } from '../shared/defaults';
 
 const VERTEX_SHADER_2 = `#version 300 es
 in vec2 a_pos;
@@ -100,6 +102,10 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   private uTex: WebGLTexture | null = null;
   private vTex: WebGLTexture | null = null;
   private buffer: WebGLBuffer | null = null;
+  private i420Buffer: Uint8Array | null = null;
+  private i420Width = 0;
+  private i420Height = 0;
+  private readonly frameScheduler: LatestFrameScheduler;
 
   private canvasWidth = 1;
   private canvasHeight = 1;
@@ -119,6 +125,21 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     this.slotId = slotId;
     this.assets = assets;
     this.audio = audio;
+    this.frameScheduler = new LatestFrameScheduler(
+      async (frame) => {
+        await this.drawFrame(frame);
+        if (!this.disposed) this.emit('frame', { pts: frame.timestamp / 1000, duration: 0 });
+      },
+      () => { this.dropped += 1; },
+      (error) => {
+        const code = ErrorCode.WS_FLV_DECODE_ERROR;
+        this.emit('error', {
+          code, severity: classifyError(code), fatal: false,
+          message: error instanceof Error ? error.message : String(error),
+          detail: error,
+        });
+      },
+    );
   }
 
   // ---------- 生命周期 ----------
@@ -143,6 +164,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       this.decoder = null;
     }
     this.target = null;
+    this.frameScheduler.clear();
     this.audio.reset();
     this.destroyGL();
   }
@@ -151,6 +173,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     if (this.disposed) return;
     this.disposed = true;
     this.detach();
+    this.frameScheduler.dispose();
     this.removeAllListeners();
   }
 
@@ -214,7 +237,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     if (this.disposed || !this.decoder) return;
     if (!this.audioReady) {
       this.pendingAudio.push(packet);
-      if (this.pendingAudio.length > 64) this.pendingAudio.shift();
+      if (this.pendingAudio.length > MAX_PENDING_AUDIO_PACKETS) this.pendingAudio.shift();
       return;
     }
     this.decoder.decodeAudio(packet);
@@ -332,16 +355,14 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     this.buffer = null;
   }
 
-  private drawFrame(frame: VideoFrame): void {
+  private async drawFrame(frame: VideoFrame): Promise<void> {
     if (!this.gl || !this.target) {
-      frame.close();
       return;
     }
     const gl = this.gl;
     const w = frame.codedWidth;
     const h = frame.codedHeight;
     if (w <= 0 || h <= 0) {
-      frame.close();
       return;
     }
 
@@ -369,8 +390,15 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     const ySize = w * h;
     const uvSize = uvW * uvH;
 
-    const buf = new Uint8Array(ySize + uvSize * 2);
-    frame.copyTo(buf, {
+    const requiredSize = ySize + uvSize * 2;
+    if (!this.i420Buffer || this.i420Buffer.byteLength !== requiredSize
+      || this.i420Width !== w || this.i420Height !== h) {
+      this.i420Buffer = new Uint8Array(requiredSize);
+      this.i420Width = w;
+      this.i420Height = h;
+    }
+    const buf = this.i420Buffer;
+    await frame.copyTo(buf, {
       // 故意不传 format:让 VideoFrame 用自身像素格式(I420)。
       layout: [
         { offset: 0, stride: w },
@@ -398,7 +426,6 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
     gl.viewport(0, 0, this.canvasWidth, this.canvasHeight);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
-    frame.close();
   }
 
   // ---------- DecoderWorker 连接 ----------
@@ -411,8 +438,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       },
       onFrame: (frame) => {
         this.audio.setVideoClock(frame.timestamp / 1000);
-        this.drawFrame(frame);
-        this.emit('frame', { pts: frame.timestamp / 1000, duration: 0 });
+        this.frameScheduler.enqueue(frame);
       },
       onAudio: (frame) => this.audio.enqueue(frame),
       onStats: (info) => {

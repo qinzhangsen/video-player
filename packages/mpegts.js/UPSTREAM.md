@@ -15,5 +15,10 @@ Local changes are intentionally limited to:
   `remuxerImplementation` configuration switch;
 - unified FLV demuxing through `MpegtsFlvDemuxerAdapter`; the duplicated
   upstream FLV/AMF demux implementation has been removed.
+- unified MPEG-TS demuxing through `MpegtsTsDemuxerAdapter`; the upstream TS,
+  elementary stream and timed-metadata parsers now live in
+  `@hq-video/fmp4-remuxer`.
+- all maintained files under `src/` use TypeScript; generated browser bundles
+  under `dist/` remain JavaScript.
 
 Keep these changes isolated when rebasing onto a newer upstream release.

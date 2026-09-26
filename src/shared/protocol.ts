@@ -67,6 +67,8 @@ export interface SourceOptions {
   /** 回退或重建 PeerConnection 前的 SDP ICE 重启尝试次数，默认为 2。 */
   maxIceRestartAttempts?: number;
   firstFrameTimeoutMs?: number;
+  /** WebRTC 信令请求超时，单位毫秒，默认 8000。 */
+  signalingTimeoutMs?: number;
   headers?: Record<string, string>;
 }
 

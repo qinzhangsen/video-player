@@ -53,6 +53,8 @@ export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipelin
       slotId: opts.slotId,
       audio: opts.audio ?? new AudioEngine(),
       assets: opts.assets,
+      videoBuffer: opts.videoBuffer,
+      isLive: opts.isLive,
     });
   }
   if (opts.backend === 'auto') {
@@ -78,7 +80,13 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
         assets,
       });
     case 'webrtc':
-      return new WebRtcRendererPipeline({ slotId, audio, assets });
+      return new WebRtcRendererPipeline({
+        slotId,
+        audio,
+        assets,
+        videoBuffer: opts.videoBuffer,
+        isLive: opts.isLive,
+      });
     case 'wasm-ffmpeg':
       return new WasmRendererPipeline(slotId, assets, audio);
     case 'webcodecs-hw':
@@ -106,6 +114,8 @@ function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipelin
       slotId: opts.slotId,
       audio: opts.audio ?? new AudioEngine(),
       assets: opts.assets,
+      videoBuffer: opts.videoBuffer,
+      isLive: opts.isLive,
     });
   }
   // 1. MSE：裸流交给 JMuxer，FLV 交给 mpegts.js。

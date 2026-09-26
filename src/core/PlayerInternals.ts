@@ -14,7 +14,7 @@
 
 import type { SourceOptions } from '../shared/protocol';
 import type { SlotStats } from '../shared/stats';
-import type { ErrorCode } from '../shared/error-code';
+import type { ErrorCode, PipelineError } from '../shared/error-code';
 import { ErrorCode as ErrorCodes } from '../shared/error-code';
 
 export interface RecordInternalState {
@@ -49,7 +49,7 @@ export interface PlayerInternalsState {
   record: RecordInternalState;
   heartbeat: HeartbeatState;
   /** 最近的错误 code(payload)。 */
-  lastError: { code: ErrorCode; message: string } | null;
+  lastError: PipelineError | null;
 }
 
 export function createPlayerInternals(
@@ -112,7 +112,11 @@ export function startHeartbeat(
         hb.inTimeout = true;
         // 标记 stats.status 为 no-signal;但不直接修改 lastStats 以保留事件流,
         // 只在 lastError 上记录。
-        state.lastError = { code: ErrorCodes.WEBRTC_TRACK_TIMEOUT, message: 'heartbeat timeout' };
+        state.lastError = {
+          code: ErrorCodes.WEBRTC_TRACK_TIMEOUT,
+          severity: 'recoverable',
+          message: 'heartbeat timeout',
+        };
         callbacks.onTimeout(ErrorCodes.WEBRTC_TRACK_TIMEOUT, `no frame for >${hb.timeoutMs}ms`);
         callbacks.onStatsChange('no-signal');
       }

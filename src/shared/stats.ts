@@ -60,3 +60,25 @@ export interface SlotStats {
    */
   lastError?: PipelineError;
 }
+
+/** 对外返回不可反向修改内部状态的统计快照。 */
+export function snapshotSlotStats(stats: SlotStats): SlotStats {
+  return {
+    ...stats,
+    transport: stats.transport ? { ...stats.transport } : undefined,
+    decoder: stats.decoder ? { ...stats.decoder } : undefined,
+    lastError: stats.lastError
+      ? { ...stats.lastError, detail: cloneDetail(stats.lastError.detail) }
+      : undefined,
+  };
+}
+
+function cloneDetail(detail: unknown): unknown {
+  if (detail === undefined || detail === null || typeof detail !== 'object') return detail;
+  try {
+    return structuredClone(detail);
+  } catch {
+    // Error、DOM 对象等不可克隆值只用于诊断，不允许其破坏 stats 获取。
+    return String(detail);
+  }
+}

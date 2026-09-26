@@ -59,10 +59,11 @@ import { PlayerContainer } from '../ui/PlayerContainer';
 import { PlayerScreenshot } from '../ui/PlayerScreenshot';
 import { PlayerRecorder } from '../ui/PlayerRecorder';
 import { slotIdJitterMs } from '../shared/jitter';
-import { ErrorCode } from '../shared/error-code';
-import type { SlotStats, SlotStatus } from '../shared/stats';
+import { ErrorCode, classifyError } from '../shared/error-code';
+import { snapshotSlotStats, type SlotStats, type SlotStatus } from '../shared/stats';
 import type { PipelineError } from '../shared/error-code';
 import { PlaybackClock } from '../shared/playback-time';
+import { DEFAULT_RECONNECT_DELAY_MS, DEFAULT_VIDEO_BUFFER_SECONDS } from '../shared/defaults';
 
 type AnyListener = (data?: unknown) => void;
 
@@ -140,15 +141,16 @@ export class Player {
       decoderMode: opts.decoderMode ?? 'auto',
       useVideoRender,
       isLive: opts.isLive ?? true,
-      videoBuffer: opts.videoBuffer ?? 0.2,
+      videoBuffer: opts.videoBuffer ?? DEFAULT_VIDEO_BUFFER_SECONDS,
       audioMode: opts.audioMode ?? 'auto',
       debug: Boolean(opts.debug),
       decoder: opts.decoder,
       source: typeof opts.source === 'string' ? { protocol: 'ws-flv', url: opts.source } : opts.source,
     };
 
-    let source: SourceOptions;
-    source = this.options?.source ?  this.options?.source : { protocol: 'ws-flv', url: '' };
+    const source: SourceOptions = this.options?.source
+      ? this.options.source
+      : { protocol: 'ws-flv', url: '' };
     this.state.source = source;
 
     const slotOpts = {
@@ -175,7 +177,7 @@ export class Player {
 
     // 启动心跳(由 PlayerInternals 把超时事件抛给 this)
     this.stopHeartbeat = startHeartbeat(this.state, {
-      onTick: (stats) => this.emit('stats', this.toPlayerStats(stats)),
+      onTick: () => undefined,
       onTimeout: (code, message) => this.handleTimeout(code, message),
       onStatsChange: (status) => this.handleStatus(status as SlotStatus),
     });
@@ -220,7 +222,7 @@ export class Player {
     if (!source.protocol) source.protocol = 'ws-flv';
     source.autoReconnect ??= true;
     if (source.maxReconnectAttempts === undefined) source.maxReconnectAttempts = 5;
-    if (source.reconnectDelayMs === undefined) source.reconnectDelayMs = 2000;
+    if (source.reconnectDelayMs === undefined) source.reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS;
     if (source.receiveAudio === undefined) source.receiveAudio = false;
     this.state.source = source;
     this.playbackClock = new PlaybackClock(source.playback);
@@ -312,19 +314,22 @@ export class Player {
     const target = this.container.getVideoElement() ?? this.container.getCanvasElement();
     if (!target) return null;
     try {
-      PlayerRecorder.start(
-        target,
-        this.state.record,
-      );
-    } catch (err) {
-      // 即使降级到默认 mime,MediaRecorder 仍可能抛错;回退 try。
-      try {
-        PlayerRecorder.start(target, this.state.record);
-      } catch (err2) {
-        this.emitError(ErrorCode.PROTOCOL_UNSUPPORTED, `record start failed: ${(err2 as Error)?.message ?? err}`);
+      const recorder = PlayerRecorder.start(target, this.state.record);
+      if (!recorder) {
+        this.emitError(
+          ErrorCode.RECORDING_UNSUPPORTED,
+          'MediaRecorder is unavailable or rejected all supported MIME types',
+        );
         recordReset(this.state);
         return null;
       }
+    } catch (err) {
+      this.emitError(
+        ErrorCode.RECORDING_START_FAILED,
+        `record start failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      recordReset(this.state);
+      return null;
     }
     this.state.record.active = true;
     this.state.record.suggestedFilename = PlayerRecorder.suggestFilename(name, 'webm');
@@ -421,7 +426,7 @@ export class Player {
 
   // ---- 状态查询 ----
 
-  getStats(): SlotStats { return { ...this.state.lastStats }; }
+  getStats(): SlotStats { return snapshotSlotStats(this.state.lastStats); }
 
   /**
    * Returns the relative playback position in seconds. The first rendered
@@ -450,25 +455,16 @@ export class Player {
     });
     // slot.on('stats') 镜像 stats(加入 currentSource)
     this.slot.on('stats', (stats) => {
-      this.state.lastStats = { ...stats };
+      this.state.lastStats = snapshotSlotStats(stats);
       this.emit('stats', this.toPlayerStats(stats));
     });
     // 将 slot.on('error') 转发为 emit('error')。
     this.slot.on('error', (err) => {
-      // err.message 形如 `[CODE] rest`;解析回 code
-      const m = /^\[([A-Z_0-9]+)\]\s*(.*)$/.exec(err.message);
-      const code = (m?.[1] ?? ErrorCode.WS_FLV_DECODE_ERROR) as ErrorCode;
-      const msg = m?.[2] ?? err.message;
-      this.state.lastError = { code, message: msg };
-      const detail = (err as Error & { detail?: unknown }).detail;
-      this.emitError(code, msg, err, detail);
+      const severity = err.severity ?? classifyError(err.code);
+      this.state.lastError = { code: err.code, severity, message: err.message, detail: err.detail };
+      this.emitError(err.code, err.message, undefined, err.detail);
     });
-    // pipeline 帧 / 配置事件
-    this.slot.getPipeline().on('configured', () => {
-      const meta = this.slot.getStats();
-      this.state.lastStats = { ...meta };
-      this.emit('stats', this.toPlayerStats(meta));
-    });
+    // pipeline 帧事件
     this.slot.getPipeline().on('frame', ({ pts }) => {
       const recoveredFromTimeout = markFrame(this.state);
       if (recoveredFromTimeout) {
@@ -486,7 +482,7 @@ export class Player {
 
   private toPlayerStats(stats: SlotStats): import('./PlayerEvents').PlayerStatsPayload {
     return {
-      ...stats,
+      ...snapshotSlotStats(stats),
       currentSource: this.state.source ? { ...this.state.source } : null,
     };
   }
@@ -505,7 +501,7 @@ export class Player {
   }
 
   private handleTimeout(code: ErrorCode, message: string): void {
-    this.state.lastError = { code, message };
+    this.state.lastError = { code, severity: classifyError(code), message };
     this.emitError(code, message);
     this.emit('timeout', { code, message });
   }

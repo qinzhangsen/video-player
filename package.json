@@ -68,7 +68,7 @@
     "clean": "rimraf dist",
     "prepublishOnly": "pnpm run lint && pnpm run typecheck && pnpm run build:package",
     "preview": "vite preview",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && pnpm --filter mpegts.js typecheck",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "publish:dry-run": "pnpm publish --dry-run --access public",

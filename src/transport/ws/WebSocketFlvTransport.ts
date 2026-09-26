@@ -4,7 +4,8 @@ import type { ITransport, ITransportEvents, TransportErrorPayload } from '../ITr
 import { TypedEmitter } from '../ITransport';
 import type { TransportStats } from '../../shared/stats';
 import { ErrorCode } from '../../shared/error-code';
-import { slotIdJitterMs } from '../../shared/jitter';
+import { reconnectDelayMs, reconnectExhausted } from '../../shared/reconnect-policy';
+import { DEFAULT_RECONNECT_DELAY_MS } from '../../shared/defaults';
 
 export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implements ITransport {
 
@@ -35,9 +36,6 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
   private lastBytesSampleAt = 0;
   private lastBytesSample = 0;
 
-  /** 每个槽位的最大重连抖动（毫秒），每个槽位获得稳定哈希计算出的偏移。 */
-  private readonly jitterMaxMs: number;
-
   constructor(url: string, slotId: string, opts: SourceOptions) {
     super();
     this.url = url;
@@ -45,14 +43,14 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
     this.opts = {
       autoReconnect: opts.autoReconnect ?? true,
       maxReconnectAttempts: opts.maxReconnectAttempts ?? 5,
-      reconnectDelayMs: opts.reconnectDelayMs ?? 2000,
+      reconnectDelayMs: opts.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS,
     };
-    this.jitterMaxMs = 500;
   }
 
   connect(): Promise<void> {
     this.closedByUser = false;
     return new Promise<void>((resolve, reject) => {
+      this.rejectPendingOpen('A newer WebSocket connection replaced the pending connection');
       this.openResolve = resolve;
       this.openReject = reject;
 
@@ -100,8 +98,10 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
 
       ws.onclose = (e) => {
         const reason = e.reason || `code=${e.code}`;
+        if (this.ws !== ws) return;
         this.emit('close', { reason });
         this.ws = null;
+        this.rejectPendingOpen(`WebSocket closed before opening: ${reason}`);
         if (!this.closedByUser && this.opts.autoReconnect) {
           this.scheduleReconnect(e.code, reason);
         }
@@ -111,6 +111,7 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
 
   async close(reason?: string): Promise<void> {
     this.closedByUser = true;
+    this.rejectPendingOpen(reason ?? 'WebSocket connection was closed by the client');
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -142,22 +143,31 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
   }
 
   private scheduleReconnect(closeCode: number, reason: string): void {
-    if (this.reconnectAttempts >= this.opts.maxReconnectAttempts) {
+    if (reconnectExhausted(this.reconnectAttempts, this.opts.maxReconnectAttempts)) {
       const payload = this.makeError(ErrorCode.WS_FLV_RECONNECT_EXHAUSTED,
         `Reconnect exhausted after ${this.reconnectAttempts} attempts: ${reason}`,
         { attempts: this.reconnectAttempts, closeCode });
       this.emit('error', payload);
       return;
     }
-    const baseDelay = this.opts.reconnectDelayMs * Math.pow(2, this.reconnectAttempts);
-    const jitter = slotIdJitterMs(this.slotId, this.jitterMaxMs);
-    const delay = baseDelay + jitter;
     this.reconnectAttempts++;
+    const delay = reconnectDelayMs(this.slotId, this.opts.reconnectDelayMs, this.reconnectAttempts);
     this.stats.reconnectCount++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect().catch(() => { /* onclose 中会重试 */ });
     }, delay);
+  }
+
+  private rejectPendingOpen(message: string): void {
+    if (!this.openReject) return;
+    const payload = this.makeError(ErrorCode.WS_FLV_CONNECT_FAILED, message, {
+      url: this.url,
+      aborted: this.closedByUser,
+    });
+    this.openReject(payload);
+    this.openReject = null;
+    this.openResolve = null;
   }
 
   /**

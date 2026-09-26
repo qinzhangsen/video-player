@@ -1,7 +1,5 @@
-export { MpegtsRemuxerAdapter } from './adapter/MpegtsRemuxerAdapter.js';
-export { MpegtsFlvDemuxerAdapter } from './adapter/MpegtsFlvDemuxerAdapter.js';
-export { Fmp4Remuxer } from './core/Fmp4Remuxer.js';
-export { Mp4Generator } from './mp4/Mp4Generator.js';
-export * from './core/types.js';
-export { FlvDemuxer } from './demux/FlvDemuxer.js';
-export * from './demux/types.js';
+// 兼容聚合入口；新调用方应优先使用 /flv、/ts、/remux 或 /mpegts 子入口。
+export * from './flv.js';
+export * from './ts.js';
+export * from './remux.js';
+export * from './mpegts.js';

@@ -4,7 +4,14 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'packages/mpegts.js/**', 'packages/fmp4-remuxer/dist/**', 'public/decoder.js'],
+    ignores: [
+      'dist/**',
+      'node_modules/**',
+      'packages/fmp4-remuxer/dist/**',
+      'packages/mpegts.js/dist/**',
+      'packages/mpegts.js/d.ts/**',
+      'public/decoder.js',
+    ],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -19,6 +26,20 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': 'off',
+    },
+  },
+  {
+    files: ['packages/mpegts.js/src/**/*.ts'],
+    rules: {
+      // 保留上游运行语义；这些规则需要重排初始化或替换兼容写法。
+      '@typescript-eslint/no-require-imports': 'off',
+      'no-empty': 'off',
+      'no-prototype-builtins': 'off',
+      'no-useless-assignment': 'off',
+      'no-useless-escape': 'off',
+      'prefer-const': 'off',
+      'prefer-rest-params': 'off',
+      'prefer-spread': 'off',
     },
   },
 );

@@ -11,7 +11,7 @@ import {
   type ExternalAudioConfig,
   type ExternalAudioSample,
   type VideoTrackConfig,
-} from '@hq-video/fmp4-remuxer';
+} from '@hq-video/fmp4-remuxer/flv';
 import { DemuxerEmitter, type IDemuxer } from '../IDemuxer';
 
 export class FlvDemuxer extends DemuxerEmitter implements IDemuxer {

@@ -14,6 +14,7 @@ import type {
 } from '../shared/media';
 import type { TransportStats } from '../shared/stats';
 import { TransportWorkerHub } from './TransportWorkerHub';
+import type { PipelineErrorPayload } from '../renderer/types';
 
 export interface TransportWorkerHandlers {
   onOpen?: () => void;
@@ -25,7 +26,7 @@ export interface TransportWorkerHandlers {
   onVideoPacket?: (packet: VideoPacket) => void;
   onAudioPacket?: (packet: AudioPacket) => void;
   onStats?: (stats: TransportStats) => void;
-  onError?: (err: Error) => void;
+  onError?: (err: PipelineErrorPayload) => void;
 }
 
 export class TransportWorkerClient {

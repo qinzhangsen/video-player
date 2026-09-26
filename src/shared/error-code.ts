@@ -16,6 +16,12 @@ export const ErrorCode = {
   TARGET_INVALID: 'TARGET_INVALID',
   PROTOCOL_UNSUPPORTED: 'PROTOCOL_UNSUPPORTED',
   MEDIA_SOURCE_UNSUPPORTED: 'MEDIA_SOURCE_UNSUPPORTED',
+  WORKER_CRASHED: 'WORKER_CRASHED',
+  WORKER_INTERNAL: 'WORKER_INTERNAL',
+  TRANSPORT_ERROR: 'TRANSPORT_ERROR',
+  DEMUXER_ERROR: 'DEMUXER_ERROR',
+  RECORDING_UNSUPPORTED: 'RECORDING_UNSUPPORTED',
+  RECORDING_START_FAILED: 'RECORDING_START_FAILED',
 
   // ---------- WS-FLV / mpegts.js 错误 ----------
   WS_FLV_CONNECT_FAILED: 'WS_FLV_CONNECT_FAILED',
@@ -47,6 +53,10 @@ export const ErrorCode = {
 } as const;
 
 export type ErrorCode = typeof ErrorCode[keyof typeof ErrorCode];
+
+export function isErrorCode(value: string): value is ErrorCode {
+  return (Object.values(ErrorCode) as string[]).includes(value);
+}
 
 /**
  * 严重级别分类：

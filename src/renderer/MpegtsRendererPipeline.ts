@@ -20,6 +20,7 @@ import mpegts from 'mpegts.js';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DecoderWorkerClient } from '../core/DecoderWorkerClient';
 import { isMseFlvProtocol, type DecoderAssetOptions, type SourceOptions } from '../shared/protocol';
+import { DEFAULT_VIDEO_BUFFER_SECONDS, MAX_PENDING_AUDIO_PACKETS } from '../shared/defaults';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import {
   type RenderPipeline,
@@ -112,6 +113,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   private disposed = false;
   private state: RenderStatus = 'idle';
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private deferredPlayers = new Map<ReturnType<typeof setTimeout>, mpegts.Player>();
 
   private stats: RenderPipelineStats = {
     backend: 'mse',
@@ -138,7 +140,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   constructor(opts: MpegtsRendererPipelineOptions = {}) {
     super();
     this.slotId = opts.slotId ?? 'mse-unknown';
-    this.videoBuffer = Math.min(Math.max(opts.videoBuffer ?? 1, 0.05), 30);
+    this.videoBuffer = Math.min(Math.max(opts.videoBuffer ?? DEFAULT_VIDEO_BUFFER_SECONDS, 0.05), 30);
     this.isLive = opts.isLive ?? true;
     this.audio = opts.audio ?? new AudioEngine();
     this.assets = opts.assets;
@@ -191,6 +193,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.disposed = true;
     this.clearWatchdog();
     this.detach();
+    this.destroyDeferredPlayers();
     this.removeAllListeners();
   }
 
@@ -357,13 +360,27 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     // 延迟销毁，给 Worker 线程留出清理时间，避免其在 MediaSource 关闭后
     // 仍尝试访问 SourceBuffer.buffered（mpegts.js 内部竞态）。
     const delayMs = 100;
-    setTimeout(() => {
-      try { p.unload(); } catch { /* 忽略 */ }
-      try { p.detachMediaElement(); } catch { /* 忽略 */ }
-      try { p.destroy(); } catch { /* 忽略 */ }
+    const timer = setTimeout(() => {
+      this.deferredPlayers.delete(timer);
+      this.destroyPlayer(p);
     }, delayMs);
+    this.deferredPlayers.set(timer, p);
 
     this.clearWatchdog();
+  }
+
+  private destroyDeferredPlayers(): void {
+    for (const [timer, player] of this.deferredPlayers) {
+      clearTimeout(timer);
+      this.destroyPlayer(player);
+    }
+    this.deferredPlayers.clear();
+  }
+
+  private destroyPlayer(player: mpegts.Player): void {
+    try { player.unload(); } catch { /* 忽略 */ }
+    try { player.detachMediaElement(); } catch { /* 忽略 */ }
+    try { player.destroy(); } catch { /* 忽略 */ }
   }
 
   /** 暂停 */
@@ -569,7 +586,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     if (!this.hybridAudioReady) {
       this.pendingAudio.push(audioPacket);
       // 最多保留约一秒语音，AudioContext 初始化过慢时优先保证直播低延迟。
-      if (this.pendingAudio.length > 64) this.pendingAudio.shift();
+      if (this.pendingAudio.length > MAX_PENDING_AUDIO_PACKETS) this.pendingAudio.shift();
       return;
     }
     this.decodeHybridAudio(audioPacket);

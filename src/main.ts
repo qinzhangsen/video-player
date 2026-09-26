@@ -1167,7 +1167,7 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     if (meter.index === 0) log('error', `[s-${meter.index}] ${err.code}: ${err.message}`);
   });
   player.on('timeUpdate', (err) => {
-    console.log('timeUpdate', err)
+    // console.log('timeUpdate', err)
   });
   if (meter.index === 0) {
     player.on('volume', ({ muted }) => updateAudioButton(muted));
@@ -1761,7 +1761,6 @@ function wireSinglePlayer() {
       sPlayback.textContent = fmtPts(displayTimeMs == null ? null : displayTimeMs / 1000);
       sRawFlvPts.textContent = rawFlvPtsMs == null ? '—' : `${rawFlvPtsMs} ms`;
       sDisplayTime.textContent = displayTimeMs == null ? '—' : `${displayTimeMs} ms`;
-      console.log(currentTime, rawFlvPtsMs, displayTimeMs)
     });
     singlePlayer.on('rawFlvPts', ({ rawFlvPtsMs }) => {
       sRawFlvPts.textContent = `${rawFlvPtsMs} ms`;

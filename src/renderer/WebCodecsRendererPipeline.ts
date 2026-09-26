@@ -27,6 +27,8 @@ import {
 } from './types';
 import { ErrorCode, classifyError } from '../shared/error-code';
 import { placeholderColor, mapDecoderErrorCode } from './utils/pipeline-utils';
+import { LatestFrameScheduler } from './utils/LatestFrameScheduler';
+import { MAX_PENDING_AUDIO_PACKETS } from '../shared/defaults';
 
 const VERTEX_SHADER_2 = `#version 300 es
 in vec2 a_pos;
@@ -96,6 +98,10 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
   private program: WebGLProgram | null = null;
   private tex: WebGLTexture | null = null;
   private buffer: WebGLBuffer | null = null;
+  private rgbaBuffer: Uint8Array | null = null;
+  private rgbaWidth = 0;
+  private rgbaHeight = 0;
+  private readonly frameScheduler: LatestFrameScheduler;
 
   // video 渲染
   private streamCanvas: HTMLCanvasElement | null = null;
@@ -123,6 +129,21 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
     this.decoderMode = opts.decoderMode ?? 'auto';
     this.useVideoRender = opts.useVideoRender ?? false;
     this.audio = opts.audio ?? new AudioEngine();
+    this.frameScheduler = new LatestFrameScheduler(
+      async (frame) => {
+        await this.drawFrame(frame);
+        if (!this.disposed) this.emit('frame', { pts: frame.timestamp / 1000, duration: 0 });
+      },
+      () => { this.dropped += 1; },
+      (error) => {
+        const code = ErrorCode.WS_FLV_DECODE_ERROR;
+        this.emit('error', {
+          code, severity: classifyError(code), fatal: false,
+          message: error instanceof Error ? error.message : String(error),
+          detail: error,
+        });
+      },
+    );
   }
 
   // ---------- 生命周期 ----------
@@ -228,6 +249,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
       this.decoder.terminate();
       this.decoder = null;
     }
+    this.frameScheduler.clear();
     if (this.streamCanvas || this.streamContext || this.captureStream) {
       const v = this.target && this.target.kind === 'video' ? this.target.video : null;
       if (v) {
@@ -252,6 +274,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
     if (this.disposed) return;
     this.disposed = true;
     this.detach();
+    this.frameScheduler.dispose();
     this.removeAllListeners();
   }
 
@@ -287,7 +310,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
     if (this.disposed || !this.decoder) return;
     if (!this.audioReady) {
       this.pendingAudio.push(packet);
-      if (this.pendingAudio.length > 64) this.pendingAudio.shift();
+      if (this.pendingAudio.length > MAX_PENDING_AUDIO_PACKETS) this.pendingAudio.shift();
       return;
     }
     this.decoder.decodeAudio(packet);
@@ -356,17 +379,12 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
     this.buffer = null;
   }
 
-  private drawFrame(frame: VideoFrame): void {
+  private async drawFrame(frame: VideoFrame): Promise<void> {
     if (this.streamCanvas && this.streamContext) {
-      try {
-        this.streamContext.drawImage(frame, 0, 0, this.streamCanvas.width, this.streamCanvas.height);
-      } finally {
-        frame.close();
-      }
+      this.streamContext.drawImage(frame, 0, 0, this.streamCanvas.width, this.streamCanvas.height);
       return;
     }
     if (!this.gl || !this.target || this.target.kind !== 'canvas') {
-      frame.close();
       return;
     }
     const gl = this.gl;
@@ -380,18 +398,23 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
       try {
         const w = frame.codedWidth;
         const h = frame.codedHeight;
-        const buf = new Uint8Array(w * h * 4);
+        const requiredSize = w * h * 4;
+        if (!this.rgbaBuffer || this.rgbaBuffer.byteLength !== requiredSize
+          || this.rgbaWidth !== w || this.rgbaHeight !== h) {
+          this.rgbaBuffer = new Uint8Array(requiredSize);
+          this.rgbaWidth = w;
+          this.rgbaHeight = h;
+        }
+        const buf = this.rgbaBuffer;
         // 部分浏览器实现支持 format，但旧版 dom-webcodecs 类型未声明该字段。
-        frame.copyTo(buf, { format: 'RGBA' } as never);
+        await frame.copyTo(buf, { format: 'RGBA' } as never);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, buf);
       } catch {
-        frame.close();
         return;
       }
     }
     gl.viewport(0, 0, this.canvasWidth, this.canvasHeight);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
-    frame.close();
   }
 
   private applyObjectFit(v: HTMLVideoElement): void {
@@ -408,8 +431,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
       },
       onFrame: (frame) => {
         this.audio.setVideoClock(frame.timestamp / 1000);
-        this.drawFrame(frame);
-        this.emit('frame', { pts: frame.timestamp / 1000, duration: 0 });
+        this.frameScheduler.enqueue(frame);
       },
       onAudio: (frame) => this.audio.enqueue(frame),
       onStats: (info) => {

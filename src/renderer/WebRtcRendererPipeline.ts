@@ -28,6 +28,14 @@ import {
 } from './types';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
 import { slotIdJitterMs } from '../shared/jitter';
+import {
+  DEFAULT_FIRST_FRAME_TIMEOUT_MS,
+  DEFAULT_ICE_DISCONNECT_GRACE_MS,
+  DEFAULT_ICE_GATHERING_TIMEOUT_MS,
+  DEFAULT_RECONNECT_DELAY_MS,
+  DEFAULT_SIGNALING_TIMEOUT_MS,
+} from '../shared/defaults';
+import { reconnectDelayMs, reconnectExhausted } from '../shared/reconnect-policy';
 
 type ActivePipeline = 'webrtc' | 'mse' | null;
 
@@ -42,6 +50,8 @@ export interface WebRtcRendererPipelineOptions {
   slotId?: string;
   audio?: AudioEngine;
   assets?: DecoderAssetOptions;
+  videoBuffer?: number;
+  isLive?: boolean;
 }
 
 export class WebRtcRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
@@ -51,6 +61,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private readonly slotId: string;
   private readonly audio: AudioEngine;
   private readonly assets?: DecoderAssetOptions;
+  private readonly videoBuffer?: number;
+  private readonly isLive?: boolean;
   private video: HTMLVideoElement | null = null;
   private remoteStream: MediaStream | null = null;
   private target: RenderTarget | null = null;
@@ -67,6 +79,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private reconnectTimer: number | null = null;
   private iceRecoveryTimer: number | null = null;
   private reconnectAttempts = 0;
+  private connectionGeneration = 0;
+  private signalingController: AbortController | null = null;
   private iceRestartAttempts = 0;
   private iceRestartInProgress = false;
   private firstFrameSeen = false;
@@ -89,6 +103,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.slotId = opts.slotId ?? 'webrtc-unknown';
     this.audio = opts.audio ?? new AudioEngine();
     this.assets = opts.assets;
+    this.videoBuffer = opts.videoBuffer;
+    this.isLive = opts.isLive;
   }
 
   attach(target: RenderTarget): void {
@@ -145,6 +161,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   unload(): void {
     ++this.runId;
     this.clearTimers();
+    this.abortSignaling();
     this.clearVideoListeners();
     this.firstFrameSeen = false;
     this.reconnectAttempts = 0;
@@ -235,6 +252,11 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       return;
     }
 
+    const generation = ++this.connectionGeneration;
+    this.firstFrameSeen = false;
+    this.stopVideoClock();
+    this.clearVideoListeners();
+    this.clearFirstFrameTimer();
     this.active = 'webrtc';
     this.emit('configured', { backend: this.backend });
     this.setState('connecting');
@@ -249,7 +271,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       this.prioritizeHevc(videoTransceiver, source.preferredCodec);
 
       pc.ontrack = (event) => {
-        if (!this.isCurrent(id) || this.pc !== pc) return;
+        if (!this.isCurrentConnection(id, generation, pc)) return;
         // 不依赖服务端是否把音视频放进同一个 MediaStream：统一汇总全部远端轨道。
         const stream = this.remoteStream ?? new MediaStream();
         if (!stream.getTracks().some((track) => track.id === event.track.id)) stream.addTrack(event.track);
@@ -259,10 +281,10 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
         this.clearTrackTimer();
         video.srcObject = stream;
         void video.play().catch(() => undefined);
-        this.installFirstFrameWatch(id);
+        this.installFirstFrameWatch(id, generation);
       };
       pc.oniceconnectionstatechange = () => {
-        if (!this.isCurrent(id) || this.pc !== pc) return;
+        if (!this.isCurrentConnection(id, generation, pc)) return;
         if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
           this.markIceConnected();
         } else if (pc.iceConnectionState === 'failed') {
@@ -272,7 +294,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
         }
       };
       pc.onconnectionstatechange = () => {
-        if (!this.isCurrent(id) || this.pc !== pc) return;
+        if (!this.isCurrentConnection(id, generation, pc)) return;
         if (pc.connectionState === 'connected') {
           this.markIceConnected();
         } else if (pc.connectionState === 'failed') {
@@ -284,10 +306,10 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await waitForIceGatheringComplete(pc, 4000);
-      if (!this.isCurrent(id)) return;
-      const answer = await requestZlmAnswer(this.slotId, source, pc.localDescription?.sdp ?? offer.sdp ?? '');
-      if (!this.isCurrent(id)) return;
+      await waitForIceGatheringComplete(pc, DEFAULT_ICE_GATHERING_TIMEOUT_MS);
+      if (!this.isCurrentConnection(id, generation, pc)) return;
+      const answer = await this.requestAnswer(source, pc.localDescription?.sdp ?? offer.sdp ?? '');
+      if (!this.isCurrentConnection(id, generation, pc)) return;
       this.installTrackWatch(id);
       await pc.setRemoteDescription(answer);
     } catch (err) {
@@ -296,30 +318,30 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     }
   }
 
-  private installFirstFrameWatch(id: number): void {
+  private installFirstFrameWatch(id: number, generation: number): void {
     const video = this.video;
     const source = this.source;
     if (!video || !source || !this.isCurrent(id)) return;
     this.clearVideoListeners();
     this.clearFirstFrameTimer();
     this.setState('buffering');
-    const markPlaying = () => this.markFirstFrame(id);
+    const markPlaying = () => this.markFirstFrame(id, generation);
     for (const event of ['loadeddata', 'playing', 'canplay']) {
       video.addEventListener(event, markPlaying, { once: true });
       this.removeVideoListeners.push(() => video.removeEventListener(event, markPlaying));
     }
     if (typeof video.requestVideoFrameCallback === 'function') {
-      const callback = () => this.markFirstFrame(id);
+      const callback = () => this.markFirstFrame(id, generation);
       video.requestVideoFrameCallback(callback);
     }
     this.firstFrameTimer = window.setTimeout(() => {
       void this.handleWebRtcFailure(id, ErrorCode.WEBRTC_FIRST_FRAME_TIMEOUT,
-        `No decoded video frame within ${source.firstFrameTimeoutMs ?? 8000}ms`);
-    }, source.firstFrameTimeoutMs ?? 8000);
+        `No decoded video frame within ${source.firstFrameTimeoutMs ?? DEFAULT_FIRST_FRAME_TIMEOUT_MS}ms`);
+    }, source.firstFrameTimeoutMs ?? DEFAULT_FIRST_FRAME_TIMEOUT_MS);
   }
 
-  private markFirstFrame(id: number): void {
-    if (!this.isCurrent(id) || this.firstFrameSeen) return;
+  private markFirstFrame(id: number, generation: number): void {
+    if (!this.isCurrent(id) || generation !== this.connectionGeneration || this.firstFrameSeen) return;
     this.firstFrameSeen = true;
     this.clearFirstFrameTimer();
     this.clearFrozenWatchdog();
@@ -355,7 +377,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   private installTrackWatch(id: number): void {
-    const timeoutMs = this.source?.firstFrameTimeoutMs ?? 8000;
+    const timeoutMs = this.source?.firstFrameTimeoutMs ?? DEFAULT_FIRST_FRAME_TIMEOUT_MS;
     this.clearTrackTimer();
     this.trackTimer = window.setTimeout(() => {
       void this.handleWebRtcFailure(id, ErrorCode.WEBRTC_TRACK_TIMEOUT,
@@ -365,7 +387,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private scheduleIceRestart(id: number, code: ErrorCode, message: string): void {
     if (!this.isCurrent(id) || this.iceRecoveryTimer !== null || this.iceRestartInProgress) return;
-    const graceMs = this.source?.iceDisconnectGraceMs ?? 5000;
+    const graceMs = this.source?.iceDisconnectGraceMs ?? DEFAULT_ICE_DISCONNECT_GRACE_MS;
     this.emitReconnecting(code, message);
     this.iceRecoveryTimer = window.setTimeout(() => {
       this.iceRecoveryTimer = null;
@@ -394,18 +416,18 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       pc.restartIce();
       const offer = await pc.createOffer({ iceRestart: true });
       await pc.setLocalDescription(offer);
-      await waitForIceGatheringComplete(pc, 4000);
+      await waitForIceGatheringComplete(pc, DEFAULT_ICE_GATHERING_TIMEOUT_MS);
       if (!this.isCurrent(id) || this.pc !== pc) return;
-      const answer = await requestZlmAnswer(this.slotId, source, pc.localDescription?.sdp ?? offer.sdp ?? '');
+      const answer = await this.requestAnswer(source, pc.localDescription?.sdp ?? offer.sdp ?? '');
       if (!this.isCurrent(id) || this.pc !== pc) return;
       await pc.setRemoteDescription(answer);
     } catch (err) {
       if (this.isCurrent(id) && this.pc === pc) {
         const sig = this.resolveSignalingCode(err);
-        const code = sig.code === ErrorCode.WEBRTC_NEGOTIATION_FAILED
+        const failureCode = sig.code === ErrorCode.WEBRTC_NEGOTIATION_FAILED
           ? ErrorCode.WEBRTC_ICE_RESTART_FAILED
           : sig.code;
-        await this.handleWebRtcFailure(id, code, sig.message, err);
+        await this.handleWebRtcFailure(id, failureCode, sig.message, err);
       }
       return;
     } finally {
@@ -432,7 +454,10 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private async handleWebRtcFailure(id: number, code: ErrorCode, message: string, detail?: unknown): Promise<void> {
     if (!this.isCurrent(id) || this.active !== 'webrtc') return;
     this.clearTimers();
+    this.abortSignaling();
     this.clearVideoListeners();
+    this.firstFrameSeen = false;
+    this.stopVideoClock();
     this.closePeerConnection();
     this.clearVideoStream();
 
@@ -483,6 +508,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       slotId: `${this.slotId}-fallback`,
       audio: this.audio,
       assets: this.assets,
+      videoBuffer: this.videoBuffer,
+      isLive: this.isLive,
     });
     this.mse = mse;
     mse.on('configured', (event) => this.emit('configured', event));
@@ -501,17 +528,16 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private scheduleReconnectOrFail(id: number, code: ErrorCode, message: string): void {
     const source = this.source;
-    if (!source?.autoReconnect || (source.maxReconnectAttempts !== 0 && this.reconnectAttempts >= (source.maxReconnectAttempts ?? 3))) {
+    if (!source?.autoReconnect || reconnectExhausted(this.reconnectAttempts, source.maxReconnectAttempts ?? 3)) {
       this.emitFatal(ErrorCode.WEBRTC_RECONNECT_EXHAUSTED,
         `${code}: ${message} (attempts=${this.reconnectAttempts})`);
       return;
     }
     this.reconnectAttempts += 1;
-    const baseDelay = (source.reconnectDelayMs ?? 1000) * this.reconnectAttempts;
-    const jitter = slotIdJitterMs(this.slotId, 500);
-    const delay = baseDelay + jitter;
+    const baseDelay = source.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
+    const delay = reconnectDelayMs(this.slotId, baseDelay, this.reconnectAttempts);
     this.emitReconnecting(code, `${message}; retry #${this.reconnectAttempts} in ${delay}ms`,
-      { attempt: this.reconnectAttempts, baseDelay, jitter });
+      { attempt: this.reconnectAttempts, baseDelay, delay });
     this.reconnectTimer = window.setTimeout(() => {
       if (!this.isCurrent(id)) return;
       void this.startWebRtc(id);
@@ -614,7 +640,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
    */
   private installFrozenWatchdog(): void {
     this.clearFrozenWatchdog();
-    const timeoutMs = this.source?.firstFrameTimeoutMs ?? 8000;
+    const timeoutMs = this.source?.firstFrameTimeoutMs ?? DEFAULT_FIRST_FRAME_TIMEOUT_MS;
     const jitter = slotIdJitterMs(this.slotId, 200);
     this.frozenWatchdogTimer = window.setTimeout(() => {
       this.frozenWatchdogTimer = null;
@@ -626,6 +652,31 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private clearVideoListeners(): void {
     for (const remove of this.removeVideoListeners.splice(0)) remove();
+  }
+
+  private isCurrentConnection(id: number, generation: number, pc: RTCPeerConnection): boolean {
+    return this.isCurrent(id) && generation === this.connectionGeneration && this.pc === pc;
+  }
+
+  private async requestAnswer(source: SourceOptions, offerSdp: string): Promise<RTCSessionDescriptionInit> {
+    this.abortSignaling();
+    const controller = new AbortController();
+    this.signalingController = controller;
+    const timeout = window.setTimeout(
+      () => controller.abort(),
+      source.signalingTimeoutMs ?? DEFAULT_SIGNALING_TIMEOUT_MS,
+    );
+    try {
+      return await requestZlmAnswer(this.slotId, source, offerSdp, controller.signal);
+    } finally {
+      window.clearTimeout(timeout);
+      if (this.signalingController === controller) this.signalingController = null;
+    }
+  }
+
+  private abortSignaling(): void {
+    this.signalingController?.abort();
+    this.signalingController = null;
   }
 
   private applyObjectFit(): void {
@@ -654,6 +705,7 @@ async function requestZlmAnswer(
   slotId: string,
   source: SourceOptions,
   offerSdp: string,
+  signal: AbortSignal,
 ): Promise<RTCSessionDescriptionInit> {
   const endpoint = toHttpUrl(source.url);
   const headers = new Headers(source.headers);
@@ -662,7 +714,7 @@ async function requestZlmAnswer(
     if (source.signaling === 'whep') {
       headers.set('Content-Type', 'application/sdp');
       headers.set('Accept', 'application/sdp');
-      response = await fetch(endpoint, { method: 'POST', headers, body: offerSdp });
+      response = await fetch(endpoint, { method: 'POST', headers, body: offerSdp, signal });
       if (!response.ok) {
         throw new SignalingHttpError(response.status, `WHEP request failed: HTTP ${response.status}`);
       }
@@ -675,6 +727,7 @@ async function requestZlmAnswer(
     headers.set('Accept', 'application/json');
     response = await fetch(endpoint, {
       method: 'POST', headers, body: offerSdp,
+      signal,
     });
     if (!response.ok) {
       throw new SignalingHttpError(response.status, `ZLM WebRTC request failed: HTTP ${response.status}`);
@@ -690,7 +743,7 @@ async function requestZlmAnswer(
       (err as Error & { code?: ErrorCode }).code = ErrorCode.WEBRTC_SIGNALING_BAD_SDP;
       throw err;
     }
-    return { type: answer.type === 'answer' ? 'answer' : 'answer', sdp: answer.sdp };
+    return { type: 'answer', sdp: answer.sdp };
   } catch (error) {
     // SignalingHttpError 原样抛出；其他错误包装为 SIGNALLING_FAILED。
     if (error instanceof SignalingHttpError) {
@@ -712,10 +765,6 @@ class SignalingHttpError extends Error {
     this.httpStatus = status;
     if (status === 401 || status === 403) {
       this.signalingCode = ErrorCode.WEBRTC_SIGNALING_AUTH_FAILED;
-    } else if (status === 404) {
-      this.signalingCode = ErrorCode.WEBRTC_SIGNALING_FAILED;
-    } else if (status >= 500) {
-      this.signalingCode = ErrorCode.WEBRTC_SIGNALING_FAILED;
     } else {
       this.signalingCode = ErrorCode.WEBRTC_SIGNALING_FAILED;
     }

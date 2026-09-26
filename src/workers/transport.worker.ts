@@ -10,11 +10,12 @@
 
 import { TransportFactory } from '../transport/TransportFactory';
 import { createDemuxer } from '../demuxer/DemuxerFactory';
-import type { TransportWorkerInbound, TransportWorkerOutbound } from '../shared/messages';
+import type { TransportMediaEvent, TransportWorkerInbound, TransportWorkerOutbound } from '../shared/messages';
 import type { ITransport } from '../transport/ITransport';
 import type { IDemuxer } from '../demuxer/IDemuxer';
 import { isRawAnnexBProtocol, type SourceOptions } from '../shared/protocol';
 import type { AudioPacket, VideoPacket } from '../shared/media';
+import { DEFAULT_RAW_PACKET_HEADER_BYTES } from '../shared/defaults';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -22,7 +23,23 @@ interface SlotContext {
   transport: ITransport;
   /** 裸 Annex-B 不需要项目内 Demuxer，因此该字段为空。 */
   demuxer?: IDemuxer;
+  outbound: OutboundQueue;
 }
+
+interface OutboundQueue {
+  events: TransportMediaEvent[];
+  queuedBytes: number;
+  nextBatchId: number;
+  inFlight: Set<number>;
+  flushTimer: ReturnType<typeof setTimeout> | null;
+  awaitingKeyframe: boolean;
+}
+
+const MAX_IN_FLIGHT_BATCHES = 2;
+const MAX_BATCH_EVENTS = 64;
+const MAX_OUTBOUND_EVENTS = 256;
+const MAX_OUTBOUND_BYTES = 12 * 1024 * 1024;
+const BATCH_WINDOW_MS = 8;
 
 const slots = new Map<string, SlotContext>();
 
@@ -42,6 +59,10 @@ self.onmessage = async (e: MessageEvent<TransportWorkerInbound>) => {
         destroySlot(msg.slotId, 'client-close');
         break;
       }
+      case 'batchAck': {
+        acknowledgeBatch(msg.slotId, msg.batchId);
+        break;
+      }
     }
   } catch (err) {
     post({
@@ -57,6 +78,7 @@ function destroySlot(slotId: string, reason: string): void {
   const ctx = slots.get(slotId);
   if (!ctx) return;
   ctx.demuxer?.reset();
+  if (ctx.outbound.flushTimer !== null) clearTimeout(ctx.outbound.flushTimer);
   ctx.transport.close(reason);
   slots.delete(slotId);
 }
@@ -68,7 +90,7 @@ async function init(slotId: string, opts: SourceOptions): Promise<void> {
   const transport = TransportFactory.create(opts, slotId);
   const rawAnnexB = isRawAnnexBProtocol(opts.protocol);
   const demuxer = rawAnnexB ? undefined : createDemuxer(opts.protocol);
-  slots.set(slotId, { transport, demuxer });
+  slots.set(slotId, { transport, demuxer, outbound: createOutboundQueue() });
 
   transport.on('open', () => {
     post({ type: 'open', slotId });
@@ -90,7 +112,13 @@ async function init(slotId: string, opts: SourceOptions): Promise<void> {
 
   transport.on('close', (c) => post({ type: 'close', slotId, reason: c.reason }));
 
-  await transport.connect();
+  try {
+    await transport.connect();
+  } catch (error) {
+    // close/re-init 会主动取消尚未完成的连接；该 slot 已失效时无需再向主线程报错。
+    if (slots.get(slotId)?.transport !== transport) return;
+    throw error;
+  }
 }
 
 /**
@@ -107,11 +135,12 @@ function bindRawAnnexBTransport(
   const headerBytes = normalizeRawPacketHeaderBytes(configuredHeaderBytes);
   transport.on('data', (bytes) => {
     if (bytes.byteLength <= headerBytes) return;
-    const payload = bytes.subarray(headerBytes);
-    const data = payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength
-      ? payload.buffer
-      : payload.slice().buffer;
-    post({ type: 'rawVideoData', slotId, data }, [data]);
+    queueMedia(slotId, {
+      type: 'rawVideoData',
+      data: bytes.buffer,
+      byteOffset: bytes.byteOffset + headerBytes,
+      byteLength: bytes.byteLength - headerBytes,
+    });
   });
 }
 
@@ -130,22 +159,146 @@ function bindDemuxedTransport(transport: ITransport, demuxer: IDemuxer, slotId: 
     }
   });
 
-  demuxer.on('videoConfig', (config) => post({ type: 'videoConfig', slotId, config }));
-  demuxer.on('audioConfig', (config) => post({ type: 'audioConfig', slotId, config }));
+  demuxer.on('videoConfig', (config) => queueMedia(slotId, { type: 'videoConfig', config }));
+  demuxer.on('audioConfig', (config) => queueMedia(slotId, { type: 'audioConfig', config }));
   demuxer.on('videoPacket', (packet: VideoPacket) => {
-    post({ type: 'videoPacket', slotId, packet }, [packet.data]);
+    queueMedia(slotId, { type: 'videoPacket', packet });
   });
   demuxer.on('audioPacket', (packet: AudioPacket) => {
-    post({ type: 'audioPacket', slotId, packet }, [packet.data]);
+    queueMedia(slotId, { type: 'audioPacket', packet });
   });
   demuxer.on('error', (err) => {
     post({ type: 'error', slotId, code: 'DEMUXER_ERROR', message: err.message });
   });
 }
 
+function createOutboundQueue(): OutboundQueue {
+  return {
+    events: [], queuedBytes: 0, nextBatchId: 1,
+    inFlight: new Set(), flushTimer: null, awaitingKeyframe: false,
+  };
+}
+
+function queueMedia(slotId: string, event: TransportMediaEvent): void {
+  const ctx = slots.get(slotId);
+  if (!ctx) return;
+  const queue = ctx.outbound;
+  if (event.type === 'videoPacket' && queue.awaitingKeyframe) {
+    if (!event.packet.isKeyFrame) return;
+    queue.awaitingKeyframe = false;
+  }
+  if (event.type === 'rawVideoData' && queue.awaitingKeyframe) {
+    const bytes = new Uint8Array(event.data, event.byteOffset, event.byteLength);
+    if (!containsAnnexBRandomAccess(bytes)) return;
+    queue.awaitingKeyframe = false;
+  }
+  queue.events.push(event);
+  queue.queuedBytes += mediaEventBytes(event);
+  enforceOutboundLimit(queue);
+  scheduleFlush(slotId, queue);
+}
+
+function enforceOutboundLimit(queue: OutboundQueue): void {
+  if (queue.events.length <= MAX_OUTBOUND_EVENTS && queue.queuedBytes <= MAX_OUTBOUND_BYTES) return;
+  const latestVideoConfig = findLast(queue.events, 'videoConfig');
+  const latestAudioConfig = findLast(queue.events, 'audioConfig');
+  let keyframeIndex = -1;
+  for (let index = queue.events.length - 1; index >= 0; index--) {
+    const event = queue.events[index];
+    if (event?.type === 'videoPacket' && event.packet.isKeyFrame) {
+      keyframeIndex = index;
+      break;
+    }
+  }
+  const retained: TransportMediaEvent[] = [];
+  if (latestVideoConfig) retained.push(latestVideoConfig);
+  if (latestAudioConfig) retained.push(latestAudioConfig);
+  if (keyframeIndex >= 0) {
+    retained.push(...queue.events.slice(keyframeIndex));
+  } else {
+    queue.awaitingKeyframe = queue.events.some((event) => event.type === 'videoPacket');
+  }
+  queue.events = retained;
+  queue.queuedBytes = queue.events.reduce((total, event) => total + mediaEventBytes(event), 0);
+  if (queue.events.length > MAX_OUTBOUND_EVENTS || queue.queuedBytes > MAX_OUTBOUND_BYTES) {
+    // 一个完整 GOP 本身已超过硬上限时不能从中间截断，否则解码器会收到无参考帧。
+    const configs: TransportMediaEvent[] = [];
+    if (latestVideoConfig) configs.push(latestVideoConfig);
+    if (latestAudioConfig) configs.push(latestAudioConfig);
+    queue.events = configs;
+    queue.queuedBytes = 0;
+    queue.awaitingKeyframe = true;
+  }
+}
+
+function scheduleFlush(slotId: string, queue: OutboundQueue): void {
+  if (queue.flushTimer !== null || queue.inFlight.size >= MAX_IN_FLIGHT_BATCHES || queue.events.length === 0) return;
+  queue.flushTimer = setTimeout(() => {
+    queue.flushTimer = null;
+    flushMedia(slotId);
+  }, BATCH_WINDOW_MS);
+}
+
+function flushMedia(slotId: string): void {
+  const queue = slots.get(slotId)?.outbound;
+  if (!queue || queue.inFlight.size >= MAX_IN_FLIGHT_BATCHES || queue.events.length === 0) return;
+  const events = queue.events.splice(0, MAX_BATCH_EVENTS);
+  for (const event of events) queue.queuedBytes -= mediaEventBytes(event);
+  const batchId = queue.nextBatchId++;
+  queue.inFlight.add(batchId);
+  const transfer: Transferable[] = [];
+  for (const event of events) {
+    if (event.type === 'rawVideoData') transfer.push(event.data);
+    else if (event.type === 'videoPacket' || event.type === 'audioPacket') transfer.push(event.packet.data);
+  }
+  post({ type: 'mediaBatch', slotId, batchId, events }, transfer);
+  scheduleFlush(slotId, queue);
+}
+
+function acknowledgeBatch(slotId: string, batchId: number): void {
+  const queue = slots.get(slotId)?.outbound;
+  if (!queue) return;
+  queue.inFlight.delete(batchId);
+  scheduleFlush(slotId, queue);
+}
+
+function mediaEventBytes(event: TransportMediaEvent): number {
+  if (event.type === 'rawVideoData') return event.byteLength;
+  if (event.type === 'videoPacket' || event.type === 'audioPacket') return event.packet.data.byteLength;
+  return 0;
+}
+
+function findLast<T extends TransportMediaEvent['type']>(
+  events: TransportMediaEvent[],
+  type: T,
+): Extract<TransportMediaEvent, { type: T }> | undefined {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    if (event?.type === type) return event as Extract<TransportMediaEvent, { type: T }>;
+  }
+  return undefined;
+}
+
+function containsAnnexBRandomAccess(bytes: Uint8Array): boolean {
+  for (let index = 0; index + 3 < bytes.length; index++) {
+    let header = -1;
+    if (bytes[index] === 0 && bytes[index + 1] === 0 && bytes[index + 2] === 1) {
+      header = bytes[index + 3] ?? -1;
+    } else if (index + 4 < bytes.length && bytes[index] === 0 && bytes[index + 1] === 0
+      && bytes[index + 2] === 0 && bytes[index + 3] === 1) {
+      header = bytes[index + 4] ?? -1;
+    }
+    if (header < 0) continue;
+    const h264Type = header & 0x1f;
+    const h265Type = (header >> 1) & 0x3f;
+    if (h264Type === 5 || (h265Type >= 16 && h265Type <= 21)) return true;
+  }
+  return false;
+}
+
 /** 规范化私有头长度：未配置或非法时使用设备当前默认值 28。 */
 function normalizeRawPacketHeaderBytes(value: number | undefined): number {
-  if (value === undefined) return 28;
-  if (!Number.isFinite(value) || value < 0) return 28;
+  if (value === undefined) return DEFAULT_RAW_PACKET_HEADER_BYTES;
+  if (!Number.isFinite(value) || value < 0) return DEFAULT_RAW_PACKET_HEADER_BYTES;
   return Math.floor(value);
 }
