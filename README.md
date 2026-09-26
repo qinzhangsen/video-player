@@ -24,11 +24,11 @@
   supplies the nominal frame rate (default: 25 fps). Each raw WebSocket message
   skips `source.rawPacketHeaderBytes` bytes before JMuxer (default: 28; use `0`
   when the message starts directly with an Annex-B start code).
-- **Five render backends** — MSE (mpegts.js), WebCodecs HW/SW, FFmpeg-WASM,
+- **Five render backends** — MSE (`@hq-video/mse-player`), WebCodecs HW/SW, FFmpeg-WASM,
   ZLMediaKit WebRTC.
-- **Unified FLV demux/remux** — the project worker and the mpegts.js MSE route
+- **Unified FLV demux/remux** — the project worker and the MSE Player route
   share the streaming FLV demuxer in `@hq-video/fmp4-remuxer`, so H.264/H.265,
-  AAC and G.711 container parsing has one implementation. mpegts.js continues
+  AAC and G.711 container parsing has one implementation. MSE Player continues
   to own network IO, workers, SourceBuffer backpressure, cleanup and live-latency control.
 - **Structured error codes** — every failure emits an `ErrorCode`
   (`WS_FLV_CONNECT_FAILED`, `WEBRTC_ICE_FAILED`, `WEBRTC_SIGNALING_AUTH_FAILED`, …)
@@ -76,8 +76,8 @@
 npm install hq-video-player
 ```
 
-The package depends on `mpegts.js` (^1.8.2) — declared as both `dependencies` and
-`peerDependencies` so it is auto-installed but you can also pin a specific version.
+The MSE backend uses the private workspace package `@hq-video/mse-player`, which
+is bundled into the published player and does not need to be installed separately.
 
 The default export targets modern bundlers (ESM) and CommonJS consumers:
 
@@ -330,8 +330,8 @@ Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
 | `muted` | `boolean` | `true` | jessibuca default; sidesteps browser autoplay policies. |
 | `volume` | `number` | `1` | 0..1. |
 
-For audio over MSE, enable audio in `SourceOptions`; the workspace mpegts.js
-fork detects AAC, PCMA and PCMU from the FLV audio tag automatically:
+For audio over MSE, enable audio in `SourceOptions`; the workspace MSE Player
+detects AAC, PCMA and PCMU from the FLV audio tag automatically:
 
 ```ts
 player.play({
@@ -342,16 +342,15 @@ player.play({
 ```
 
 This mode keeps a single FLV connection. AAC remains on the native MSE audio
-track. For PCMA/PCMU, the local mpegts.js fork emits external audio packets
+track. For PCMA/PCMU, MSE Player emits external audio packets
 while remuxing only video; the shared decoder Worker uses Jessibuca's
 FFmpeg-WASM and libswresample, then plays fixed 1024-sample PCM blocks through
 the Jessibuca-compatible ScriptProcessor path. Playback is muted by default; unmuting should be initiated by a
 user gesture.
 
-The repository is a pnpm workspace. `packages/mpegts.js` contains the pinned
-mpegts.js source fork, and the root player consumes it through `workspace:*`.
-Vite bundles the fork source, including its inline workers, together with the
-root player. There is no separate mpegts.js webpack build step.
+The repository is a pnpm workspace. `packages/mse-player` contains the MSE
+playback package derived from mpegts.js, and the root player consumes it through
+`workspace:*`. Vite bundles its source and inline workers with the root player.
 
 ### Heartbeat / timeout
 
@@ -388,7 +387,7 @@ root player. There is no separate mpegts.js webpack build step.
 
 | `decoderBackend` | Pipeline self-manages transport? | Render target | Best for |
 | --- | --- | --- | --- |
-| `'mse'` (mpegts.js) | yes (`ownsTransport = true`) | `<video>` | Lowest CPU on Chromium/Firefox; native HEVC on capable browsers. |
+| `'mse'` (`@hq-video/mse-player`) | yes (`ownsTransport = true`) | `<video>` | Lowest CPU on Chromium/Firefox; native HEVC on capable browsers. |
 | `'webrtc'` (ZLMediaKit) | yes | `<video>` | Lowest glass-to-glass latency (100–300 ms); needs HTTPS/localhost. |
 | `'webcodecs-hw'` | no | `<canvas>` (or `<video>` via `wcsUseVideoRender`) | WebGL compositing; HW decode on Chromium/Firefox. |
 | `'webcodecs-sw'` | no | `<canvas>` | Forced software decode. |
@@ -517,7 +516,7 @@ and re-exported as the `ErrorCode` const from the package root.
 
 | Prefix | Count | Source |
 | --- | --- | --- |
-| `WS_FLV_*` | 7 | `WebSocketFlvTransport` and `MpegtsRendererPipeline` (mpegts.js). |
+| `WS_FLV_*` | 7 | `WebSocketFlvTransport` and `MseRendererPipeline`. |
 | `WEBRTC_*` | 17 | `WebRtcRendererPipeline`, including signaling, ICE, fallback, recovery. |
 | Generic | 4 | `TARGET_INVALID`, `PROTOCOL_UNSUPPORTED`, `MEDIA_SOURCE_UNSUPPORTED`, `PIPELINE_DISPOSED`. |
 
@@ -585,7 +584,7 @@ hand-rolling transitions from `buffering` / `playing`.
 
 `WebRtcRendererPipeline` runs the SDP / ICE handshake directly against a
 `RTCPeerConnection`. When the browser cannot receive HEVC, or all ICE restart
-attempts are exhausted, the pipeline spins up an `MpegtsRendererPipeline`
+attempts are exhausted, the pipeline spins up an `MseRendererPipeline`
 against a `SourceOptions.fallback` URL:
 
 ```ts

@@ -21,10 +21,10 @@
   fMP4 封装和 MSE 缓冲。由于裸流没有容器时间戳，`source.frameRate` 提供名义帧率
   （默认 25 fps）。每个裸流 WebSocket 二进制消息在进入 JMuxer 前会跳过
   `source.rawPacketHeaderBytes` 字节（默认 28；消息直接以 Annex-B 起始码开头时设为 `0`）。
-- **五种渲染后端** —— MSE（mpegts.js）、WebCodecs 硬解 / 软解、FFmpeg-WASM、ZLMediaKit WebRTC。
-- **统一 FLV Demux/Remux** —— 项目 Worker 与 mpegts.js MSE 路线共同使用
+- **五种渲染后端** —— MSE（`@hq-video/mse-player`）、WebCodecs 硬解 / 软解、FFmpeg-WASM、ZLMediaKit WebRTC。
+- **统一 FLV Demux/Remux** —— 项目 Worker 与 MSE Player 路线共同使用
   `@hq-video/fmp4-remuxer` 中的流式 FLV demux；H.264/H.265、AAC、G.711 的容器解析只维护一份。
-  mpegts.js 继续负责网络 IO、Worker、SourceBuffer、背压、缓冲清理和直播延迟控制。
+  MSE Player 继续负责网络 IO、Worker、SourceBuffer、背压、缓冲清理和直播延迟控制。
 - **结构化错误码** —— 所有传输层 / 渲染管线失败都会被标记为 `ErrorCode` 枚举
   （如 `WS_FLV_CONNECT_FAILED`、`WEBRTC_ICE_FAILED`、`WEBRTC_SIGNALING_AUTH_FAILED` …）并附
   严重级别，使告警与自动恢复逻辑可以基于意图分支，而不是正则匹配。
@@ -66,8 +66,8 @@
 npm install hq-video-player
 ```
 
-本包依赖 `mpegts.js`（^1.8.2），同时声明在 `dependencies` 与 `peerDependencies` 中，
-因此会自动安装，你也可以自行锁定具体版本。
+MSE 后端使用私有 workspace 包 `@hq-video/mse-player`，发布时会打入播放器产物，
+使用方不需要单独安装。
 
 默认导出同时面向现代打包器（ESM）与 CommonJS 用户：
 
@@ -325,7 +325,7 @@ next();
 | `muted` | `boolean` | `true` | jessibuca 默认静音；中国境内浏览器均不会拦截。 |
 | `volume` | `number` | `1` | 初始音量 0..1。 |
 
-MSE 播放音频时，只需在 `SourceOptions` 开启音频；workspace 中的 mpegts.js fork
+MSE 播放音频时，只需在 `SourceOptions` 开启音频；workspace 中的 MSE Player
 会根据 FLV 音频 Tag 自动识别 AAC、PCMA 和 PCMU：
 
 ```ts
@@ -337,14 +337,13 @@ player.play({
 ```
 
 此模式仍只建立一条 FLV 连接。AAC 继续使用 MSE 原生音轨；PCMA/PCMU 由本地
-mpegts.js fork 在解复用阶段输出外部音频包，视频单独进入 MSE。外部音频包进入共享
+MSE Player 在解复用阶段输出外部音频包，视频单独进入 MSE。外部音频包进入共享
 解码 Worker，由 Jessibuca FFmpeg-WASM 解码并通过 libswresample 重采样，随后按
 Jessibuca 的 1024 采样块 ScriptProcessor 队列播放。默认 `muted=true`；取消静音应由
 用户手势触发。
 
-仓库现在是 pnpm workspace：`packages/mpegts.js` 保存固定版本的 mpegts.js 源码 fork，
-根播放器通过 `workspace:*` 直接依赖它。Vite 会把 fork 源码及其 inline worker 与主播放器
-一起打包，不再单独执行 mpegts.js 的 webpack 构建。
+仓库现在是 pnpm workspace：`packages/mse-player` 保存从 mpegts.js 派生的 MSE 播放包，
+根播放器通过 `workspace:*` 直接依赖它。Vite 会把其源码及 inline worker 与主播放器一起打包。
 
 ### 心跳 / 超时
 
@@ -381,7 +380,7 @@ Jessibuca 的 1024 采样块 ScriptProcessor 队列播放。默认 `muted=true`�
 
 | `decoderBackend` | 管线是否自带传输？ | 渲染目标 | 适用场景 |
 | --- | --- | --- | --- |
-| `'mse'`（mpegts.js） | 是（`ownsTransport = true`） | `<video>` | Chromium / Firefox 下 CPU 占用最低；具备能力的浏览器可原生 H.265。 |
+| `'mse'`（`@hq-video/mse-player`） | 是（`ownsTransport = true`） | `<video>` | Chromium / Firefox 下 CPU 占用最低；具备能力的浏览器可原生 H.265。 |
 | `'webrtc'`（ZLMediaKit） | 是 | `<video>` | 端到端延迟最低（100~300ms）；需 HTTPS / localhost。 |
 | `'webcodecs-hw'` | 否 | `<canvas>`（或 `<video>` via `wcsUseVideoRender`） | WebGL 合成；Chromium / Firefox 硬件解码。 |
 | `'webcodecs-sw'` | 否 | `<canvas>` | 强制软解。 |
@@ -510,7 +509,7 @@ interface PipelineError {
 
 | 前缀 | 数量 | 来源 |
 | --- | --- | --- |
-| `WS_FLV_*` | 7 | `WebSocketFlvTransport` 与 `MpegtsRendererPipeline`（mpegts.js）。 |
+| `WS_FLV_*` | 7 | `WebSocketFlvTransport` 与 `MseRendererPipeline`。 |
 | `WEBRTC_*` | 17 | `WebRtcRendererPipeline`，涵盖信令、ICE、回退、重连。 |
 | 通用 | 4 | `TARGET_INVALID`、`PROTOCOL_UNSUPPORTED`、`MEDIA_SOURCE_UNSUPPORTED`、`PIPELINE_DISPOSED`。 |
 
@@ -575,7 +574,7 @@ UI 侧只需订阅一次 `player.on('state', …)`，避免再从 `buffering` / 
 
 `WebRtcRendererPipeline` 直接基于 `RTCPeerConnection` 完成 SDP/ICE 握手。当浏览器无法接收
 HEVC，或所有 ICE 重启都已耗尽时，管线会在 `SourceOptions.fallback` 上拉起一条
-`MpegtsRendererPipeline`：
+`MseRendererPipeline`：
 
 ```ts
 player.play({

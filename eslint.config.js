@@ -8,8 +8,8 @@ export default tseslint.config(
       'dist/**',
       'node_modules/**',
       'packages/fmp4-remuxer/dist/**',
-      'packages/mpegts.js/dist/**',
-      'packages/mpegts.js/d.ts/**',
+      'packages/mse-player/dist/**',
+      'packages/mse-player/d.ts/**',
       'public/decoder.js',
     ],
   },
@@ -29,7 +29,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/mpegts.js/src/**/*.ts'],
+    files: ['packages/mse-player/src/**/*.ts'],
     rules: {
       // 保留上游运行语义；这些规则需要重排初始化或替换兼容写法。
       '@typescript-eslint/no-require-imports': 'off',

@@ -73,7 +73,7 @@ export interface RenderPipeline {
 
   /**
    * 可选:如果 true,管线自己管理传输层(WebSocket 握手、字节接收、解复用、fMP4 mux
-   * 全部内部完成,例如 FLV/mpegts.js)。MonitorSlot 会跳过 TransportWorkerClient 的创建,
+   * 全部内部完成,例如 FLV/MSE Player)。MonitorSlot 会跳过 TransportWorkerClient 的创建,
    * 改为调用 `load(source)` 启动。
    */
   readonly ownsTransport?: boolean;

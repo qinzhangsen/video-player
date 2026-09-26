@@ -10,7 +10,7 @@ import type {
   TrackType,
 } from '../core/types.js';
 
-/** Preserves the callback-oriented MP4Remuxer contract used by mpegts.js. */
+/** Preserves the callback-oriented MP4Remuxer contract used by MSE Player. */
 export class MpegtsRemuxerAdapter {
   private readonly core: Fmp4Remuxer;
 

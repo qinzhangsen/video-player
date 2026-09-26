@@ -179,7 +179,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
   /**
    * 软暂停：通过 DecoderWorkerClient.flush() 让 worker 清空待解码队列,管线本身
-   * 保持挂载、可被 resume() 唤醒;MpegtsRendererPipeline.pause() / WebCodecsRendererPipeline.pause()
+   * 保持挂载、可被 resume() 唤醒;MseRendererPipeline.pause() / WebCodecsRendererPipeline.pause()
    * 同样思想,这里补齐以避免 MonitorSlot.pause() 在三个后端上行为不一致。
    */
   pause(): void {

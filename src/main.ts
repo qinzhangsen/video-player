@@ -1116,7 +1116,7 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
   meter.cancelRvfc = false;
   const protocol = source.protocol;
   // 压测页可能同时创建 64 个实例。示例只让第 1 路解码音频，避免多路同源声音叠加，
-  // 其余通道仍通过 hasAudio=false 让 mpegts.js 只处理视频。
+  // 其余通道仍通过 hasAudio=false 让 MSE Player 只处理视频。
   const playerSource = protocol !== 'webrtc' && meter.index > 0
     ? { ...source, receiveAudio: false }
     : source;
@@ -1166,9 +1166,9 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
     if (err.code && slotEl) slotEl.dataset.code = err.code;
     if (meter.index === 0) log('error', `[s-${meter.index}] ${err.code}: ${err.message}`);
   });
-  player.on('timeUpdate', (err) => {
-    // console.log('timeUpdate', err)
-  });
+  // player.on('timeUpdate', (err) => {
+  //   // console.log('timeUpdate', err)
+  // });
   if (meter.index === 0) {
     player.on('volume', ({ muted }) => updateAudioButton(muted));
   }

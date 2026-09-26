@@ -6,4 +6,4 @@ dist
 .npm-cache
 .pnpm-store
 packages/fmp4-remuxer/tsconfig.tsbuildinfo
-packages/mpegts.js/d.ts/src
+packages/mse-player/d.ts/src

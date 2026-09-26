@@ -16,9 +16,9 @@
  * limitations under the License.
  */
 
-// mpegts.js TypeScript definition file
+// @hq-video/mse-player TypeScript definition file
 
-declare namespace Mpegts {
+declare namespace MsePlayer {
     interface MediaSegment {
         duration: number;
         filesize?: number;
@@ -479,40 +479,40 @@ declare namespace Mpegts {
     }
 }
 
-declare var Mpegts: {
-    createPlayer(mediaDataSource: Mpegts.MediaDataSource, config?: Mpegts.Config): Mpegts.Player;
+declare var MsePlayer: {
+    createPlayer(mediaDataSource: MsePlayer.MediaDataSource, config?: MsePlayer.Config): MsePlayer.Player;
     isSupported(): boolean;
-    getFeatureList(): Mpegts.FeatureList;
+    getFeatureList(): MsePlayer.FeatureList;
 
     /**
-     * @deprecated Use `Mpegts.BaseLoaderConstructor` instead.
-     *              Because it's not available on `mpegts` variable.
+     * @deprecated Use `MsePlayer.BaseLoaderConstructor` instead.
+     *              Because it's not available on the default export.
      * @desc implement interface `BaseLoader`
      * @since 1.4
      */
-    BaseLoader: Mpegts.BaseLoaderConstructor;
+    BaseLoader: MsePlayer.BaseLoaderConstructor;
     /**
-     * @deprecated Use `Mpegts.BaseLoaderConstructor` instead.
-     *              Because it's not available on `mpegts` variable.
+     * @deprecated Use `MsePlayer.BaseLoaderConstructor` instead.
+     *              Because it's not available on the default export.
      * @since 1.4
      */
-    LoaderStatus: Mpegts.LoaderStatus;
+    LoaderStatus: MsePlayer.LoaderStatus;
     /**
-     * @deprecated Use `Mpegts.BaseLoaderConstructor` instead.
-     *              Because it's not available on `mpegts` variable.
+     * @deprecated Use `MsePlayer.BaseLoaderConstructor` instead.
+     *              Because it's not available on the default export.
      * @since 1.4
      */
-    LoaderErrors: Mpegts.LoaderErrors;
+    LoaderErrors: MsePlayer.LoaderErrors;
 
     readonly version: string;
 
-    readonly Events: Readonly<Mpegts.Events>;
-    readonly ErrorTypes: Readonly<Mpegts.ErrorTypes>;
-    readonly ErrorDetails: Readonly<Mpegts.ErrorDetails>;
+    readonly Events: Readonly<MsePlayer.Events>;
+    readonly ErrorTypes: Readonly<MsePlayer.ErrorTypes>;
+    readonly ErrorDetails: Readonly<MsePlayer.ErrorDetails>;
 
-    readonly MSEPlayer: Mpegts.PlayerConstructor<Mpegts.MSEPlayer>;
-    readonly NativePlayer: Mpegts.PlayerConstructor<Mpegts.NativePlayer>;
-    readonly LoggingControl: Mpegts.LoggingControl;
+    readonly MSEPlayer: MsePlayer.PlayerConstructor<MsePlayer.MSEPlayer>;
+    readonly NativePlayer: MsePlayer.PlayerConstructor<MsePlayer.NativePlayer>;
+    readonly LoggingControl: MsePlayer.LoggingControl;
 };
 
-export default Mpegts;
+export default MsePlayer;

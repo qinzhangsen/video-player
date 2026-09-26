@@ -6,6 +6,12 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed the workspace `mpegts.js` fork to `@hq-video/mse-player`, moved it to
+  `packages/mse-player`, and renamed `MpegtsRendererPipeline` to
+  `MseRendererPipeline` to reflect its MSE playback responsibilities.
+
 ### Removed
 
 - Removed the deprecated `hqVideoPlayer` static compatibility API and its
@@ -69,7 +75,7 @@ class. Existing `hqVideoPlayer` static API stays alive as a compat shim.
 
 - `MonitorSlot` 行为不变 —— Player 持有单一 MonitorSlot 实例,所有事件经
   Player 镜像为 jessibuca 风格 `state/error/stats` 事件后对外分发。
-- 5 种 RenderPipeline 实现、FlvDemuxer、WebRtcTransport、mpegts.js 集成均不
+- 5 种 RenderPipeline 实现、FlvDemuxer、WebRtcTransport、MSE Player 集成均不
   变。
 - ErrorCode 枚举、classifyError、slotIdJitterMs、TransportStats、DecoderStats
   等"基础设施"模块无接口改动。
@@ -128,7 +134,7 @@ class. Existing `hqVideoPlayer` static API stays alive as a compat shim.
 - `WebSocketFlvTransport` constructor signature now `(url, slotId, opts)`
   (added `slotId` for jitter).
 - `TransportFactory.create(opts, slotId)` — added required `slotId` arg.
-- `WebRtcRendererPipeline` and `MpegtsRendererPipeline` now accept an
+- `WebRtcRendererPipeline` and `MseRendererPipeline` now accept an
   optional `{ slotId }` constructor options object.
 - `MonitorSlot` is no longer the source of truth for slot state — it reflects
   pipeline emissions via the new `state` event.
@@ -148,7 +154,7 @@ class. Existing `hqVideoPlayer` static API stays alive as a compat shim.
 ### Added
 
 - Initial public release.
-- MSE (mpegts.js) backend.
+- MSE (`@hq-video/mse-player`) backend.
 - WebCodecs HW / SW backends with HW auto-detection.
 - FFmpeg-WASM backend.
 - ZLMediaKit WebRTC backend with explicit WS-FLV/MSE fallback.

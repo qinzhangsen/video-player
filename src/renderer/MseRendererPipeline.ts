@@ -1,22 +1,22 @@
 /**
- * MSE 渲染管线 —— 基于 mpegts.js 的实现。
+ * MSE 渲染管线 —— 基于 @hq-video/mse-player。
  *
- * 与原 MseRendererPipeline(自己写 fMP4 muxer / 手动 appendBuffer 到 MediaSource)的差别:
- * - mpegts.js 继续负责 WS/HTTP IO、Worker、MediaSource、SourceBuffer 与直播缓冲控制；
+ * 与已移除的手写 fMP4 管线相比:
+ * - MSE Player 负责 WS/HTTP IO、Worker、MediaSource、SourceBuffer 与直播缓冲控制；
  *   FLV demux 和 fMP4 remux 则通过适配器统一到 `@hq-video/fmp4-remuxer`。
- * - 整个传输(WebSocket 连接)也由 mpegts.js 内部管理,所以这个管线声明 ownsTransport = true,
+ * - 整个传输(WebSocket 连接)也由 MSE Player 内部管理,所以这个管线声明 ownsTransport = true,
  *   MonitorSlot 不会为它创建 TransportWorkerClient,直接调用 pipeline.load(source)。
- * - 我们只负责把 mpegts.js 的事件(MEDIA_INFO / ERROR / STATISTICS_INFO / RECOVERED_EARLY_EOF)
+ * - 我们只负责把 MSE Player 的事件(MEDIA_INFO / ERROR / STATISTICS_INFO / RECOVERED_EARLY_EOF)
  *   翻译成 RenderPipeline 的统一事件接口,并通过 `state` 事件外露生命周期。
  *
- * mpegts.js 1.8.x 在 Chromium / Firefox 上原生支持 H.264 和 H.265(后者需要浏览器硬件支持,
+ * MSE Player 在 Chromium / Firefox 上原生支持 H.264 和 H.265(后者需要浏览器硬件支持,
  *   旧 Edge 或部分 Linux Chrome 可能不可用 —— isSupported() / getFeatureList() 会报告)。
  *
  * 仅支持 ws-flv / http-flv 这些 FLV 字节流协议。
  * ws-h264/ws-h265 是裸 Annex-B，走 JMuxerRawMseRendererPipeline。
  */
 
-import mpegts from 'mpegts.js';
+import msePlayer from '@hq-video/mse-player';
 import { AudioEngine } from '../audio/AudioEngine';
 import { DecoderWorkerClient } from '../core/DecoderWorkerClient';
 import { isMseFlvProtocol, type DecoderAssetOptions, type SourceOptions } from '../shared/protocol';
@@ -38,9 +38,8 @@ interface PlaceholderConfig {
 }
 
 /**
- * The workspace fork of mpegts.js exposes these fields at runtime. Keep the
- * narrow compatibility types here so declaration builds also work when an
- * older copy of mpegts.js is present in node_modules.
+ * The workspace MSE Player exposes these fields at runtime. Keep the narrow
+ * compatibility types here to document the local G.711 event extensions.
  */
 interface ExternalAudioConfig {
   codec: 'pcma' | 'pcmu';
@@ -68,7 +67,7 @@ interface ExternalAudioEvents {
 }
 
 /** 稳定的槽位标识；连接看门狗用它计算带抖动的重试延迟。 */
-export interface MpegtsRendererPipelineOptions {
+export interface MseRendererPipelineOptions {
   slotId?: string;
   /** 直播延迟目标（秒）。 */
   videoBuffer?: number;
@@ -78,17 +77,17 @@ export interface MpegtsRendererPipelineOptions {
   assets?: DecoderAssetOptions;
 }
 
-export class MpegtsRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
+export class MseRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
   readonly backend = 'mse' as const;
 
   /**
    * 关键字段:声明这条管线自己管理传输(WebSocket 握手、FLV 字节接收、fMP4 mux、
-   * MediaSource 喂数据全部在 mpegts.js 内部完成)。MonitorSlot 会跳过 TransportWorkerClient
+    * MediaSource 喂数据全部在 MSE Player 内部完成)。MonitorSlot 会跳过 TransportWorkerClient
    * 的创建,直接调用 load(source) 即可。
    */
   readonly ownsTransport = true;
 
-  private player: mpegts.Player | null = null;
+  private player: msePlayer.Player | null = null;
   private video: HTMLVideoElement | null = null;
   private readonly slotId: string;
   private readonly videoBuffer: number;
@@ -113,7 +112,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   private disposed = false;
   private state: RenderStatus = 'idle';
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
-  private deferredPlayers = new Map<ReturnType<typeof setTimeout>, mpegts.Player>();
+  private deferredPlayers = new Map<ReturnType<typeof setTimeout>, msePlayer.Player>();
 
   private stats: RenderPipelineStats = {
     backend: 'mse',
@@ -121,7 +120,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     dropped: 0,
   };
 
-  // mpegts.js 没有原生 fps,但 STATISTICS_INFO 里有 decodedFrames / droppedFrames;
+  // MSE Player 没有原生 fps,但 STATISTICS_INFO 里有 decodedFrames / droppedFrames;
   // 我们按时间差估算。
   private lastDecodedFrames = 0;
   private lastDecodedAt = 0;
@@ -137,7 +136,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.setState('playing');
   };
 
-  constructor(opts: MpegtsRendererPipelineOptions = {}) {
+  constructor(opts: MseRendererPipelineOptions = {}) {
     super();
     this.slotId = opts.slotId ?? 'mse-unknown';
     this.videoBuffer = Math.min(Math.max(opts.videoBuffer ?? DEFAULT_VIDEO_BUFFER_SECONDS, 0.05), 30);
@@ -148,11 +147,11 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   // ---------- 生命周期 ----------
   async attach(target: RenderTarget): Promise<void> {
-    if (this.disposed) throw new Error('MpegtsRendererPipeline: disposed');
+    if (this.disposed) throw new Error('MseRendererPipeline: disposed');
     if (target.kind !== 'video') {
-      throw new Error('MpegtsRendererPipeline only supports target.kind === "video"');
+      throw new Error('MseRendererPipeline only supports target.kind === "video"');
     }
-    if (this.attached) throw new Error('MpegtsRendererPipeline: already attached');
+    if (this.attached) throw new Error('MseRendererPipeline: already attached');
     this.video = target.video;
     this.video.muted = true;
     this.video.playsInline = true;
@@ -198,7 +197,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   /**
-   * 启动播放:mpegts.js 自己负责传输,这里只配置 player 并 load()。
+   * 启动播放:MSE Player 自己负责传输,这里只配置 player 并 load()。
    * 仅支持 FLV(ws/http/https)。其他协议应该走 WebCodecs / WASM 管线。
    */
   load(source: SourceOptions): void {
@@ -208,23 +207,23 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       return;
     }
 
-    if (!mpegts.isSupported()) {
+    if (!msePlayer.isSupported()) {
       this.emitFatal(ErrorCode.MEDIA_SOURCE_UNSUPPORTED,
-        `mpegts.js is not supported in this browser (v${mpegts.version})`);
+        `@hq-video/mse-player is not supported in this browser (v${msePlayer.version})`);
       return;
     }
 
     if (!isMseFlvProtocol(source.protocol)) {
       this.emitFatal(ErrorCode.PROTOCOL_UNSUPPORTED,
-        `MpegtsRendererPipeline only supports ws-flv / http-flv, got ${source.protocol}`);
+        `MseRendererPipeline only supports ws-flv / http-flv, got ${source.protocol}`);
       return;
     }
 
     if (source.receiveAudio === true && !hasExternalAudioEvents()) {
       this.emitFatal(
         ErrorCode.WS_FLV_DECODE_ERROR,
-        `Loaded mpegts.js v${mpegts.version} without workspace G.711 support; `
-          + 'rebuild packages/mpegts.js and restart the dev server',
+        `Loaded @hq-video/mse-player v${msePlayer.version} without workspace G.711 support; `
+          + 'rebuild packages/mse-player and restart the dev server',
       );
       return;
     }
@@ -239,7 +238,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.audio.setDefaultPath('native');
     const audioGeneration = this.audioGeneration;
 
-    const mediaDataSource: mpegts.MediaDataSource = {
+    const mediaDataSource: msePlayer.MediaDataSource = {
       type: 'flv',
       url: source.url,
       isLive: this.isLive,
@@ -249,10 +248,10 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       ...(source.receiveAudio === true ? {} : { hasAudio: false }),
     };
 
-    const config: mpegts.Config & ExternalAudioConfigOptions = {
-      enableWorker: true,
+    const config: msePlayer.Config & ExternalAudioConfigOptions = {
+      enableWorker: false,
       enableWorkerForMSE: true,     // SourceBuffer 喂数据也走 Worker
-      // 本地 mpegts.js fork 自动识别 SoundFormat 7/8，并通过事件输出 G.711。
+      // MSE Player 自动识别 SoundFormat 7/8，并通过事件输出 G.711。
       enableExternalAudio: source.receiveAudio === true,
       externalAudioSampleRate: 8000,
       // 音视频直播也保留一个小型 IO stash，吸收 WebSocket 到包抖动。
@@ -268,15 +267,15 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
       autoCleanupSourceBuffer: true,
       // 音频开启后补齐不连续的时间戳间隙，避免 AAC 断续和音画同步抖动。
       fixAudioTimestampGap: true,
-      // fMP4 remux 使用 workspace package；网络、MSE、背压和 seek 仍由 mpegts.js 管理。
+      // fMP4 remux 使用 workspace package；网络、MSE、背压和 seek 仍由 MSE Player 管理。
       remuxerImplementation: 'native',
       deferLoadAfterSourceOpen: true,
       headers: source.headers,
     };
 
-    let player: mpegts.Player;
+    let player: msePlayer.Player;
     try {
-      player = mpegts.createPlayer(mediaDataSource, config);
+      player = msePlayer.createPlayer(mediaDataSource, config);
     } catch (err) {
       this.stopHybridAudio();
       this.emitFatal(ErrorCode.WS_FLV_HANDSHAKE_FAILED,
@@ -285,7 +284,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     }
 
     player.attachMediaElement(this.video);
-    const events = mpegts.Events as mpegts.Events & ExternalAudioEvents;
+    const events = msePlayer.Events as msePlayer.Events & ExternalAudioEvents;
     player.on(events.EXTERNAL_AUDIO_CONFIG, (config: ExternalAudioConfig) => {
       this.handleExternalAudioConfig(config, audioGeneration);
     });
@@ -298,7 +297,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     player.on(events.RAW_FLV_VIDEO_PTS, (pts: number) => {
       if (Number.isFinite(pts)) this.emit('rawFlvPts', pts);
     });
-    player.on(mpegts.Events.MEDIA_INFO, (mediaInfo: unknown) => {
+    player.on(msePlayer.Events.MEDIA_INFO, (mediaInfo: unknown) => {
       this.emit('configured', { backend: this.backend });
       this.setState('buffering');
       // 顺手把 codec 信息打到日志,排查 H.265 不出图时方便定位
@@ -308,12 +307,12 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
         console.info(`[${this.backend}] media info:`, mi.mimeType, 'duration=', mi.duration);
       }
     });
-    player.on(mpegts.Events.ERROR, (errType, errDetail, errInfo) => {
+    player.on(msePlayer.Events.ERROR, (errType, errDetail, errInfo) => {
       // errType 属于 ErrorTypes（NETWORK_ERROR / MEDIA_ERROR / OTHER_ERROR）
       // errDetail 属于 ErrorDetails（NETWORK_TIMEOUT / MEDIA_FORMAT_ERROR / MEDIA_CODEC_UNSUPPORTED 等）
       // errInfo 含 { errCode, errMsg, url, ... }
       const info = (errInfo ?? {}) as { errCode?: number; errMsg?: string; url?: string };
-      const code = classifyMpegtsError(errType as string, errDetail as string, info.errCode);
+      const code = classifyMsePlayerError(errType as string, errDetail as string, info.errCode);
       const message =
         `errType=${errType} errDetail=${errDetail}` +
         (info.errMsg ? ` errMsg="${info.errMsg}"` : '') +
@@ -321,17 +320,17 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
         (info.url ? ` url=${info.url}` : '');
       this.emitStructured(code, message, info, classifyError(code) === 'fatal');
     });
-    player.on(mpegts.Events.LOADING_COMPLETE, () => {
+    player.on(msePlayer.Events.LOADING_COMPLETE, () => {
       // 直播流不应触发 LOADING_COMPLETE;若触发了说明服务端断流或 FLV 头标记结束。
       const code = ErrorCode.WS_FLV_EOF_UNEXPECTED;
       this.emitStructured(code,
         'FLV stream ended unexpectedly (LOADING_COMPLETE on a live stream)',
         undefined, false);
     });
-    player.on(mpegts.Events.RECOVERED_EARLY_EOF, () => {
-      // mpegts.js 自行恢复了 early EOF,不需要外层介入。
+    player.on(msePlayer.Events.RECOVERED_EARLY_EOF, () => {
+      // MSE Player 自行恢复了 early EOF,不需要外层介入。
     });
-    player.on(mpegts.Events.STATISTICS_INFO, (s: unknown) => {
+    player.on(msePlayer.Events.STATISTICS_INFO, (s: unknown) => {
       this.applyStats(s);
     });
     this.startVideoClock();
@@ -358,7 +357,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     try { p.pause(); } catch { /* 忽略 */ }
 
     // 延迟销毁，给 Worker 线程留出清理时间，避免其在 MediaSource 关闭后
-    // 仍尝试访问 SourceBuffer.buffered（mpegts.js 内部竞态）。
+    // 仍尝试访问 SourceBuffer.buffered（MSE Player 内部竞态）。
     const delayMs = 100;
     const timer = setTimeout(() => {
       this.deferredPlayers.delete(timer);
@@ -377,7 +376,7 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
     this.deferredPlayers.clear();
   }
 
-  private destroyPlayer(player: mpegts.Player): void {
+  private destroyPlayer(player: msePlayer.Player): void {
     try { player.unload(); } catch { /* 忽略 */ }
     try { player.detachMediaElement(); } catch { /* 忽略 */ }
     try { player.destroy(); } catch { /* 忽略 */ }
@@ -410,11 +409,11 @@ export class MpegtsRendererPipeline extends RenderPipelineEmitter implements Ren
 
   // ---------- 输入（自管理管线为空操作） ----------
 
-  // mpegts.js 自己解复用,所以这几个方法都是 no-op;但必须保留实现以满足 RenderPipeline 接口。
-  feedVideoConfig(_config: VideoConfig): void { /* mpegts.js 内部处理 */ }
-  feedVideoPacket(_packet: VideoPacket): void { /* mpegts.js 内部处理 */ }
-  feedAudioConfig(_config: AudioConfig): void { /* mpegts.js 内部处理 */ }
-  feedAudioPacket(_packet: AudioPacket): void { /* mpegts.js 内部处理 */ }
+  // MSE Player 自己解复用,所以这几个方法都是 no-op;但必须保留实现以满足 RenderPipeline 接口。
+  feedVideoConfig(_config: VideoConfig): void { /* MSE Player 内部处理 */ }
+  feedVideoPacket(_packet: VideoPacket): void { /* MSE Player 内部处理 */ }
+  feedAudioConfig(_config: AudioConfig): void { /* MSE Player 内部处理 */ }
+  feedAudioPacket(_packet: AudioPacket): void { /* MSE Player 内部处理 */ }
 
   // ---------- 渲染 ----------
 
@@ -728,20 +727,20 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-/** 防止开发服务器或浏览器缓存退回未适配 G.711 的上游 mpegts.js。 */
+/** 防止开发服务器或浏览器缓存退回未适配 G.711 的旧 MSE Player。 */
 function hasExternalAudioEvents(): boolean {
-  const events = mpegts.Events as mpegts.Events & ExternalAudioEvents;
+  const events = msePlayer.Events as msePlayer.Events & ExternalAudioEvents;
   return typeof events.EXTERNAL_AUDIO_CONFIG === 'string'
     && typeof events.EXTERNAL_AUDIO_DATA === 'string'
     && typeof events.EXTERNAL_AUDIO_RESET === 'string';
 }
 
 /**
- * 尽力将 mpegts.js 错误码映射为内部枚举。
- * mpegts.js 不保证 errCode 跨版本稳定,所以这里优先匹配 errDetail 字符串,
+ * 尽力将 MSE Player 错误码映射为内部枚举。
+ * MSE Player 不保证 errCode 跨版本稳定,所以这里优先匹配 errDetail 字符串,
  * 仅当无法识别时回退到 errCode 数字。
  */
-function classifyMpegtsError(errType: string, errDetail: string, errCode?: number): ErrorCode {
+function classifyMsePlayerError(errType: string, errDetail: string, errCode?: number): ErrorCode {
   const detail = String(errDetail ?? '').toLowerCase();
   if (detail.includes('network_timeout') || errCode === -23301) {
     return ErrorCode.WS_FLV_NETWORK_TIMEOUT;

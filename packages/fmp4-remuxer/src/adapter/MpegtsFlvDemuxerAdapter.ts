@@ -31,8 +31,8 @@ interface MpegtsExternalAudioPacket extends Omit<ExternalAudioSample, 'data'> {
 }
 
 /**
- * 将统一 FLV demuxer 适配成 mpegts.js TransmuxingController 的既有接口。
- * 网络 IO、fMP4 remux、MSE 与 seek 仍由 mpegts.js 管理。
+ * 将统一 FLV demuxer 适配成 MSE Player 沿用的 TransmuxingController 接口。
+ * 网络 IO、fMP4 remux、MSE 与 seek 仍由 `@hq-video/mse-player` 管理。
  */
 export class MpegtsFlvDemuxerAdapter {
   static probe(data: ArrayBuffer | Uint8Array): FlvProbeResult {

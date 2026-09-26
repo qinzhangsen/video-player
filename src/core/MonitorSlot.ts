@@ -71,7 +71,7 @@ export class MonitorSlot {
   readonly audio: AudioEngine;
 
   /**
-   * ownsTransport=true 的管线(例如 mpegts.js)自己管理 WebSocket / FLV 字节 / 解复用,
+   * ownsTransport=true 的管线(例如 MSE Player)自己管理 WebSocket / FLV 字节 / 解复用,
    * 此时 transport 为 null,start/pause/destroy 都直接走 pipeline.load/unload。
    */
   private transport: TransportWorkerClient | null;
@@ -154,7 +154,7 @@ export class MonitorSlot {
     this.pipeline.setFitMode(fitMode);
     this.pipeline.renderPlaceholder('idle');
 
-    // 关键分流:如果管线自己管理传输(例如 mpegts.js),就不创建 TransportWorkerClient,
+    // 关键分流:如果管线自己管理传输(例如 MSE Player),就不创建 TransportWorkerClient,
     // 也不监听 videoConfig/videoPacket;一切由 pipeline.load(source) 内部启动。
     const selfManaged = this.pipeline.ownsTransport === true;
     if (!selfManaged) {

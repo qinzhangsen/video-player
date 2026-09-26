@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import path from 'node:path';
 
-const workspaceMpegtsEntry = path.resolve(__dirname, 'packages/mpegts.js/src/mpegts.ts');
+const workspaceMsePlayerEntry = path.resolve(__dirname, 'packages/mse-player/src/mse-player.ts');
 const workspaceFmp4RemuxerSource = path.resolve(__dirname, 'packages/fmp4-remuxer/src');
 
 const isolationHeaders = {
@@ -12,8 +12,8 @@ const isolationHeaders = {
 export default defineConfig({
   resolve: {
     alias: [
-      // 直接把 workspace fork 源码纳入主包，避免先生成独立 mpegts.js 产物。
-      { find: /^mpegts\.js$/, replacement: workspaceMpegtsEntry },
+      // 直接把 workspace MSE Player 源码纳入主包，避免先生成独立产物。
+      { find: /^@hq-video\/mse-player$/, replacement: workspaceMsePlayerEntry },
       {
         find: /^@hq-video\/fmp4-remuxer(?:\/(flv|ts|remux|mpegts))?$/,
         replacement: `${workspaceFmp4RemuxerSource}/$1`,
@@ -27,7 +27,7 @@ export default defineConfig({
   optimizeDeps: {
     // fork 由当前 Vite 构建，避免被依赖预构建成另一份副本。
     exclude: [
-      'mpegts.js',
+      '@hq-video/mse-player',
       '@hq-video/fmp4-remuxer',
       '@hq-video/fmp4-remuxer/flv',
       '@hq-video/fmp4-remuxer/ts',
@@ -36,7 +36,7 @@ export default defineConfig({
     ],
   },
   define: {
-    __VERSION__: JSON.stringify('1.8.2-hq.1'),
+    __VERSION__: JSON.stringify('0.1.0'),
   },
   worker: {
     format: 'es',

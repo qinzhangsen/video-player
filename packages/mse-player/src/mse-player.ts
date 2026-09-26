@@ -66,25 +66,25 @@ function getFeatureList() {
 
 
 // interfaces
-const mpegts: Record<string, any> = {};
+const msePlayer: Record<string, any> = {};
 
-mpegts.createPlayer = createPlayer;
-mpegts.isSupported = isSupported;
-mpegts.getFeatureList = getFeatureList;
+msePlayer.createPlayer = createPlayer;
+msePlayer.isSupported = isSupported;
+msePlayer.getFeatureList = getFeatureList;
 
-mpegts.BaseLoader = BaseLoader;
-mpegts.LoaderStatus = LoaderStatus;
-mpegts.LoaderErrors = LoaderErrors;
+msePlayer.BaseLoader = BaseLoader;
+msePlayer.LoaderStatus = LoaderStatus;
+msePlayer.LoaderErrors = LoaderErrors;
 
-mpegts.Events = PlayerEvents;
-mpegts.ErrorTypes = ErrorTypes;
-mpegts.ErrorDetails = ErrorDetails;
+msePlayer.Events = PlayerEvents;
+msePlayer.ErrorTypes = ErrorTypes;
+msePlayer.ErrorDetails = ErrorDetails;
 
-mpegts.MSEPlayer = MSEPlayer;
-mpegts.NativePlayer = NativePlayer;
-mpegts.LoggingControl = LoggingControl;
+msePlayer.MSEPlayer = MSEPlayer;
+msePlayer.NativePlayer = NativePlayer;
+msePlayer.LoggingControl = LoggingControl;
 
-Object.defineProperty(mpegts, 'version', {
+Object.defineProperty(msePlayer, 'version', {
     enumerable: true,
     get: function () {
         // Replaced by Vite's __VERSION__ define during the root build.
@@ -92,4 +92,4 @@ Object.defineProperty(mpegts, 'version', {
     }
 });
 
-export default mpegts;
+export default msePlayer;

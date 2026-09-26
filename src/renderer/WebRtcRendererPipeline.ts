@@ -15,7 +15,7 @@
  * 调用方可以根据 `code` 分支处理（参见 `error-code.ts`）。
  */
 
-import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
+import { MseRendererPipeline } from './MseRendererPipeline';
 import { AudioEngine } from '../audio/AudioEngine';
 import { isMseFlvProtocol, type DecoderAssetOptions, type SourceOptions } from '../shared/protocol';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
@@ -67,7 +67,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private remoteStream: MediaStream | null = null;
   private target: RenderTarget | null = null;
   private pc: RTCPeerConnection | null = null;
-  private mse: MpegtsRendererPipeline | null = null;
+  private mse: MseRendererPipeline | null = null;
   private active: ActivePipeline = null;
   private source: SourceOptions | null = null;
   private fitMode: 'contain' | 'stretch' = 'contain';
@@ -504,7 +504,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       detail: { fallback: fallback.protocol } });
     this.active = 'mse';
     this.stats = { backend: 'mse', fps: 0, dropped: 0 };
-    const mse = new MpegtsRendererPipeline({
+    const mse = new MseRendererPipeline({
       slotId: `${this.slotId}-fallback`,
       audio: this.audio,
       assets: this.assets,

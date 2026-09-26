@@ -1,7 +1,8 @@
-# Local mpegts.js fork
+# @hq-video/mse-player upstream origin
 
-This workspace package is based on mpegts.js 1.8.2 and retains the upstream
-Apache-2.0 license.
+`@hq-video/mse-player` is based on mpegts.js 1.8.2 and retains the upstream
+Apache-2.0 license and copyright notices. The package was renamed because its
+workspace role is now MSE playback orchestration rather than MPEG-TS parsing.
 
 Local changes are intentionally limited to:
 

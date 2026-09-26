@@ -1,9 +1,9 @@
 {
-  "name": "mpegts.js",
-  "version": "1.8.2-hq.1",
+  "name": "@hq-video/mse-player",
+  "version": "0.1.0",
   "private": true,
-  "description": "HTML5 MPEG2-TS Stream Player",
-  "types": "./d.ts/mpegts.d.ts",
+  "description": "Low-latency FLV and MPEG-TS player built on Media Source Extensions",
+  "types": "./d.ts/mse-player.d.ts",
   "repository": {
     "type": "git",
     "url": "https://github.com/xqq/mpegts.js"

@@ -11,7 +11,7 @@ export type SourceProtocol =
   | 'http-flv'
   | 'webrtc';
 
-/** 输入内容为 FLV 字节流，可交给 mpegts.js FLV demuxer。 */
+/** 输入内容为 FLV 字节流，可交给 MSE Player 的 FLV demuxer。 */
 export function isMseFlvProtocol(protocol: string): protocol is 'ws-flv' | 'http-flv' {
   return protocol === 'ws-flv'
     || protocol === 'http-flv';

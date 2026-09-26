@@ -7,7 +7,7 @@
  *   上层可以用 decoderBackend 显式覆盖。
  *
  * 当前实现:
- * - FLV + MSE → MpegtsRendererPipeline（mpegts.js）；
+ * - FLV + MSE → MseRendererPipeline（@hq-video/mse-player）；
  * - 裸 H.264/H.265 + MSE → JMuxerRawMseRendererPipeline（JMuxer）；
  * - wasm-ffmpeg → WasmRendererPipeline(canvas + WASM 解码 + WebGL 渲染)
  * - webcodecs-hw/sw → WebCodecsRendererPipeline(canvas + WebCodecs + WebGL 渲染)
@@ -19,8 +19,8 @@ import {
   type DecoderAssetOptions,
 } from '../shared/protocol';
 import type { DecoderMode } from '../decoder/IDecoder';
-import mpegts from 'mpegts.js';
-import { MpegtsRendererPipeline } from './MpegtsRendererPipeline';
+import msePlayer from '@hq-video/mse-player';
+import { MseRendererPipeline } from './MseRendererPipeline';
 import { WasmRendererPipeline } from './WasmRendererPipeline';
 import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
 import { WebRtcRendererPipeline } from './WebRtcRendererPipeline';
@@ -72,7 +72,7 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
       if (opts.source && isRawAnnexBProtocol(opts.source.protocol)) {
         return new JMuxerRawMseRendererPipeline(opts.source);
       }
-      return new MpegtsRendererPipeline({
+      return new MseRendererPipeline({
         slotId,
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
@@ -118,13 +118,13 @@ function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipelin
       isLive: opts.isLive,
     });
   }
-  // 1. MSE：裸流交给 JMuxer，FLV 交给 mpegts.js。
+  // 1. MSE：裸流交给 JMuxer，FLV 交给 MSE Player。
   if (opts.target.kind === 'video' && opts.source && typeof MediaSource !== 'undefined') {
     if (isRawAnnexBProtocol(opts.source.protocol)) {
       return new JMuxerRawMseRendererPipeline(opts.source);
     }
-    if (isMseFlvProtocol(opts.source.protocol) && canMpegtsRun()) {
-      return new MpegtsRendererPipeline({
+    if (isMseFlvProtocol(opts.source.protocol) && canMsePlayerRun()) {
+      return new MseRendererPipeline({
         slotId: opts.slotId,
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
@@ -146,12 +146,12 @@ function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipelin
 }
 
 /**
- * mpegts.js 是否能在当前浏览器中运行？
+ * MSE Player 是否能在当前浏览器中运行？
  * - isSupported():基础检查(MediaSource + Web Worker + WebSocket)。
  */
-function canMpegtsRun(): boolean {
+function canMsePlayerRun(): boolean {
   try {
-    return mpegts.isSupported();
+    return msePlayer.isSupported();
   } catch {
     return false;
   }
