@@ -17,8 +17,30 @@
  */
 
 class MediaInfo {
-    [key: string]: any;
-    static [key: string]: any;
+    mimeType: string | null;
+    duration: number | null;
+    hasAudio: boolean | null;
+    hasVideo: boolean | null;
+    audioCodec: string | null;
+    videoCodec: string | null;
+    audioDataRate: number | null;
+    videoDataRate: number | null;
+    audioSampleRate: number | null;
+    audioChannelCount: number | null;
+    width: number | null;
+    height: number | null;
+    fps: number | null;
+    profile: string | null;
+    level: string | null;
+    refFrames: number | null;
+    chromaFormat: string | null;
+    sarNum: number | null;
+    sarDen: number | null;
+    metadata: Record<string, unknown> | null;
+    segments: MediaInfo[] | null;
+    segmentCount: number | null;
+    hasKeyframesIndex: boolean | null;
+    keyframesIndex: { times: number[]; filepositions: number[] } | null;
 
     constructor() {
         this.mimeType = null;
@@ -51,7 +73,7 @@ class MediaInfo {
         this.keyframesIndex = null;
     }
 
-    isComplete() {
+    isComplete(): boolean {
         const audioInfoComplete = (this.hasAudio === false) ||
                                 (this.hasAudio === true &&
                                  this.audioCodec != null &&
@@ -77,11 +99,15 @@ class MediaInfo {
                videoInfoComplete;
     }
 
-    isSeekable() {
+    isSeekable(): boolean {
         return this.hasKeyframesIndex === true;
     }
 
-    getNearestKeyframe(milliseconds) {
+    getNearestKeyframe(milliseconds: number): {
+        index: number;
+        milliseconds: number;
+        fileposition: number;
+    } | null {
         if (this.keyframesIndex == null) {
             return null;
         }
@@ -96,7 +122,7 @@ class MediaInfo {
         };
     }
 
-    _search(list, value) {
+    private _search(list: number[], value: number): number {
         let idx = 0;
 
         const last = list.length - 1;

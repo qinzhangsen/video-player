@@ -23,7 +23,8 @@ import { createDefaultConfig } from '../config';
 import MSEController from '../core/mse-controller';
 import PlayerEvents from './player-events';
 import Transmuxer from '../core/transmuxer';
-import MediaInfo from '../core/media-info';
+import type MediaInfo from '../core/media-info';
+import type { SampleInfo } from '../core/media-segment-info';
 import MSEEvents from '../core/mse-events';
 import { ErrorTypes, ErrorDetails } from './player-errors';
 import { IllegalStateException } from '../utils/exception';
@@ -33,14 +34,45 @@ import LoadingController from './loading-controller';
 import StartupStallJumper from './startup-stall-jumper';
 import LiveLatencyChaser from './live-latency-chaser';
 import LiveLatencySynchronizer from './live-latency-synchronizer';
+import type {
+    ExternalAudioConfig,
+    ExternalAudioPacket,
+    MediaDataSource,
+    PlayerConfig,
+    PlayerEventListener,
+    StatisticsInfo,
+} from '../types';
+
+type MainThreadEventHandlers = {
+    onMediaLoadedMetadata: (event: Event) => void;
+};
+
+type InitSegmentLike = {
+    data?: ArrayBuffer;
+    [key: string]: unknown;
+};
+
+type MediaSegmentLike = {
+    data?: ArrayBuffer;
+    info: {
+        syncPoints: SampleInfo[];
+        endDts: number;
+    };
+    [key: string]: unknown;
+};
+
+type VideoElementWithWebkitFrames = HTMLVideoElement & {
+    webkitDecodedFrameCount?: number;
+    webkitDroppedFrameCount?: number;
+};
 
 class PlayerEngineMainThread implements PlayerEngine {
 
     private readonly TAG: string = 'PlayerEngineMainThread';
 
     private _emitter: EventEmitter = new EventEmitter();
-    private _media_data_source: any;
-    private _config: any;
+    private _media_data_source: MediaDataSource;
+    private _config: PlayerConfig;
 
     private _media_element?: HTMLMediaElement = null;
 
@@ -60,11 +92,11 @@ class PlayerEngineMainThread implements PlayerEngine {
     private _loaded_metadata_received: boolean = false;
 
     private _media_info?: MediaInfo = null;
-    private _statistics_info?: any = null;
+    private _statistics_info?: StatisticsInfo = null;
 
-    private e?: any = null;
+    private e?: MainThreadEventHandlers = null;
 
-    public constructor(mediaDataSource: any, config: any) {
+    public constructor(mediaDataSource: MediaDataSource, config?: PlayerConfig) {
         this._media_data_source = mediaDataSource;
         this._config = createDefaultConfig();
 
@@ -96,7 +128,7 @@ class PlayerEngineMainThread implements PlayerEngine {
         this._emitter = null;
     }
 
-    public on(event: string, listener: (...args: any[]) => void): void {
+    public on(event: string, listener: PlayerEventListener): void {
         this._emitter.addListener(event, listener);
         // For media_info / statistics_info event, trigger it immediately
         if (event === PlayerEvents.MEDIA_INFO && this._media_info) {
@@ -106,7 +138,7 @@ class PlayerEngineMainThread implements PlayerEngine {
         }
     }
 
-    public off(event: string, listener: (...args: any[]) => void): void {
+    public off(event: string, listener: PlayerEventListener): void {
         this._emitter.removeListener(event, listener);
     }
 
@@ -186,15 +218,15 @@ class PlayerEngineMainThread implements PlayerEngine {
 
         this._transmuxer = new Transmuxer(this._media_data_source, this._config);
 
-        this._transmuxer.on(TransmuxingEvents.INIT_SEGMENT, (type: string, is: any) => {
-            this._mse_controller.appendInitSegment(is);
+        this._transmuxer.on(TransmuxingEvents.INIT_SEGMENT, (_type: string, segment: InitSegmentLike) => {
+            this._mse_controller.appendInitSegment(segment);
         });
-        this._transmuxer.on(TransmuxingEvents.MEDIA_SEGMENT, (type: string, ms: any) => {
-            this._mse_controller.appendMediaSegment(ms);
-            if (!this._config.isLive && type === 'video' && ms.data && ms.data.byteLength > 0 && ('info' in ms)) {
-                this._seeking_handler.appendSyncPoints(ms.info.syncPoints);
+        this._transmuxer.on(TransmuxingEvents.MEDIA_SEGMENT, (type: string, segment: MediaSegmentLike) => {
+            this._mse_controller.appendMediaSegment(segment);
+            if (!this._config.isLive && type === 'video' && segment.data && segment.data.byteLength > 0) {
+                this._seeking_handler.appendSyncPoints(segment.info.syncPoints);
             }
-            this._loading_controller.notifyBufferedPositionChanged(ms.info.endDts / 1000);
+            this._loading_controller.notifyBufferedPositionChanged(segment.info.endDts / 1000);
         });
         this._transmuxer.on(TransmuxingEvents.LOADING_COMPLETE, () => {
             this._mse_controller.endOfStream();
@@ -203,17 +235,17 @@ class PlayerEngineMainThread implements PlayerEngine {
         this._transmuxer.on(TransmuxingEvents.RECOVERED_EARLY_EOF, () => {
             this._emitter.emit(PlayerEvents.RECOVERED_EARLY_EOF);
         });
-        this._transmuxer.on(TransmuxingEvents.IO_ERROR, (detail: any, info: any) => {
+        this._transmuxer.on(TransmuxingEvents.IO_ERROR, (detail: unknown, info: unknown) => {
             this._emitter.emit(PlayerEvents.ERROR, ErrorTypes.NETWORK_ERROR, detail, info);
         });
-        this._transmuxer.on(TransmuxingEvents.DEMUX_ERROR, (detail: any, info: any) => {
+        this._transmuxer.on(TransmuxingEvents.DEMUX_ERROR, (detail: unknown, info: unknown) => {
             this._emitter.emit(PlayerEvents.ERROR, ErrorTypes.MEDIA_ERROR, detail, info);
         });
         this._transmuxer.on(TransmuxingEvents.MEDIA_INFO, (mediaInfo: MediaInfo) => {
             this._media_info = mediaInfo;
             this._emitter.emit(PlayerEvents.MEDIA_INFO, Object.assign({}, mediaInfo));
         });
-        this._transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_CONFIG, (config: any) => {
+        this._transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_CONFIG, (config: ExternalAudioConfig) => {
             // External G.711 is rendered by Web Audio and cannot follow MSE's direct
             // currentTime jumps. Jessibuca keeps this audio FIFO continuous, so stop
             // the low-latency seek chaser as soon as an external track is detected.
@@ -222,7 +254,7 @@ class PlayerEngineMainThread implements PlayerEngine {
             this._live_latency_chaser = null;
             this._emitter.emit(PlayerEvents.EXTERNAL_AUDIO_CONFIG, config);
         });
-        this._transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_DATA, (packet: any) => {
+        this._transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_DATA, (packet: ExternalAudioPacket) => {
             this._emitter.emit(PlayerEvents.EXTERNAL_AUDIO_DATA, packet);
         });
         this._transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_RESET, () => {
@@ -231,7 +263,7 @@ class PlayerEngineMainThread implements PlayerEngine {
         this._transmuxer.on(TransmuxingEvents.RAW_FLV_VIDEO_PTS, (pts: number) => {
             this._emitter.emit(PlayerEvents.RAW_FLV_VIDEO_PTS, pts);
         });
-        this._transmuxer.on(TransmuxingEvents.STATISTICS_INFO, (statInfo: any) => {
+        this._transmuxer.on(TransmuxingEvents.STATISTICS_INFO, (statInfo: StatisticsInfo) => {
             this._statistics_info = this._fillStatisticsInfo(statInfo);
             this._emitter.emit(PlayerEvents.STATISTICS_INFO, Object.assign({}, statInfo));
         });
@@ -240,37 +272,37 @@ class PlayerEngineMainThread implements PlayerEngine {
                 this._seeking_handler.directSeek(milliseconds / 1000);
             }
         });
-        this._transmuxer.on(TransmuxingEvents.METADATA_ARRIVED, (metadata: any) => {
+        this._transmuxer.on(TransmuxingEvents.METADATA_ARRIVED, (metadata: unknown) => {
             this._emitter.emit(PlayerEvents.METADATA_ARRIVED, metadata);
         });
-        this._transmuxer.on(TransmuxingEvents.SCRIPTDATA_ARRIVED, (data: any) => {
+        this._transmuxer.on(TransmuxingEvents.SCRIPTDATA_ARRIVED, (data: unknown) => {
             this._emitter.emit(PlayerEvents.SCRIPTDATA_ARRIVED, data);
         });
-        this._transmuxer.on(TransmuxingEvents.TIMED_ID3_METADATA_ARRIVED, (timed_id3_metadata: any) => {
+        this._transmuxer.on(TransmuxingEvents.TIMED_ID3_METADATA_ARRIVED, (timed_id3_metadata: unknown) => {
             this._emitter.emit(PlayerEvents.TIMED_ID3_METADATA_ARRIVED, timed_id3_metadata);
         });
-        this._transmuxer.on(TransmuxingEvents.PGS_SUBTITLE_ARRIVED, (pgs_data: any) => {
+        this._transmuxer.on(TransmuxingEvents.PGS_SUBTITLE_ARRIVED, (pgs_data: unknown) => {
             this._emitter.emit(PlayerEvents.PGS_SUBTITLE_ARRIVED, pgs_data);
         });
-        this._transmuxer.on(TransmuxingEvents.SYNCHRONOUS_KLV_METADATA_ARRIVED, (synchronous_klv_metadata: any) => {
+        this._transmuxer.on(TransmuxingEvents.SYNCHRONOUS_KLV_METADATA_ARRIVED, (synchronous_klv_metadata: unknown) => {
             this._emitter.emit(PlayerEvents.SYNCHRONOUS_KLV_METADATA_ARRIVED, synchronous_klv_metadata);
         });
-        this._transmuxer.on(TransmuxingEvents.ASYNCHRONOUS_KLV_METADATA_ARRIVED, (asynchronous_klv_metadata: any) => {
+        this._transmuxer.on(TransmuxingEvents.ASYNCHRONOUS_KLV_METADATA_ARRIVED, (asynchronous_klv_metadata: unknown) => {
             this._emitter.emit(PlayerEvents.ASYNCHRONOUS_KLV_METADATA_ARRIVED, asynchronous_klv_metadata);
         });
-        this._transmuxer.on(TransmuxingEvents.SMPTE2038_METADATA_ARRIVED, (smpte2038_metadata: any) => {
+        this._transmuxer.on(TransmuxingEvents.SMPTE2038_METADATA_ARRIVED, (smpte2038_metadata: unknown) => {
             this._emitter.emit(PlayerEvents.SMPTE2038_METADATA_ARRIVED, smpte2038_metadata);
         });
-        this._transmuxer.on(TransmuxingEvents.SEI_ARRIVED, (sei_data: any) => {
+        this._transmuxer.on(TransmuxingEvents.SEI_ARRIVED, (sei_data: unknown) => {
             this._emitter.emit(PlayerEvents.SEI_ARRIVED, sei_data);
         });
-        this._transmuxer.on(TransmuxingEvents.SCTE35_METADATA_ARRIVED, (scte35_metadata: any) => {
+        this._transmuxer.on(TransmuxingEvents.SCTE35_METADATA_ARRIVED, (scte35_metadata: unknown) => {
             this._emitter.emit(PlayerEvents.SCTE35_METADATA_ARRIVED, scte35_metadata);
         });
-        this._transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_DESCRIPTOR, (descriptor: any) => {
+        this._transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_DESCRIPTOR, (descriptor: unknown) => {
             this._emitter.emit(PlayerEvents.PES_PRIVATE_DATA_DESCRIPTOR, descriptor);
         });
-        this._transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_ARRIVED, (private_data: any) => {
+        this._transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_ARRIVED, (private_data: unknown) => {
             this._emitter.emit(PlayerEvents.PES_PRIVATE_DATA_ARRIVED, private_data);
         });
 
@@ -361,7 +393,7 @@ class PlayerEngineMainThread implements PlayerEngine {
         return Object.assign({}, this._media_info);
     }
 
-    public get statisticsInfo(): any {
+    public get statisticsInfo(): StatisticsInfo {
         return Object.assign({}, this._statistics_info);
     }
 
@@ -386,7 +418,7 @@ class PlayerEngineMainThread implements PlayerEngine {
         this._loading_controller.suspendTransmuxer();
     }
 
-    private _onMSEError(info: any): void {
+    private _onMSEError(info: unknown): void {
         this._emitter.emit(PlayerEvents.ERROR, ErrorTypes.MEDIA_ERROR, ErrorDetails.MEDIA_MSE_ERROR, info);
     }
 
@@ -412,7 +444,7 @@ class PlayerEngineMainThread implements PlayerEngine {
         this._loading_controller.suspendTransmuxer();
     }
 
-    private _onMediaLoadedMetadata(e: any): void {
+    private _onMediaLoadedMetadata(_event: Event): void {
         this._loaded_metadata_received = true;
         if (this._pending_seek_time != null) {
             this._seeking_handler.seek(this._pending_seek_time);
@@ -437,7 +469,7 @@ class PlayerEngineMainThread implements PlayerEngine {
         this._transmuxer.resume();
     }
 
-    private _fillStatisticsInfo(stat_info: any): any {
+    private _fillStatisticsInfo(stat_info: StatisticsInfo): StatisticsInfo {
         stat_info.playerType = 'MSEPlayer';
 
         if (!(this._media_element instanceof HTMLVideoElement)) {
@@ -452,11 +484,14 @@ class PlayerEngineMainThread implements PlayerEngine {
             const quality = this._media_element.getVideoPlaybackQuality();
             decoded = quality.totalVideoFrames;
             dropped = quality.droppedVideoFrames;
-        } else if (this._media_element['webkitDecodedFrameCount'] != undefined) {
-            decoded = this._media_element['webkitDecodedFrameCount'];
-            dropped = this._media_element['webkitDroppedFrameCount'];
         } else {
-            has_quality_info = false;
+            const webkitVideo = this._media_element as VideoElementWithWebkitFrames;
+            if (webkitVideo.webkitDecodedFrameCount != undefined) {
+                decoded = webkitVideo.webkitDecodedFrameCount;
+                dropped = webkitVideo.webkitDroppedFrameCount ?? 0;
+            } else {
+                has_quality_info = false;
+            }
         }
 
         if (has_quality_info) {

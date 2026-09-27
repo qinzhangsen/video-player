@@ -17,16 +17,19 @@
  */
 
 import Log from './logger.js';
+import type { LoggingConfig } from '../types';
+
+type LoggingConfigListener = (config: LoggingConfig) => void;
+type LogListener = (type: string, message: string) => void;
 
 class LoggingControl {
-    [key: string]: any;
-    static [key: string]: any;
+    static listeners: Set<LoggingConfigListener>;
 
     static get forceGlobalTag() {
         return Log.FORCE_GLOBAL_TAG;
     }
 
-    static set forceGlobalTag(enable) {
+    static set forceGlobalTag(enable: boolean) {
         Log.FORCE_GLOBAL_TAG = enable;
         LoggingControl._notifyChange();
     }
@@ -35,7 +38,7 @@ class LoggingControl {
         return Log.GLOBAL_TAG;
     }
 
-    static set globalTag(tag) {
+    static set globalTag(tag: string) {
         Log.GLOBAL_TAG = tag;
         LoggingControl._notifyChange();
     }
@@ -48,7 +51,7 @@ class LoggingControl {
             && Log.ENABLE_ERROR;
     }
 
-    static set enableAll(enable) {
+    static set enableAll(enable: boolean) {
         Log.ENABLE_VERBOSE = enable;
         Log.ENABLE_DEBUG = enable;
         Log.ENABLE_INFO = enable;
@@ -61,7 +64,7 @@ class LoggingControl {
         return Log.ENABLE_DEBUG;
     }
 
-    static set enableDebug(enable) {
+    static set enableDebug(enable: boolean) {
         Log.ENABLE_DEBUG = enable;
         LoggingControl._notifyChange();
     }
@@ -70,7 +73,7 @@ class LoggingControl {
         return Log.ENABLE_VERBOSE;
     }
 
-    static set enableVerbose(enable) {
+    static set enableVerbose(enable: boolean) {
         Log.ENABLE_VERBOSE = enable;
         LoggingControl._notifyChange();
     }
@@ -79,7 +82,7 @@ class LoggingControl {
         return Log.ENABLE_INFO;
     }
 
-    static set enableInfo(enable) {
+    static set enableInfo(enable: boolean) {
         Log.ENABLE_INFO = enable;
         LoggingControl._notifyChange();
     }
@@ -88,7 +91,7 @@ class LoggingControl {
         return Log.ENABLE_WARN;
     }
 
-    static set enableWarn(enable) {
+    static set enableWarn(enable: boolean) {
         Log.ENABLE_WARN = enable;
         LoggingControl._notifyChange();
     }
@@ -97,12 +100,12 @@ class LoggingControl {
         return Log.ENABLE_ERROR;
     }
 
-    static set enableError(enable) {
+    static set enableError(enable: boolean) {
         Log.ENABLE_ERROR = enable;
         LoggingControl._notifyChange();
     }
 
-    static getConfig() {
+    static getConfig(): LoggingConfig {
         return {
             globalTag: Log.GLOBAL_TAG,
             forceGlobalTag: Log.FORCE_GLOBAL_TAG,
@@ -115,7 +118,7 @@ class LoggingControl {
         };
     }
 
-    static applyConfig(config) {
+    static applyConfig(config: LoggingConfig): void {
         Log.GLOBAL_TAG = config.globalTag;
         Log.FORCE_GLOBAL_TAG = config.forceGlobalTag;
         Log.ENABLE_VERBOSE = config.enableVerbose;
@@ -126,7 +129,7 @@ class LoggingControl {
         Log.ENABLE_CALLBACK = config.enableCallback;
     }
 
-    static _notifyChange() {
+    static _notifyChange(): void {
         if (LoggingControl.listeners.size === 0) {
             return;
         }
@@ -136,15 +139,15 @@ class LoggingControl {
         LoggingControl.listeners.forEach((listener) => listener(config));
     }
 
-    static registerListener(listener) {
+    static registerListener(listener: LoggingConfigListener): void {
         LoggingControl.listeners.add(listener);
     }
 
-    static removeListener(listener) {
+    static removeListener(listener: LoggingConfigListener): void {
         LoggingControl.listeners.delete(listener);
     }
 
-    static addLogListener(listener) {
+    static addLogListener(listener: LogListener): void {
         Log.emitter.addListener('log', listener);
         if (Log.emitter.listenerCount('log') > 0) {
             Log.ENABLE_CALLBACK = true;
@@ -152,7 +155,7 @@ class LoggingControl {
         }
     }
 
-    static removeLogListener(listener) {
+    static removeLogListener(listener: LogListener): void {
         Log.emitter.removeListener('log', listener);
         if (Log.emitter.listenerCount('log') === 0) {
             Log.ENABLE_CALLBACK = false;

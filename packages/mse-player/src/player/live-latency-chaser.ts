@@ -17,13 +17,15 @@
  */
 
 // Live buffer latency chaser by directly adjusting HTMLMediaElement.currentTime (not recommended)
+import type { PlayerConfig } from '../types';
+
 class LiveLatencyChaser {
 
-    private _config: any = null;
+    private _config: PlayerConfig = null;
     private _media_element: HTMLMediaElement = null;
     private _on_direct_seek: (target: number) => void = null;
 
-    public constructor(config: any, media_element: HTMLMediaElement, on_direct_seek: (target: number) => void) {
+    public constructor(config: PlayerConfig, media_element: HTMLMediaElement, on_direct_seek: (target: number) => void) {
         this._config = config;
         this._media_element = media_element;
         this._on_direct_seek = on_direct_seek;

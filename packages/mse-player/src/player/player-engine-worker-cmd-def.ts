@@ -16,6 +16,8 @@
  * limitations under the License.
  */
 
+import type { LoggingConfig, MediaDataSource, PlayerConfig } from '../types';
+
 export type WorkerCommandOp =
     | 'logging_config'
     | 'init'
@@ -36,13 +38,13 @@ export type WorkerCommandPacket = {
 
 export type WorkerCommandPacketInit = WorkerCommandPacket & {
     cmd: 'init',
-    media_data_source: any,
-    config: any,
+    media_data_source: MediaDataSource,
+    config: PlayerConfig,
 };
 
 export type WorkerCommandPacketLoggingConfig = WorkerCommandPacket & {
     cmd: 'logging_config',
-    logging_config: any,
+    logging_config: LoggingConfig,
 };
 
 export type WorkerCommandPacketUnbufferedSeek = WorkerCommandPacket & {

@@ -16,6 +16,8 @@
  * limitations under the License.
  */
 
+import type { PlayerConfig } from './types';
+
 export const defaultConfig = {
     enableWorker: false,
     enableWorkerForMSE: false,
@@ -67,8 +69,8 @@ export const defaultConfig = {
 
     headers: undefined,
     customLoader: undefined
-};
+} satisfies PlayerConfig;
 
-export function createDefaultConfig() {
+export function createDefaultConfig(): PlayerConfig {
     return Object.assign({}, defaultConfig);
 }

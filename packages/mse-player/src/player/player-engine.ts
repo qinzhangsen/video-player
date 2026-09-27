@@ -17,11 +17,12 @@
  */
 
 import type MediaInfo from "../core/media-info";
+import type { PlayerEventListener, StatisticsInfo } from '../types';
 
 export default interface PlayerEngine {
     destroy(): void;
-    on(event: string, listener: (...args: any[]) => void): void;
-    off(event: string, listener: (...args: any[]) => void): void;
+    on(event: string, listener: PlayerEventListener): void;
+    off(event: string, listener: PlayerEventListener): void;
     attachMediaElement(mediaElement: HTMLMediaElement): void;
     detachMediaElement(): void;
     load(): void;
@@ -30,5 +31,5 @@ export default interface PlayerEngine {
     pause(): void;
     seek(seconds: number): void;
     readonly mediaInfo: MediaInfo | undefined;
-    readonly statisticsInfo: any | undefined;
+    readonly statisticsInfo: StatisticsInfo | undefined;
 }

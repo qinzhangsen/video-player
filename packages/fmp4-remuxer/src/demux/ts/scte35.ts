@@ -431,7 +431,7 @@ type SegmentationDescriptor = Descriptor & {
     archive_allowed_flag?: boolean,
     device_restrictions?: number
     component_count?: number,
-    components?: any[]
+    components?: SegmentationDescriptorComponent[]
     segmentation_duration?: number
     segmentation_upid_type?: number,
     segmentation_upid_length?: number,

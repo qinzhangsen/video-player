@@ -69,6 +69,7 @@ export interface VideoMetadata extends CommonMetadata {
   };
   avcc?: Uint8Array;
   hvcc?: Uint8Array;
+  av1c?: Uint8Array;
 }
 
 export interface AudioMetadata extends CommonMetadata {
@@ -76,6 +77,7 @@ export interface AudioMetadata extends CommonMetadata {
   channelCount: number;
   audioSampleRate: number;
   config: number[] | Uint8Array;
+  channelConfigCode?: number;
 }
 
 export type TrackMetadata = AudioMetadata | VideoMetadata;
@@ -139,7 +141,7 @@ export interface MediaSegment {
 }
 
 export interface DemuxProducer {
-  onDataAvailable: ((audioTrack?: DemuxAudioTrack, videoTrack?: DemuxVideoTrack) => void) | null;
+  onDataAvailable: ((audioTrack: DemuxAudioTrack | null, videoTrack: DemuxVideoTrack | null) => void) | null;
   onTrackMetadata: ((type: TrackType, metadata: TrackMetadata) => void) | null;
 }
 

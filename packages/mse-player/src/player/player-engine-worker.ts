@@ -19,14 +19,14 @@
 import Log from '../utils/logger';
 import LoggingControl from '../utils/logging-control';
 import { IllegalStateException } from '../utils/exception';
-import MediaInfo from '../core/media-info';
+import type MediaInfo from '../core/media-info';
 import MSEEvents from '../core/mse-events';
 import MSEController from '../core/mse-controller';
 import Transmuxer from "../core/transmuxer";
 import TransmuxingEvents from '../core/transmuxing-events';
 import PlayerEvents from './player-events';
 import { ErrorTypes } from './player-errors';
-import {
+import type {
     WorkerCommandPacket,
     WorkerCommandPacketInit,
     WorkerCommandPacketLoggingConfig,
@@ -34,7 +34,7 @@ import {
     WorkerCommandPacketTimeUpdate,
     WorkerCommandPacketReadyStateChange,
 } from './player-engine-worker-cmd-def.js';
-import {
+import type {
     WorkerMessagePacket,
     WorkerMessagePacketMSEInit,
     WorkerMessagePacketMSEEvent,
@@ -46,14 +46,36 @@ import {
     WorkerMessagePacketBufferedPositionChanged,
     WorkerMessagePacketLogcatCallback,
 } from './player-engine-worker-msg-def.js';
+import type {
+    ExternalAudioConfig,
+    ExternalAudioPacket,
+    MediaDataSource,
+    PlayerConfig,
+    StatisticsInfo,
+} from '../types';
 
-const PlayerEngineWorker = (self: any) => {
+export type WorkerScope = {
+    addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+    postMessage(message: unknown, transfer?: Transferable[]): void;
+};
+
+type InitSegmentLike = {
+    data?: ArrayBuffer;
+    [key: string]: unknown;
+};
+
+type MediaSegmentLike = {
+    info: { endDts: number };
+    [key: string]: unknown;
+};
+
+const PlayerEngineWorker = (self: WorkerScope) => {
     const TAG: string = 'PlayerEngineWorker';
 
     const logcat_callback: (type: string, str: string) => void = onLogcatCallback.bind(this);
 
-    let media_data_source: any = null;
-    let config: any = null;
+    let media_data_source: MediaDataSource | null = null;
+    let config: PlayerConfig | null = null;
 
     let mse_controller: MSEController = null;
     let transmuxer: Transmuxer = null;
@@ -190,14 +212,14 @@ const PlayerEngineWorker = (self: any) => {
 
         transmuxer = new Transmuxer(media_data_source, config);
 
-        transmuxer.on(TransmuxingEvents.INIT_SEGMENT, (type: string, is: any) => {
-            mse_controller.appendInitSegment(is);
+        transmuxer.on(TransmuxingEvents.INIT_SEGMENT, (_type: string, segment: InitSegmentLike) => {
+            mse_controller.appendInitSegment(segment);
         });
-        transmuxer.on(TransmuxingEvents.MEDIA_SEGMENT, (type: string, ms: any) => {
-            mse_controller.appendMediaSegment(ms);
+        transmuxer.on(TransmuxingEvents.MEDIA_SEGMENT, (_type: string, segment: MediaSegmentLike) => {
+            mse_controller.appendMediaSegment(segment);
             self.postMessage({
                 msg: 'buffered_position_changed',
-                buffered_position_milliseconds: ms.info.endDts,
+                buffered_position_milliseconds: segment.info.endDts,
             } as WorkerMessagePacketBufferedPositionChanged);
         });
         transmuxer.on(TransmuxingEvents.LOADING_COMPLETE, () => {
@@ -213,7 +235,7 @@ const PlayerEngineWorker = (self: any) => {
                 event: PlayerEvents.RECOVERED_EARLY_EOF,
             } as WorkerMessagePacketPlayerEvent);
         });
-        transmuxer.on(TransmuxingEvents.IO_ERROR, (detail: any, info: any) => {
+        transmuxer.on(TransmuxingEvents.IO_ERROR, (detail: string, info: unknown) => {
             self.postMessage({
                 msg: 'player_event',
                 event: PlayerEvents.ERROR,
@@ -222,7 +244,7 @@ const PlayerEngineWorker = (self: any) => {
                 info: info,
             } as WorkerMessagePacketPlayerEventError);
         });
-        transmuxer.on(TransmuxingEvents.DEMUX_ERROR, (detail: any, info: any) => {
+        transmuxer.on(TransmuxingEvents.DEMUX_ERROR, (detail: string, info: unknown) => {
             self.postMessage({
                 msg: 'player_event',
                 event: PlayerEvents.ERROR,
@@ -233,12 +255,12 @@ const PlayerEngineWorker = (self: any) => {
         });
 
         transmuxer.on(TransmuxingEvents.MEDIA_INFO, (mediaInfo: MediaInfo) => {
-            emitTransmuxingEventsInfo(TransmuxingEvents.MEDIA_INFO, mediaInfo);
+            emitMediaInfo(mediaInfo);
         });
-        transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_CONFIG, (config: any) => {
-            emitPlayerEventsExtraData(PlayerEvents.EXTERNAL_AUDIO_CONFIG, config);
+        transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_CONFIG, (audioConfig: ExternalAudioConfig) => {
+            emitPlayerEventsExtraData(PlayerEvents.EXTERNAL_AUDIO_CONFIG, audioConfig);
         });
-        transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_DATA, (packet: any) => {
+        transmuxer.on(TransmuxingEvents.EXTERNAL_AUDIO_DATA, (packet: ExternalAudioPacket) => {
             const data = toTransferableArrayBuffer(packet.data);
             emitPlayerEventsExtraData(
                 PlayerEvents.EXTERNAL_AUDIO_DATA,
@@ -252,45 +274,45 @@ const PlayerEngineWorker = (self: any) => {
         transmuxer.on(TransmuxingEvents.RAW_FLV_VIDEO_PTS, (pts: number) => {
             emitPlayerEventsExtraData(PlayerEvents.RAW_FLV_VIDEO_PTS, pts);
         });
-        transmuxer.on(TransmuxingEvents.STATISTICS_INFO, (statInfo: any) => {
-            emitTransmuxingEventsInfo(TransmuxingEvents.STATISTICS_INFO, statInfo);
+        transmuxer.on(TransmuxingEvents.STATISTICS_INFO, (statInfo: StatisticsInfo) => {
+            emitStatisticsInfo(statInfo);
         });
 
         transmuxer.on(TransmuxingEvents.RECOMMEND_SEEKPOINT, (milliseconds: number) => {
             emitTransmuxingEventsRecommendSeekpoint(milliseconds);
         });
 
-        transmuxer.on(TransmuxingEvents.METADATA_ARRIVED, (metadata: any) => {
+        transmuxer.on(TransmuxingEvents.METADATA_ARRIVED, (metadata: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.METADATA_ARRIVED, metadata);
         });
-        transmuxer.on(TransmuxingEvents.SCRIPTDATA_ARRIVED, (data: any) => {
+        transmuxer.on(TransmuxingEvents.SCRIPTDATA_ARRIVED, (data: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.SCRIPTDATA_ARRIVED, data);
         });
-        transmuxer.on(TransmuxingEvents.TIMED_ID3_METADATA_ARRIVED, (timed_id3_metadata: any) => {
+        transmuxer.on(TransmuxingEvents.TIMED_ID3_METADATA_ARRIVED, (timed_id3_metadata: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.TIMED_ID3_METADATA_ARRIVED, timed_id3_metadata);
         });
-        transmuxer.on(TransmuxingEvents.PGS_SUBTITLE_ARRIVED, (pgs_data: any) => {
+        transmuxer.on(TransmuxingEvents.PGS_SUBTITLE_ARRIVED, (pgs_data: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.PGS_SUBTITLE_ARRIVED, pgs_data);
         });
-        transmuxer.on(TransmuxingEvents.SYNCHRONOUS_KLV_METADATA_ARRIVED, (synchronous_klv_metadata: any) => {
+        transmuxer.on(TransmuxingEvents.SYNCHRONOUS_KLV_METADATA_ARRIVED, (synchronous_klv_metadata: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.SYNCHRONOUS_KLV_METADATA_ARRIVED, synchronous_klv_metadata);
         });
-        transmuxer.on(TransmuxingEvents.ASYNCHRONOUS_KLV_METADATA_ARRIVED, (asynchronous_klv_metadata: any) => {
+        transmuxer.on(TransmuxingEvents.ASYNCHRONOUS_KLV_METADATA_ARRIVED, (asynchronous_klv_metadata: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.ASYNCHRONOUS_KLV_METADATA_ARRIVED, asynchronous_klv_metadata);
         });
-        transmuxer.on(TransmuxingEvents.SMPTE2038_METADATA_ARRIVED, (smpte2038_metadata: any) => {
+        transmuxer.on(TransmuxingEvents.SMPTE2038_METADATA_ARRIVED, (smpte2038_metadata: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.SMPTE2038_METADATA_ARRIVED, smpte2038_metadata);
         });
-        transmuxer.on(TransmuxingEvents.SEI_ARRIVED, (sei_data: any) => {
+        transmuxer.on(TransmuxingEvents.SEI_ARRIVED, (sei_data: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.SEI_ARRIVED, sei_data);
         });
-        transmuxer.on(TransmuxingEvents.SCTE35_METADATA_ARRIVED, (scte35_metadata: any) => {
+        transmuxer.on(TransmuxingEvents.SCTE35_METADATA_ARRIVED, (scte35_metadata: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.SCTE35_METADATA_ARRIVED, scte35_metadata);
         });
-        transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_DESCRIPTOR, (descriptor: any) => {
+        transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_DESCRIPTOR, (descriptor: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.PES_PRIVATE_DATA_DESCRIPTOR, descriptor);
         });
-        transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_ARRIVED, (private_data: any) => {
+        transmuxer.on(TransmuxingEvents.PES_PRIVATE_DATA_ARRIVED, (private_data: unknown) => {
             emitPlayerEventsExtraData(PlayerEvents.PES_PRIVATE_DATA_ARRIVED, private_data);
         });
 
@@ -331,7 +353,7 @@ const PlayerEngineWorker = (self: any) => {
         } as WorkerMessagePacketMSEEvent);
     }
 
-    function onMSEError(info: any): void {
+    function onMSEError(info: unknown): void {
         self.postMessage({
             msg: 'player_event',
             event: PlayerEvents.ERROR,
@@ -349,15 +371,23 @@ const PlayerEngineWorker = (self: any) => {
         } as WorkerMessagePacketTransmuxingEventRecommendSeekpoint);
     }
 
-    function emitTransmuxingEventsInfo(event: TransmuxingEvents, info: any) {
+    function emitMediaInfo(info: MediaInfo): void {
         self.postMessage({
             msg: 'transmuxing_event',
-            event: event,
-            info: info,
+            event: TransmuxingEvents.MEDIA_INFO,
+            info,
         } as WorkerMessagePacketTransmuxingEventInfo);
     }
 
-    function emitPlayerEventsExtraData(event: PlayerEvents, extraData: any, transfer?: Transferable[]) {
+    function emitStatisticsInfo(info: StatisticsInfo): void {
+        self.postMessage({
+            msg: 'transmuxing_event',
+            event: TransmuxingEvents.STATISTICS_INFO,
+            info,
+        } as WorkerMessagePacketTransmuxingEventInfo);
+    }
+
+    function emitPlayerEventsExtraData(event: PlayerEvents, extraData: unknown, transfer?: Transferable[]): void {
         self.postMessage({
             msg: 'player_event',
             event: event,

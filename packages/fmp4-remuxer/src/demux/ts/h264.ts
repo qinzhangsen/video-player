@@ -135,7 +135,15 @@ export class AVCDecoderConfigurationRecord {
     private data: Uint8Array;
 
     // sps, pps: require Nalu without 4 byte length-header
-    public constructor(sps: Uint8Array, pps: Uint8Array, sps_details: any) {
+    public constructor(
+        sps: Uint8Array,
+        pps: Uint8Array,
+        sps_details: {
+            chroma_format_idc: number;
+            bit_depth_luma: number;
+            bit_depth_chroma: number;
+        },
+    ) {
         let length = 6 + 2 + sps.byteLength + 1 + 2 + pps.byteLength;
         let need_extra_fields = false;
 

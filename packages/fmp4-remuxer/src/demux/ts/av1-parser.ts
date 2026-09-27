@@ -54,7 +54,7 @@ type FrameResolutions = {
     RenderHeight: number;
 }
 
-type AV1Metadata = {
+export type AV1Metadata = {
     av1c?: Uint8Array;
     codec_mimetype: string,
     level: number,

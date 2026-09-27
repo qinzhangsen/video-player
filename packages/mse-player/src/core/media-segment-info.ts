@@ -18,10 +18,14 @@
 
 // Represents an media sample (audio / video)
 export class SampleInfo {
-    [key: string]: any;
-    static [key: string]: any;
+    dts: number;
+    pts: number;
+    duration: number;
+    originalDts: number;
+    isSyncPoint: boolean;
+    fileposition: number | null;
 
-    constructor(dts, pts, duration, originalDts, isSync) {
+    constructor(dts: number, pts: number, duration: number, originalDts: number, isSync: boolean) {
         this.dts = dts;
         this.pts = pts;
         this.duration = duration;
@@ -35,8 +39,15 @@ export class SampleInfo {
 // Media Segment concept is defined in Media Source Extensions spec.
 // Particularly in ISO BMFF format, an Media Segment contains a moof box followed by a mdat box.
 export class MediaSegmentInfo {
-    [key: string]: any;
-    static [key: string]: any;
+    beginDts: number;
+    endDts: number;
+    beginPts: number;
+    endPts: number;
+    originalBeginDts: number;
+    originalEndDts: number;
+    syncPoints: SampleInfo[];
+    firstSample: SampleInfo | null;
+    lastSample: SampleInfo | null;
 
     constructor() {
         this.beginDts = 0;
@@ -50,7 +61,7 @@ export class MediaSegmentInfo {
         this.lastSample = null;   // SampleInfo
     }
 
-    appendSyncPoint(sampleInfo) {  // also called Random Access Point
+    appendSyncPoint(sampleInfo: SampleInfo): void {  // also called Random Access Point
         sampleInfo.isSyncPoint = true;
         this.syncPoints.push(sampleInfo);
     }
@@ -59,18 +70,17 @@ export class MediaSegmentInfo {
 
 // Ordered list for recording video IDR frames, sorted by originalDts
 export class IDRSampleList {
-    [key: string]: any;
-    static [key: string]: any;
+    private _list: SampleInfo[];
 
     constructor() {
         this._list = [];
     }
 
-    clear() {
+    clear(): void {
         this._list = [];
     }
 
-    appendArray(syncPoints) {
+    appendArray(syncPoints: SampleInfo[]): void {
         const list = this._list;
 
         if (syncPoints.length === 0) {
@@ -84,7 +94,7 @@ export class IDRSampleList {
         Array.prototype.push.apply(list, syncPoints);
     }
 
-    getLastSyncPointBeforeDts(dts) {
+    getLastSyncPointBeforeDts(dts: number): SampleInfo | null {
         if (this._list.length == 0) {
             return null;
         }
@@ -119,33 +129,34 @@ export class IDRSampleList {
 
 // Data structure for recording information of media segments in single track.
 export class MediaSegmentInfoList {
-    [key: string]: any;
-    static [key: string]: any;
+    private _type: string;
+    private _list: MediaSegmentInfo[];
+    private _lastAppendLocation: number;
 
-    constructor(type) {
+    constructor(type: string) {
         this._type = type;
         this._list = [];
         this._lastAppendLocation = -1;  // cached last insert location
     }
 
-    get type() {
+    get type(): string {
         return this._type;
     }
 
-    get length() {
+    get length(): number {
         return this._list.length;
     }
 
-    isEmpty() {
+    isEmpty(): boolean {
         return this._list.length === 0;
     }
 
-    clear() {
+    clear(): void {
         this._list = [];
         this._lastAppendLocation = -1;
     }
 
-    _searchNearestSegmentBefore(originalBeginDts) {
+    private _searchNearestSegmentBefore(originalBeginDts: number): number {
         const list = this._list;
         if (list.length === 0) {
             return -2;
@@ -177,11 +188,11 @@ export class MediaSegmentInfoList {
         return idx;
     }
 
-    _searchNearestSegmentAfter(originalBeginDts) {
+    private _searchNearestSegmentAfter(originalBeginDts: number): number {
         return this._searchNearestSegmentBefore(originalBeginDts) + 1;
     }
 
-    append(mediaSegmentInfo) {
+    append(mediaSegmentInfo: MediaSegmentInfo): void {
         const list = this._list;
         const msi = mediaSegmentInfo;
         const lastAppendIdx = this._lastAppendLocation;
@@ -203,7 +214,7 @@ export class MediaSegmentInfoList {
         this._list.splice(insertIdx, 0, msi);
     }
 
-    getLastSegmentBefore(originalBeginDts) {
+    getLastSegmentBefore(originalBeginDts: number): MediaSegmentInfo | null {
         const idx = this._searchNearestSegmentBefore(originalBeginDts);
         if (idx >= 0) {
             return this._list[idx];
@@ -212,7 +223,7 @@ export class MediaSegmentInfoList {
         }
     }
 
-    getLastSampleBefore(originalBeginDts) {
+    getLastSampleBefore(originalBeginDts: number): SampleInfo | null {
         const segment = this.getLastSegmentBefore(originalBeginDts);
         if (segment != null) {
             return segment.lastSample;
@@ -221,7 +232,7 @@ export class MediaSegmentInfoList {
         }
     }
 
-    getLastSyncPointBefore(originalBeginDts) {
+    getLastSyncPointBefore(originalBeginDts: number): SampleInfo | null {
         let segmentIdx = this._searchNearestSegmentBefore(originalBeginDts);
         let syncPoints = this._list[segmentIdx].syncPoints;
         while (syncPoints.length === 0 && segmentIdx > 0) {

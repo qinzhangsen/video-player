@@ -17,22 +17,27 @@
  */
 
 import Log from '../utils/logger';
+import type { PlayerConfig } from '../types';
+
+type LoadingControllerHandlers = {
+    onMediaTimeUpdate: (event: Event) => void;
+};
 
 class LoadingController {
 
     private readonly TAG: string = 'LoadingController';
 
-    private _config: any = null;
+    private _config: PlayerConfig = null;
     private _media_element: HTMLMediaElement = null;
     private _on_pause_transmuxer: () => void = null;
     private _on_resume_transmuxer: () => void = null;
 
     private _paused: boolean = false;
 
-    private e?: any = null;
+    private e?: LoadingControllerHandlers = null;
 
     public constructor(
-        config: any,
+        config: PlayerConfig,
         media_element: HTMLMediaElement,
         on_pause_transmuxer: () => void,
         on_resume_transmuxer: () => void
@@ -69,7 +74,7 @@ class LoadingController {
         }
     }
 
-    private _onMediaTimeUpdate(e: Event): void {
+    private _onMediaTimeUpdate(_event: Event): void {
         if (this._paused) {
             this._resumeTransmuxerIfNeeded();
         }

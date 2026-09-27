@@ -17,11 +17,17 @@
  */
 
 import Log from '../utils/logger';
-import MediaInfo from '../core/media-info';
-import PlayerEngine from './player-engine';
+import type MediaInfo from '../core/media-info';
+import type PlayerEngine from './player-engine';
 import PlayerEngineMainThread from './player-engine-main-thread';
 import PlayerEngineDedicatedThread from './player-engine-dedicated-thread';
 import {InvalidArgumentException} from '../utils/exception';
+import type {
+    MediaDataSource,
+    PlayerConfig,
+    PlayerEventListener,
+    StatisticsInfo,
+} from '../types';
 
 class MSEPlayer {
 
@@ -32,7 +38,7 @@ class MSEPlayer {
     private _media_element: HTMLMediaElement = null;
     private _player_engine: PlayerEngine = null;
 
-    public constructor(mediaDataSource: any, config?: any) {
+    public constructor(mediaDataSource: MediaDataSource, config?: PlayerConfig) {
         const typeLowerCase: string = mediaDataSource.type.toLowerCase();
         if (typeLowerCase !== 'mse'
                 && typeLowerCase !== 'mpegts'
@@ -63,11 +69,11 @@ class MSEPlayer {
         this._media_element = null;
     }
 
-    public on(event: string, listener: (...args: any[]) => void): void {
+    public on(event: string, listener: PlayerEventListener): void {
         this._player_engine.on(event, listener);
     }
 
-    public off(event: string, listener: (...args: any[]) => void): void {
+    public off(event: string, listener: PlayerEventListener): void {
         this._player_engine.off(event, listener);
     }
 
@@ -140,7 +146,7 @@ class MSEPlayer {
         return this._player_engine.mediaInfo;
     }
 
-    public get statisticsInfo(): any {
+    public get statisticsInfo(): StatisticsInfo | undefined {
         return this._player_engine.statisticsInfo;
     }
 

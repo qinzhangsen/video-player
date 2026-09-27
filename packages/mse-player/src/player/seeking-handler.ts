@@ -17,13 +17,18 @@
  */
 
 import Browser from '../utils/browser';
-import { IDRSampleList } from '../core/media-segment-info';
+import { IDRSampleList, type SampleInfo } from '../core/media-segment-info';
+import type { PlayerConfig } from '../types';
+
+type SeekingHandlerEvents = {
+    onMediaSeeking: (event: Event) => void;
+};
 
 class SeekingHandler {
 
     private readonly TAG: string = 'SeekingHandler';
 
-    private _config: any = null;
+    private _config: PlayerConfig = null;
     private _media_element: HTMLMediaElement = null;
     private _always_seek_keyframe: boolean = false;
     private _on_unbuffered_seek: (milliseconds: number) => void = null;
@@ -32,10 +37,10 @@ class SeekingHandler {
     private _seek_request_record_clocktime?: number = null;
     private _idr_sample_list: IDRSampleList = new IDRSampleList();
 
-    private e?: any = null;
+    private e?: SeekingHandlerEvents = null;
 
     public constructor(
-        config: any,
+        config: PlayerConfig,
         media_element: HTMLMediaElement,
         on_unbuffered_seek: (milliseconds: number) => void
     ) {
@@ -108,12 +113,12 @@ class SeekingHandler {
         this._media_element.currentTime = seconds;
     }
 
-    public appendSyncPoints(syncpoints: any[]): void {
+    public appendSyncPoints(syncpoints: SampleInfo[]): void {
         this._idr_sample_list.appendArray(syncpoints);
     }
 
     // Handle seeking request from browser's progress bar or HTMLMediaElement.currentTime setter
-    private _onMediaSeeking(e: Event): void {
+    private _onMediaSeeking(_event: Event): void {
         if (this._request_set_current_time) {
             this._request_set_current_time = false;
             return;
@@ -188,7 +193,7 @@ class SeekingHandler {
         return false;
     }
 
-    private _getNearestKeyframe(dts: number): any {
+    private _getNearestKeyframe(dts: number): SampleInfo | null {
         return this._idr_sample_list.getLastSyncPointBeforeDts(dts);
     }
 

@@ -22,7 +22,7 @@ import type PlayerEngine from './player-engine';
 import Log from '../utils/logger';
 import LoggingControl from '../utils/logging-control.js';
 import { createDefaultConfig } from '../config';
-import MediaInfo from '../core/media-info';
+import type MediaInfo from '../core/media-info';
 import MSEEvents from '../core/mse-events';
 import PlayerEvents from './player-events';
 import TransmuxingEvents from '../core/transmuxing-events';
@@ -31,7 +31,14 @@ import LoadingController from './loading-controller';
 import StartupStallJumper from './startup-stall-jumper';
 import LiveLatencyChaser from './live-latency-chaser';
 import LiveLatencySynchronizer from './live-latency-synchronizer';
-import {
+import type {
+    LoggingConfig,
+    MediaDataSource,
+    PlayerConfig,
+    PlayerEventListener,
+    StatisticsInfo,
+} from '../types';
+import type {
     WorkerCommandPacket,
     WorkerCommandPacketInit,
     WorkerCommandPacketLoggingConfig,
@@ -39,7 +46,7 @@ import {
     WorkerCommandPacketReadyStateChange,
     WorkerCommandPacketUnbufferedSeek
 } from './player-engine-worker-cmd-def.js';
-import {
+import type {
     WorkerMessagePacket,
     WorkerMessagePacketBufferedPositionChanged,
     WorkerMessagePacketLogcatCallback,
@@ -53,13 +60,34 @@ import {
     WorkerMessagePacketTransmuxingEventRecommendSeekpoint,
 } from './player-engine-worker-msg-def.js';
 
+type DedicatedThreadEventHandlers = {
+    onLoggingConfigChanged: (config: LoggingConfig) => void;
+    onMediaLoadedMetadata: (event: Event) => void;
+    onMediaTimeUpdate: (event: Event) => void;
+    onMediaReadyStateChanged: (event: Event) => void;
+};
+
+interface ManagedMediaSourceConstructor {
+    new(): MediaSource;
+    canConstructInDedicatedWorker?: boolean;
+}
+
+type GlobalWithManagedMediaSource = typeof self & {
+    ManagedMediaSource?: ManagedMediaSourceConstructor;
+};
+
+type VideoElementWithWebkitFrames = HTMLVideoElement & {
+    webkitDecodedFrameCount?: number;
+    webkitDroppedFrameCount?: number;
+};
+
 class PlayerEngineDedicatedThread implements PlayerEngine {
 
     private readonly TAG: string = 'PlayerEngineDedicatedThread';
 
     private _emitter: EventEmitter = new EventEmitter();
-    private _media_data_source: any;
-    private _config: any;
+    private _media_data_source: MediaDataSource;
+    private _config: PlayerConfig;
 
     private _media_element?: HTMLMediaElement = null;
 
@@ -75,9 +103,9 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
     private _pending_seek_time?: number = null;
 
     private _media_info?: MediaInfo = null;
-    private _statistics_info?: any = null;
+    private _statistics_info?: StatisticsInfo = null;
 
-    private e?: any = null;
+    private e?: DedicatedThreadEventHandlers = null;
 
     public static isSupported(): boolean {
         if (!self.Worker) {
@@ -88,15 +116,14 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
             (self.MediaSource['canConstructInDedicatedWorker'] === true)) {
             return true;
         }
-        if ((self as any).ManagedMediaSource &&
-            ('canConstructInDedicatedWorker' in (self as any).ManagedMediaSource) &&
-            ((self as any).ManagedMediaSource['canConstructInDedicatedWorker'] === true)) {
+        const runtimeGlobal = self as GlobalWithManagedMediaSource;
+        if (runtimeGlobal.ManagedMediaSource?.canConstructInDedicatedWorker === true) {
             return true;
         }
         return false;
     }
 
-    public constructor(mediaDataSource: any, config: any) {
+    public constructor(mediaDataSource: MediaDataSource, config?: PlayerConfig) {
         this._media_data_source = mediaDataSource;
         this._config = createDefaultConfig();
 
@@ -150,7 +177,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         this._emitter = null;
     }
 
-    public on(event: string, listener: (...args: any[]) => void): void {
+    public on(event: string, listener: PlayerEventListener): void {
         this._emitter.addListener(event, listener);
         // For media_info / statistics_info event, trigger it immediately
         if (event === PlayerEvents.MEDIA_INFO && this._media_info) {
@@ -160,7 +187,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         }
     }
 
-    public off(event: string, listener: (...args: any[]) => void): void {
+    public off(event: string, listener: PlayerEventListener): void {
         this._emitter.removeListener(event, listener);
     }
 
@@ -292,11 +319,11 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         return Object.assign({}, this._media_info);
     }
 
-    public get statisticsInfo(): any {
+    public get statisticsInfo(): StatisticsInfo {
         return Object.assign({}, this._statistics_info);
     }
 
-    public _onLoggingConfigChanged(config: any): void {
+    public _onLoggingConfigChanged(config: LoggingConfig): void {
         this._worker?.postMessage({
             cmd: 'logging_config',
             logging_config: config,
@@ -316,7 +343,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         this._loading_controller.suspendTransmuxer();
     }
 
-    private _onMediaLoadedMetadata(e: any): void {
+    private _onMediaLoadedMetadata(_event: Event): void {
         if (this._pending_seek_time != null) {
             this._seeking_handler.seek(this._pending_seek_time);
             this._pending_seek_time = null;
@@ -346,17 +373,19 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         } as WorkerCommandPacket);
     }
 
-    private _onMediaTimeUpdate(e: any): void {
+    private _onMediaTimeUpdate(event: Event): void {
+        const mediaElement = event.currentTarget as HTMLMediaElement | null;
         this._worker.postMessage({
             cmd: 'timeupdate',
-            current_time: e.target.currentTime,
+            current_time: mediaElement?.currentTime ?? this._media_element.currentTime,
         } as WorkerCommandPacketTimeUpdate);
     }
 
-    private _onMediaReadyStateChange(e: any): void {
+    private _onMediaReadyStateChange(event: Event): void {
+        const mediaElement = event.currentTarget as HTMLMediaElement | null;
         this._worker.postMessage({
             cmd: 'readystatechange',
-            ready_state: e.target.readyState,
+            ready_state: mediaElement?.readyState ?? this._media_element.readyState,
         } as WorkerCommandPacketReadyStateChange);
     }
 
@@ -375,7 +404,9 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
             case 'mse_init': {
                 const packet = message_packet as WorkerMessagePacketMSEInit;
                 // Use ManagedMediaSource only if w3c MediaSource is not available (e.g. iOS Safari)
-                const use_managed_media_source = (typeof (self as any).ManagedMediaSource === 'function') && !(typeof self.MediaSource === 'function');
+                const runtimeGlobal = self as GlobalWithManagedMediaSource;
+                const use_managed_media_source = typeof runtimeGlobal.ManagedMediaSource === 'function'
+                    && typeof self.MediaSource !== 'function';
                 if (use_managed_media_source) {
                     // When using ManagedMediaSource, MediaSource will not open unless disableRemotePlayback is set to true
                     this._media_element['disableRemotePlayback'] = true;
@@ -396,13 +427,19 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
             case 'transmuxing_event': {
                 const packet = message_packet as WorkerMessagePacketTransmuxingEvent;
                 if (packet.event == TransmuxingEvents.MEDIA_INFO) {
-                    const packet = message_packet as WorkerMessagePacketTransmuxingEventInfo;
-                    this._media_info = packet.info;
-                    this._emitter.emit(PlayerEvents.MEDIA_INFO, Object.assign({}, packet.info));
+                    const infoPacket = message_packet as WorkerMessagePacketTransmuxingEventInfo;
+                    if (infoPacket.event !== TransmuxingEvents.MEDIA_INFO) {
+                        break;
+                    }
+                    this._media_info = infoPacket.info;
+                    this._emitter.emit(PlayerEvents.MEDIA_INFO, Object.assign({}, infoPacket.info));
                 } else if (packet.event == TransmuxingEvents.STATISTICS_INFO) {
-                    const packet = message_packet as WorkerMessagePacketTransmuxingEventInfo;
-                    this._statistics_info = this._fillStatisticsInfo(packet.info);
-                    this._emitter.emit(PlayerEvents.STATISTICS_INFO, Object.assign({}, packet.info));
+                    const infoPacket = message_packet as WorkerMessagePacketTransmuxingEventInfo;
+                    if (infoPacket.event !== TransmuxingEvents.STATISTICS_INFO) {
+                        break;
+                    }
+                    this._statistics_info = this._fillStatisticsInfo(infoPacket.info);
+                    this._emitter.emit(PlayerEvents.STATISTICS_INFO, Object.assign({}, infoPacket.info));
                 } else if (packet.event == TransmuxingEvents.RECOMMEND_SEEKPOINT) {
                     const packet = message_packet as WorkerMessagePacketTransmuxingEventRecommendSeekpoint;
                     if (this._media_element && !this._config.accurateSeek) {
@@ -442,7 +479,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         }
     }
 
-    private _fillStatisticsInfo(stat_info: any): any {
+    private _fillStatisticsInfo(stat_info: StatisticsInfo): StatisticsInfo {
         stat_info.playerType = 'MSEPlayer';
 
         if (!(this._media_element instanceof HTMLVideoElement)) {
@@ -457,11 +494,14 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
             const quality = this._media_element.getVideoPlaybackQuality();
             decoded = quality.totalVideoFrames;
             dropped = quality.droppedVideoFrames;
-        } else if (this._media_element['webkitDecodedFrameCount'] != undefined) {
-            decoded = this._media_element['webkitDecodedFrameCount'];
-            dropped = this._media_element['webkitDroppedFrameCount'];
         } else {
-            has_quality_info = false;
+            const webkitVideo = this._media_element as VideoElementWithWebkitFrames;
+            if (webkitVideo.webkitDecodedFrameCount != undefined) {
+                decoded = webkitVideo.webkitDecodedFrameCount;
+                dropped = webkitVideo.webkitDroppedFrameCount ?? 0;
+            } else {
+                has_quality_info = false;
+            }
         }
 
         if (has_quality_info) {

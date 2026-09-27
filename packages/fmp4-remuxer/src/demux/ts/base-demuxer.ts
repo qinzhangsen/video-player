@@ -5,12 +5,21 @@ import { SCTE35Data } from './scte35.js';
 import { KLVData } from './klv.js';
 import { PGSData } from './pgs-data.js';
 import { SEIData } from './sei.js';
+import type {
+    DemuxAudioTrack,
+    DemuxVideoTrack,
+    TrackMetadata,
+    TrackType,
+} from '../../core/types.js';
 
 type OnErrorCallback = (type: string, info: string) => void;
 type OnMediaInfoCallback = (mediaInfo: MediaInfo) => void;
-type OnMetaDataArrivedCallback = (metadata: any) => void;
-type OnTrackMetadataCallback = (type: string, metadata: any) => void;
-type OnDataAvailableCallback = (audioTrack: any, videoTrack: any) => void;
+type OnMetaDataArrivedCallback = (metadata: Record<string, unknown>) => void;
+type OnTrackMetadataCallback = (type: TrackType, metadata: TrackMetadata) => void;
+type OnDataAvailableCallback = (
+    audioTrack: DemuxAudioTrack | null,
+    videoTrack: DemuxVideoTrack | null,
+) => void;
 type OnTimedID3MetadataCallback = (timed_id3_data: PESPrivateData) => void;
 type onPGSSubitleDataCallback = (pgs_data: PGSData) => void;
 type OnSynchronousKLVMetadataCallback = (synchronous_klv_data: KLVData) => void;

@@ -18,6 +18,12 @@
 
 import Log from '../utils/logger';
 
+type StartupStallJumperHandlers = {
+    onMediaCanPlay: (event: Event) => void;
+    onMediaStalled: (event: Event) => void;
+    onMediaProgress: (event: Event) => void;
+};
+
 class StartupStallJumper {
 
     private readonly TAG: string = 'StartupStallJumper';
@@ -26,7 +32,7 @@ class StartupStallJumper {
     private _on_direct_seek: (target: number) => void = null;
     private _canplay_received: boolean = false;
 
-    private e: any = null;
+    private e: StartupStallJumperHandlers = null;
 
     public constructor(media_element: HTMLMediaElement, on_direct_seek: (target: number) => void) {
         this._media_element = media_element;
@@ -51,17 +57,17 @@ class StartupStallJumper {
         this._on_direct_seek = null;
     }
 
-    private _onMediaCanPlay(e: Event): void {
+    private _onMediaCanPlay(_event: Event): void {
         this._canplay_received = true;
         // Remove canplay listener since it will be fired multiple times
         this._media_element.removeEventListener('canplay', this.e.onMediaCanPlay);
     }
 
-    private _onMediaStalled(e: Event): void {
+    private _onMediaStalled(_event: Event): void {
         this._detectAndFixStuckPlayback(true);
     }
 
-    private _onMediaProgress(e: Event): void {
+    private _onMediaProgress(_event: Event): void {
         this._detectAndFixStuckPlayback();
     }
 

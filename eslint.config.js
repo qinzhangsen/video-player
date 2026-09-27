@@ -29,6 +29,15 @@ export default tseslint.config(
     },
   },
   {
+    files: [
+      'src/**/*.{ts,tsx}',
+      'packages/fmp4-remuxer/src/**/*.ts',
+    ],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+    },
+  },
+  {
     files: ['packages/mse-player/src/**/*.ts'],
     rules: {
       // 保留上游运行语义；这些规则需要重排初始化或替换兼容写法。
@@ -40,6 +49,44 @@ export default tseslint.config(
       'prefer-const': 'off',
       'prefer-rest-params': 'off',
       'prefer-spread': 'off',
+      // 上游迁移区仍有大量运行时动态字段，按文件逐步移出豁免。
+      '@typescript-eslint/no-unused-vars': 'off',
+    },
+  },
+  {
+    files: [
+      'packages/mse-player/src/types.ts',
+      'packages/mse-player/src/config.ts',
+      'packages/mse-player/src/core/media-info.ts',
+      'packages/mse-player/src/core/media-segment-info.ts',
+      'packages/mse-player/src/player/player-engine.ts',
+      'packages/mse-player/src/player/player-engine-main-thread.ts',
+      'packages/mse-player/src/player/player-engine-dedicated-thread.ts',
+      'packages/mse-player/src/player/player-engine-worker-cmd-def.ts',
+      'packages/mse-player/src/player/player-engine-worker-msg-def.ts',
+      'packages/mse-player/src/player/player-engine-worker.ts',
+      'packages/mse-player/src/player/mse-player.ts',
+      'packages/mse-player/src/player/live-latency-chaser.ts',
+      'packages/mse-player/src/player/live-latency-synchronizer.ts',
+      'packages/mse-player/src/player/loading-controller.ts',
+      'packages/mse-player/src/player/seeking-handler.ts',
+      'packages/mse-player/src/player/startup-stall-jumper.ts',
+      'packages/mse-player/src/utils/logging-control.ts',
+    ],
+    rules: {
+      '@typescript-eslint/consistent-type-imports': [
+        'error',
+        { fixStyle: 'inline-type-imports', prefer: 'type-imports' },
+      ],
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+        },
+      ],
     },
   },
 );

@@ -113,7 +113,7 @@ export class SliceQueue {
     total_length: number = 0;
     expected_length: number = 0;
     file_position: number = 0;
-    random_access_indicator: 0;
+    random_access_indicator: number = 0;
 }
 
 export interface PIDToSliceQueues {

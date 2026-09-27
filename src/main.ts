@@ -1332,7 +1332,9 @@ function refreshAggregate(): void {
   mLongTaskWorst.textContent = `${worstLongTask} ms`;
   mWsCount.textContent = String(wsEstimated);
 
-  const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+  const mem = (performance as Performance & {
+    memory?: { usedJSHeapSize: number };
+  }).memory;
   if (mem) {
     mHeap.textContent = `${(mem.usedJSHeapSize / 1024 / 1024).toFixed(1)} MB`;
   } else {

@@ -29,7 +29,14 @@ import { MPEG4AudioObjectTypes, MPEG4SamplingFrequencyIndex } from './mpeg4-audi
 import { PESPrivateData, PESPrivateDataDescriptor } from './pes-private-data.js';
 import { parseSEI } from './sei.js';
 import { readSCTE35, SCTE35Data } from './scte35.js';
-import { H265AnnexBParser, H265NaluHVC1, H265NaluPayload, H265NaluType, HEVCDecoderConfigurationRecord } from './h265.js';
+import {
+    H265AnnexBParser,
+    H265NaluHVC1,
+    H265NaluPayload,
+    H265NaluType,
+    HEVCDecoderConfigurationRecord,
+} from './h265.js';
+import type { HEVCDecoderConfigurationRecordType } from './h265.js';
 import H265Parser from './h265-parser.js';
 import { SMPTE2038Data, smpte2038parse } from './smpte2038.js';
 import { MP3Data } from './mp3.js';
@@ -37,7 +44,53 @@ import { AC3Config, AC3Frame, AC3Parser, EAC3Config, EAC3Frame, EAC3Parser } fro
 import { KLVData, klv_parse } from './klv.js';
 import AV1OBUInMpegTsParser from './av1.js';
 import AV1OBUParser from './av1-parser.js';
+import type { AV1Metadata } from './av1-parser.js';
 import { PGSData } from './pgs-data.js';
+import type {
+    AudioMetadata,
+    DemuxAudioTrack,
+    DemuxVideoTrack,
+    VideoMetadata,
+} from '../../core/types.js';
+
+type TsProbeData = {
+    ts_packet_size: number;
+    sync_offset: number;
+};
+
+type TsSliceContext = {
+    pid: number;
+    stream_type?: StreamType;
+    file_position: number;
+    payload_unit_start_indicator: number;
+    continuity_conunter: number;
+    random_access_indicator?: number;
+};
+
+type VideoCodecDetails = {
+    codec_mimetype: string;
+    codec_size: { width: number; height: number };
+    present_size: { width: number; height: number };
+    profile_string: string;
+    level_string: string;
+    bit_depth: number;
+    ref_frames: number;
+    chroma_format: number;
+    chroma_format_string: string;
+    sar_ratio: { width: number; height: number };
+    frame_rate: {
+        fixed: boolean;
+        fps: number;
+        fps_num: number;
+        fps_den: number;
+    };
+    chroma_format_idc?: number;
+    bit_depth_luma?: number;
+    bit_depth_chroma?: number;
+    [key: string]: unknown;
+};
+
+type ReadyAV1Metadata = AV1Metadata & VideoCodecDetails;
 
 type AdaptationFieldInfo = {
     discontinuity_indicator?: number;
@@ -100,7 +153,7 @@ class TSDemuxer extends BaseDemuxer {
 
     private readonly TAG: string = 'TSDemuxer';
 
-    private config_: any;
+    private config_: unknown;
     private ts_packet_size_: number;
     private sync_offset_: number;
     private first_parse_: boolean = true;
@@ -124,7 +177,7 @@ class TSDemuxer extends BaseDemuxer {
         sps: H264NaluAVC1 | H265NaluHVC1 | undefined,
         pps: H264NaluAVC1 | H265NaluHVC1 | undefined,
         av1c: Uint8Array | undefined,
-        details: any
+        details: VideoCodecDetails | undefined
     } = {
         vps: undefined,
         sps: undefined,
@@ -156,10 +209,10 @@ class TSDemuxer extends BaseDemuxer {
     private audio_metadata_changed_ = false;
     private loas_previous_frame: LOASAACFrame | null = null;
 
-    private video_track_ = {type: 'video', id: 1, sequenceNumber: 0, samples: [] as any[], length: 0};
-    private audio_track_ = {type: 'audio', id: 2, sequenceNumber: 0, samples: [] as any[], length: 0};
+    private video_track_: DemuxVideoTrack = {type: 'video', id: 1, sequenceNumber: 0, samples: [], length: 0};
+    private audio_track_: DemuxAudioTrack = {type: 'audio', id: 2, sequenceNumber: 0, samples: [], length: 0};
 
-    public constructor(probe_data: any, config: any) {
+    public constructor(probe_data: TsProbeData, config: unknown) {
         super();
 
         this.ts_packet_size_ = probe_data.ts_packet_size;
@@ -388,7 +441,7 @@ class TSDemuxer extends BaseDemuxer {
         return offset;  // consumed bytes
     }
 
-    private handleSectionSlice(buffer: ArrayBuffer, offset: number, length: number, misc: any): void {
+    private handleSectionSlice(buffer: ArrayBuffer, offset: number, length: number, misc: TsSliceContext): void {
         const data = new Uint8Array(buffer, offset, length);
         let slice_queue = this.section_slice_queues_[misc.pid];
 
@@ -445,7 +498,7 @@ class TSDemuxer extends BaseDemuxer {
         }
     }
 
-    private handlePESSlice(buffer: ArrayBuffer, offset: number, length: number, misc: any): void {
+    private handlePESSlice(buffer: ArrayBuffer, offset: number, length: number, misc: TsSliceContext): void {
         const data = new Uint8Array(buffer, offset, length);
 
         const packet_start_code_prefix = (data[0] << 16) | (data[1] << 8) | (data[2]);
@@ -495,7 +548,7 @@ class TSDemuxer extends BaseDemuxer {
         }
     }
 
-    private emitSectionSlices(slice_queue: SliceQueue, misc: any): void {
+    private emitSectionSlices(slice_queue: SliceQueue, misc: TsSliceContext): void {
         const data = new Uint8Array(slice_queue.total_length);
         for (let i = 0, offset = 0; i < slice_queue.slices.length; i++) {
             const slice = slice_queue.slices[i];
@@ -514,7 +567,7 @@ class TSDemuxer extends BaseDemuxer {
         this.parseSection(section_data);
     }
 
-    private emitPESSlices(slice_queue: SliceQueue, misc: any): void {
+    private emitPESSlices(slice_queue: SliceQueue, misc: TsSliceContext): void {
         const data = new Uint8Array(slice_queue.total_length);
         for (let i = 0, offset = 0; i < slice_queue.slices.length; i++) {
             const slice = slice_queue.slices[i];
@@ -534,7 +587,7 @@ class TSDemuxer extends BaseDemuxer {
         this.parsePES(pes_data);
     }
 
-    private clearSlices(slice_queue: SliceQueue, misc: any): void {
+    private clearSlices(slice_queue: SliceQueue, _misc: TsSliceContext): void {
         slice_queue.slices = [];
         slice_queue.expected_length = -1;
         slice_queue.total_length = 0;
@@ -957,7 +1010,15 @@ class TSDemuxer extends BaseDemuxer {
         let keyframe = false;
 
         while ((payload = av1_in_ts_parser.readNextOBUPayload()) != null) {
-            const details = AV1OBUParser.parseOBUs(payload, this.video_metadata_.details);
+            const currentDetails = this.video_metadata_.details;
+            const av1Details = currentDetails && 'sequence_header' in currentDetails
+                ? currentDetails as ReadyAV1Metadata
+                : null;
+            const details = AV1OBUParser.parseOBUs(payload, av1Details) as ReadyAV1Metadata | null;
+
+            if (!details) {
+                continue;
+            }
 
             if (details && details.keyframe === true) {
                 if (!this.video_init_segment_dispatched_) {
@@ -1159,7 +1220,10 @@ class TSDemuxer extends BaseDemuxer {
         }
     }
 
-    private detectVideoMetadataChange(new_sps: H264NaluAVC1 | H265NaluHVC1, new_details: any): boolean {
+    private detectVideoMetadataChange(
+        _new_sps: H264NaluAVC1 | H265NaluHVC1 | null,
+        new_details: VideoCodecDetails,
+    ): boolean {
         if (new_details.codec_mimetype !== this.video_metadata_.details.codec_mimetype) {
             Log.v(this.TAG, `Video: Codec mimeType changed from ` +
                             `${this.video_metadata_.details.codec_mimetype} to ${new_details.codec_mimetype}`);
@@ -1199,7 +1263,7 @@ class TSDemuxer extends BaseDemuxer {
 
     private dispatchVideoInitSegment() {
         const details = this.video_metadata_.details;
-        const meta: any = {};
+        const meta = {} as VideoMetadata;
 
         meta.type = 'video';
         meta.id = this.video_track_.id;
@@ -1233,7 +1297,13 @@ class TSDemuxer extends BaseDemuxer {
             const vps_without_header = this.video_metadata_.vps.data.subarray(4);
             const sps_without_header = this.video_metadata_.sps.data.subarray(4);
             const pps_without_header = this.video_metadata_.pps.data.subarray(4);
-            const hvcc = new HEVCDecoderConfigurationRecord(vps_without_header, sps_without_header, pps_without_header, details);
+            const hevcDetails = details as VideoCodecDetails & HEVCDecoderConfigurationRecordType;
+            const hvcc = new HEVCDecoderConfigurationRecord(
+                vps_without_header,
+                sps_without_header,
+                pps_without_header,
+                hevcDetails,
+            );
             meta.hvcc = hvcc.getData();
 
             if (this.video_init_segment_dispatched_ == false) {
@@ -1242,7 +1312,15 @@ class TSDemuxer extends BaseDemuxer {
         } else {
             const sps_without_header = this.video_metadata_.sps.data.subarray(4);
             const pps_without_header = this.video_metadata_.pps.data.subarray(4);
-            const avcc = new AVCDecoderConfigurationRecord(sps_without_header, pps_without_header, details);
+            const avcc = new AVCDecoderConfigurationRecord(
+                sps_without_header,
+                pps_without_header,
+                details as VideoCodecDetails & {
+                    chroma_format_idc: number;
+                    bit_depth_luma: number;
+                    bit_depth_chroma: number;
+                },
+            );
             meta.avcc = avcc.getData();
 
             if (this.video_init_segment_dispatched_ == false) {
@@ -1893,7 +1971,7 @@ class TSDemuxer extends BaseDemuxer {
     }
 
     private dispatchAudioInitSegment(sample: AudioData) {
-        const meta: any = {};
+        const meta = {} as AudioMetadata;
         meta.type = 'audio';
         meta.id = this.audio_track_.id;
         meta.timescale = 1000;

@@ -16,9 +16,11 @@
  * limitations under the License.
  */
 
-import MSEEvents from '../core/mse-events';
-import PlayerEvents from './player-events';
-import TransmuxingEvents from '../core/transmuxing-events';
+import type MSEEvents from '../core/mse-events';
+import type PlayerEvents from './player-events';
+import type TransmuxingEvents from '../core/transmuxing-events';
+import type MediaInfo from '../core/media-info';
+import type { StatisticsInfo } from '../types';
 
 export type WorkerMessageType =
     | 'destroyed'
@@ -35,7 +37,7 @@ export type WorkerMessagePacket = {
 
 export type WorkerMessagePacketMSEInit = WorkerMessagePacket & {
     msg: 'mse_init',
-    handle: any,
+    handle: MediaProvider,
 };
 
 export type WorkerMessagePacketMSEEvent = WorkerMessagePacket & {
@@ -53,7 +55,7 @@ export type WorkerMessagePacketPlayerEventError = WorkerMessagePacketPlayerEvent
     event: PlayerEvents.ERROR,
     error_type: string,
     error_detail: string,
-    info: any,
+    info: unknown,
 };
 
 export type WorkerMessagePacketPlayerEventExtraData = WorkerMessagePacketPlayerEvent & {
@@ -74,7 +76,7 @@ export type WorkerMessagePacketPlayerEventExtraData = WorkerMessagePacketPlayerE
         | PlayerEvents.EXTERNAL_AUDIO_DATA
         | PlayerEvents.EXTERNAL_AUDIO_RESET
         | PlayerEvents.RAW_FLV_VIDEO_PTS,
-    extraData: any,
+    extraData: unknown,
 };
 
 export type WorkerMessagePacketTransmuxingEvent = WorkerMessagePacket & {
@@ -82,11 +84,21 @@ export type WorkerMessagePacketTransmuxingEvent = WorkerMessagePacket & {
     event: TransmuxingEvents,
 };
 
-export type WorkerMessagePacketTransmuxingEventInfo = WorkerMessagePacketTransmuxingEvent & {
+type WorkerMessagePacketMediaInfo = WorkerMessagePacketTransmuxingEvent & {
     msg: 'transmuxing_event',
-    event: TransmuxingEvents.MEDIA_INFO | TransmuxingEvents.STATISTICS_INFO,
-    info: any,
+    event: TransmuxingEvents.MEDIA_INFO,
+    info: MediaInfo,
 };
+
+type WorkerMessagePacketStatisticsInfo = WorkerMessagePacketTransmuxingEvent & {
+    msg: 'transmuxing_event',
+    event: TransmuxingEvents.STATISTICS_INFO,
+    info: StatisticsInfo,
+};
+
+export type WorkerMessagePacketTransmuxingEventInfo =
+    | WorkerMessagePacketMediaInfo
+    | WorkerMessagePacketStatisticsInfo;
 
 export type WorkerMessagePacketTransmuxingEventRecommendSeekpoint = WorkerMessagePacketTransmuxingEvent & {
     msg: 'transmuxing_event',

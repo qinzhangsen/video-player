@@ -19,7 +19,7 @@ type AncillaryData = {
     sdid: number;
     user_data: Uint8Array;
     description: string;
-    information: any;
+    information: Record<string, unknown>;
 }
 
 
@@ -45,7 +45,7 @@ export const smpte2038parse = (data: Uint8Array) => {
         const checksum_word = gb.readBits(10); readBits += 10;
 
         let description = 'User Defined';
-        const information: any = {};
+        const information: Record<string, unknown> = {};
         if (data_ID === 0x41) {
             if (data_SDID === 0x07) {
                 description = 'SCTE-104'

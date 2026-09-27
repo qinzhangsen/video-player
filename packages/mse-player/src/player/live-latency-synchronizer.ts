@@ -17,14 +17,20 @@
  */
 
 // Live buffer latency synchronizer by increasing HTMLMediaElement.playbackRate
+import type { PlayerConfig } from '../types';
+
+type LiveLatencySynchronizerHandlers = {
+    onMediaTimeUpdate: (event: Event) => void;
+};
+
 class LiveLatencySynchronizer {
 
-    private _config: any = null;
+    private _config: PlayerConfig = null;
     private _media_element: HTMLMediaElement = null;
 
-    private e?: any = null;
+    private e?: LiveLatencySynchronizerHandlers = null;
 
-    public constructor(config: any, media_element: HTMLMediaElement) {
+    public constructor(config: PlayerConfig, media_element: HTMLMediaElement) {
         this._config = config;
         this._media_element = media_element;
 
@@ -41,7 +47,7 @@ class LiveLatencySynchronizer {
         this._config = null;
     }
 
-    private _onMediaTimeUpdate(e: Event): void {
+    private _onMediaTimeUpdate(_event: Event): void {
         if (!this._config.isLive || !this._config.liveSync) {
             return;
         }
