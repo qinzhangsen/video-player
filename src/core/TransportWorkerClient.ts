@@ -16,9 +16,16 @@ import type { TransportStats } from '../shared/stats';
 import { TransportWorkerHub } from './TransportWorkerHub';
 import type { PipelineErrorPayload } from '../renderer/types';
 
+export interface TransportClosePayload {
+  reason: string;
+  code: number;
+  wasClean: boolean;
+  willReconnect: boolean;
+}
+
 export interface TransportWorkerHandlers {
   onOpen?: () => void;
-  onClose?: (reason: string) => void;
+  onClose?: (event: TransportClosePayload) => void;
   /** 已剥离单条 WebSocket 消息私有头的 Annex-B 字节。 */
   onRawVideoData?: (data: Uint8Array) => void;
   onVideoConfig?: (config: VideoConfig) => void;

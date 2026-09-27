@@ -15,7 +15,8 @@ import {
   type RenderTarget,
   RenderPipelineEmitter,
 } from './types';
-import { placeholderColor } from './utils/pipeline-utils';
+import { VideoElementView } from './utils/VideoElementView';
+import { VideoFrameClock } from './utils/VideoFrameClock';
 
 const MAX_PRE_READY_BYTES = 16 * 1024 * 1024;
 const DEFAULT_FRAME_RATE = 25;
@@ -30,12 +31,10 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
   private attached = false;
   private failed = false;
   private state: RenderStatus = 'idle';
-  private fitMode: 'contain' | 'stretch' = 'contain';
+  private readonly videoView = new VideoElementView();
+  private readonly videoClock = new VideoFrameClock();
   private queued: Uint8Array[] = [];
   private queuedBytes = 0;
-  private frameCallbackId: number | null = null;
-  private frameTimer: ReturnType<typeof setInterval> | null = null;
-  private lastFrameTime = -1;
   private frameCount = 0;
   private fpsWindowStart = 0;
   private stats: RenderPipelineStats = { backend: 'mse', fps: 0, dropped: 0 };
@@ -67,13 +66,13 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     }
 
     this.video = target.video;
+    this.videoView.attach(this.video);
     this.video.muted = true;
     this.video.autoplay = true;
     this.video.playsInline = true;
     this.video.controls = false;
     this.video.disablePictureInPicture = true;
     this.video.addEventListener('error', this.onVideoError);
-    this.applyObjectFit();
     this.setState('buffering');
 
     this.createMuxer();
@@ -113,6 +112,7 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
       try { this.video.load(); } catch { /* ignore teardown races */ }
     }
     this.video = null;
+    this.videoView.detach();
     this.queued = [];
     this.queuedBytes = 0;
     this.ready = false;
@@ -152,18 +152,15 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
 
   resize(size: { w: number; h: number }): void {
     if (!this.video) return;
-    this.video.style.width = `${Math.max(1, size.w)}px`;
-    this.video.style.height = `${Math.max(1, size.h)}px`;
-    this.applyObjectFit();
+    this.videoView.resize({ w: Math.max(1, size.w), h: Math.max(1, size.h) });
   }
 
   setFitMode(mode: 'contain' | 'stretch'): void {
-    this.fitMode = mode;
-    this.applyObjectFit();
+    this.videoView.setFitMode(mode);
   }
 
   renderPlaceholder(status: RenderStatus): void {
-    if (this.video) this.video.style.background = placeholderColor(status);
+    this.videoView.renderPlaceholder(status);
   }
 
   getStats(): RenderPipelineStats {
@@ -233,29 +230,13 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     const video = this.video;
     if (!video) return;
     this.fpsWindowStart = performance.now();
-    if (typeof video.requestVideoFrameCallback === 'function') {
-      const tick: VideoFrameRequestCallback = (now, metadata) => {
-        this.frameCallbackId = null;
-        this.observeFrame(metadata.mediaTime * 1000, now);
-        if (this.video) this.frameCallbackId = this.video.requestVideoFrameCallback(tick);
-      };
-      this.frameCallbackId = video.requestVideoFrameCallback(tick);
-      return;
-    }
-    this.frameTimer = setInterval(() => {
-      if (!this.video || this.video.currentTime === this.lastFrameTime) return;
-      this.lastFrameTime = this.video.currentTime;
-      this.observeFrame(this.video.currentTime * 1000, performance.now());
-    }, 50);
+    this.videoClock.start(video, ({ mediaTimeSeconds, now }) => {
+      this.observeFrame(mediaTimeSeconds * 1000, now);
+    }, { isActive: () => this.video === video && !this.disposed });
   }
 
   private stopFrameObserver(): void {
-    if (this.frameCallbackId !== null && this.video?.cancelVideoFrameCallback) {
-      this.video.cancelVideoFrameCallback(this.frameCallbackId);
-    }
-    if (this.frameTimer !== null) clearInterval(this.frameTimer);
-    this.frameCallbackId = null;
-    this.frameTimer = null;
+    this.videoClock.stop();
   }
 
   private observeFrame(pts: number, now: number): void {
@@ -268,10 +249,6 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     }
     this.setState('playing');
     this.emit('frame', { pts, duration: 0 });
-  }
-
-  private applyObjectFit(): void {
-    if (this.video) this.video.style.objectFit = this.fitMode === 'stretch' ? 'fill' : 'contain';
   }
 
   private setState(status: RenderStatus): void {

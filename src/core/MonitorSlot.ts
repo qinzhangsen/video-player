@@ -19,6 +19,7 @@ import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shar
 import { snapshotSlotStats, type SlotStats } from '../shared/stats';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
 import type { VideoFitMode } from './PlayerOptions';
+import type { StreamEndPayload } from '../shared/stream-end';
 
 type SlotStatus = SlotStats['status'];
 
@@ -57,6 +58,7 @@ interface SlotEvents {
   stats: SlotStats;
   error: PipelineErrorPayload;
   rawFlvPts: number;
+  streamEnd: StreamEndPayload;
 }
 
 /**
@@ -160,7 +162,17 @@ export class MonitorSlot {
     if (!selfManaged) {
       this.transport = new TransportWorkerClient(this.slotId, {
         onOpen: () => this.setStatus('connecting'),
-        onClose: () => {
+        onClose: (event) => {
+          if (this.started) {
+            this.emit('streamEnd', {
+              reason: 'remote-close',
+              protocol: this.source.protocol,
+              graceful: event.wasClean && event.code === 1000,
+              closeCode: event.code,
+              message: event.reason,
+              willReconnect: event.willReconnect,
+            });
+          }
           if (this.started) this.setStatus('error');
         },
         onRawVideoData: (data) => this.onRawVideoData(data),
@@ -195,6 +207,7 @@ export class MonitorSlot {
       }
     });
     this.pipeline.on('rawFlvPts', (pts) => this.emit('rawFlvPts', pts));
+    this.pipeline.on('streamEnd', (event) => this.emit('streamEnd', event));
     this.pipeline.on('state', ({ status, error }) => {
       // 权威状态机由管线维护，槽位只负责反映状态。
       this.setStatus(status, error);

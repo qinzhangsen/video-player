@@ -1,6 +1,7 @@
 // 传输层统一接口，屏蔽 WebSocket、HTTP 等来源的差异。
 import type { TransportStats } from '../shared/stats';
 import type { ErrorCode } from '../shared/error-code';
+import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 
 /**
  * 传输层使用的最小事件发射器接口。
@@ -26,7 +27,12 @@ export interface ITransportEvents {
   stats: TransportStats;
   error: TransportErrorPayload;
   open: void;
-  close: { reason: string };
+  close: {
+    reason: string;
+    code: number;
+    wasClean: boolean;
+    willReconnect: boolean;
+  };
 }
 
 export interface ITransport {
@@ -41,30 +47,8 @@ export interface ITransport {
 
 }
 
-export class TypedEmitter<TEvents> {
-  private listeners = new Map<keyof TEvents, Set<Listener<unknown>>>();
-
-  on<E extends keyof TEvents>(event: E, listener: Listener<TEvents[E]>): () => void {
-    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
-    this.listeners.get(event)!.add(listener as Listener<unknown>);
-    return () => {
-      this.listeners.get(event)?.delete(listener as Listener<unknown>);
-    };
-  }
-
-  protected emit<E extends keyof TEvents>(event: E, data: TEvents[E]): void {
-    const set = this.listeners.get(event);
-    if (!set) return;
-    for (const l of set) {
-      try {
-        (l as Listener<TEvents[E]>)(data);
-      } catch (err) {
-        console.error(`[emitter] listener for ${String(event)} threw`, err);
-      }
-    }
-  }
-
-  removeAllListeners(): void {
-    this.listeners.clear();
+export class TypedEmitter<TEvents extends object> extends TypedEventEmitter<TEvents> {
+  constructor() {
+    super('transport');
   }
 }

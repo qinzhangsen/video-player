@@ -110,7 +110,7 @@ async function init(slotId: string, opts: SourceOptions): Promise<void> {
     post({ type: 'error', slotId, code: 'TRANSPORT_ERROR', message: err.message });
   });
 
-  transport.on('close', (c) => post({ type: 'close', slotId, reason: c.reason }));
+  transport.on('close', (event) => post({ type: 'close', slotId, ...event }));
 
   try {
     await transport.connect();

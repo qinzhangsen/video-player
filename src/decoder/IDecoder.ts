@@ -2,6 +2,7 @@
 import type { VideoConfig, VideoPacket } from '../shared/media';
 import type { DecoderStats } from '../shared/stats';
 import type { PcmAudioFrame } from '../audio/types';
+import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 
 export type DecoderBackend = 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg';
 
@@ -29,28 +30,8 @@ export interface IDecoder {
   on<E extends keyof DecoderEvents>(event: E, listener: Listener<DecoderEvents[E]>): () => void;
 }
 
-export class DecoderEmitter {
-  private listeners = new Map<keyof DecoderEvents, Set<Listener<unknown>>>();
-
-  on<E extends keyof DecoderEvents>(event: E, listener: Listener<DecoderEvents[E]>): () => void {
-    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
-    this.listeners.get(event)!.add(listener as Listener<unknown>);
-    return () => this.listeners.get(event)?.delete(listener as Listener<unknown>);
-  }
-
-  protected emit<E extends keyof DecoderEvents>(event: E, data: DecoderEvents[E]): void {
-    const set = this.listeners.get(event);
-    if (!set) return;
-    for (const l of set) {
-      try {
-        (l as Listener<DecoderEvents[E]>)(data);
-      } catch (err) {
-        console.error(`[decoder] listener for ${String(event)} threw`, err);
-      }
-    }
-  }
-
-  removeAllListeners(): void {
-    this.listeners.clear();
+export class DecoderEmitter extends TypedEventEmitter<DecoderEvents> {
+  constructor() {
+    super('decoder');
   }
 }

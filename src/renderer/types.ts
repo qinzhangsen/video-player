@@ -14,7 +14,9 @@
 import type { SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import type { ErrorCode, ErrorSeverity, PipelineError } from '../shared/error-code';
+import type { StreamEndPayload } from '../shared/stream-end';
 import type { SlotStatus } from '../shared/stats';
+import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 
 export type RenderBackend =
   | 'mse'
@@ -63,6 +65,8 @@ export interface RenderPipelineEvents {
    * 当转换由结构化错误触发时会设置 `error` 字段。
    */
   state: { status: RenderStatus; error?: PipelineError };
+  /** 输入流已经结束或远端永久关闭。 */
+  streamEnd: StreamEndPayload;
   error: PipelineErrorPayload;
 }
 
@@ -124,28 +128,8 @@ export interface RenderPipeline {
   dispose(): void;
 }
 
-export class RenderPipelineEmitter {
-  private listeners = new Map<keyof RenderPipelineEvents, Set<Listener<unknown>>>();
-
-  on<E extends keyof RenderPipelineEvents>(event: E, listener: Listener<RenderPipelineEvents[E]>): () => void {
-    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
-    this.listeners.get(event)!.add(listener as Listener<unknown>);
-    return () => this.listeners.get(event)?.delete(listener as Listener<unknown>);
-  }
-
-  protected emit<E extends keyof RenderPipelineEvents>(event: E, data: RenderPipelineEvents[E]): void {
-    const set = this.listeners.get(event);
-    if (!set) return;
-    for (const l of set) {
-      try {
-        (l as Listener<RenderPipelineEvents[E]>)(data);
-      } catch (err) {
-        console.error(`[renderer] listener for ${String(event)} threw`, err);
-      }
-    }
-  }
-
-  removeAllListeners(): void {
-    this.listeners.clear();
+export class RenderPipelineEmitter extends TypedEventEmitter<RenderPipelineEvents> {
+  constructor() {
+    super('renderer');
   }
 }

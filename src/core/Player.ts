@@ -449,6 +449,7 @@ export class Player {
       this.rawFlvPtsMs = pts;
       this.emit('rawFlvPts', { rawFlvPtsMs: pts });
     });
+    this.slot.on('streamEnd', (event) => this.emit('streamEnd', event));
     // slot.on('status') 把生命周期作为 state 事件对外分发,与 jessibuca 'state' 一致。
     this.slot.on('status', (status: SlotStatus) => {
       this.handleStatus(status);

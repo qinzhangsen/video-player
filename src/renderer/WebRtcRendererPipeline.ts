@@ -36,6 +36,8 @@ import {
   DEFAULT_SIGNALING_TIMEOUT_MS,
 } from '../shared/defaults';
 import { reconnectDelayMs, reconnectExhausted } from '../shared/reconnect-policy';
+import { VideoElementView } from './utils/VideoElementView';
+import { VideoFrameClock } from './utils/VideoFrameClock';
 
 type ActivePipeline = 'webrtc' | 'mse' | null;
 
@@ -70,7 +72,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private mse: MseRendererPipeline | null = null;
   private active: ActivePipeline = null;
   private source: SourceOptions | null = null;
-  private fitMode: 'contain' | 'stretch' = 'contain';
+  private readonly videoView = new VideoElementView();
+  private readonly videoClock = new VideoFrameClock();
   private disposed = false;
   private runId = 0;
   private trackTimer: number | null = null;
@@ -84,9 +87,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private iceRestartAttempts = 0;
   private iceRestartInProgress = false;
   private firstFrameSeen = false;
-  private videoFrameCallbackId: number | null = null;
-  private videoClockTimer: number | null = null;
-  private lastVideoMediaTime = -1;
   /** 卡顿检测看门狗：超时仍未收到第一帧时标记为 `frozen`。 */
   private frozenWatchdogTimer: number | null = null;
   private removeVideoListeners: Array<() => void> = [];
@@ -119,15 +119,16 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.video.playsInline = true;
     this.video.controls = false;
     this.video.disablePictureInPicture = true;
+    this.videoView.attach(this.video);
     this.audio.attachNativeMedia(this.video);
     this.audio.setDefaultPath('native');
-    this.applyObjectFit();
     this.setState('idle');
   }
 
   detach(): void {
     this.unload();
     this.video = null;
+    this.videoView.detach();
     this.audio.detachNativeMedia();
     this.target = null;
   }
@@ -191,14 +192,11 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   feedAudioPacket(_packet: AudioPacket): void { /* 管线自行管理 */ }
 
   resize(size: { w: number; h: number }): void {
-    if (!this.video) return;
-    this.video.style.width = `${size.w}px`;
-    this.video.style.height = `${size.h}px`;
+    this.videoView.resize(size);
   }
 
   setFitMode(mode: 'contain' | 'stretch'): void {
-    this.fitMode = mode;
-    this.applyObjectFit();
+    this.videoView.setFitMode(mode);
     this.mse?.setFitMode(mode);
   }
 
@@ -207,6 +205,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       this.mse?.renderPlaceholder(status);
       return;
     }
+    this.videoView.renderPlaceholder(status);
   }
 
   getStats(): RenderPipelineStats {
@@ -278,6 +277,16 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
         this.remoteStream = stream;
         // 音频可能先到。在真正绑定视频轨道前不要启动视频看门狗。
         if (event.track.kind !== 'video') return;
+        event.track.onended = () => {
+          if (!this.isCurrentConnection(id, generation, pc) || this.active !== 'webrtc') return;
+          this.emit('streamEnd', {
+            reason: 'track-ended',
+            protocol: 'webrtc',
+            graceful: true,
+            message: 'Remote WebRTC video track ended',
+            willReconnect: false,
+          });
+        };
         this.clearTrackTimer();
         video.srcObject = stream;
         void video.play().catch(() => undefined);
@@ -353,27 +362,13 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
   private startVideoClock(id: number): void {
     const video = this.video;
-    if (!video || !this.isCurrent(id) || this.videoFrameCallbackId !== null || this.videoClockTimer !== null) return;
-    if (typeof video.requestVideoFrameCallback === 'function') {
-      const tick: VideoFrameRequestCallback = (_now, metadata) => {
-        this.videoFrameCallbackId = null;
-        if (!this.video || !this.isCurrent(id) || this.active !== 'webrtc') return;
-        if (Number.isFinite(metadata.mediaTime)) {
-          this.emit('frame', { pts: metadata.mediaTime * 1000, duration: 0 });
-        }
-        this.videoFrameCallbackId = this.video.requestVideoFrameCallback(tick);
-      };
-      this.videoFrameCallbackId = video.requestVideoFrameCallback(tick);
-      return;
-    }
-    this.videoClockTimer = window.setInterval(() => {
-      if (!this.video || !this.isCurrent(id) || this.active !== 'webrtc') return;
-      const mediaTime = this.video.currentTime;
-      if (Number.isFinite(mediaTime) && mediaTime !== this.lastVideoMediaTime) {
-        this.lastVideoMediaTime = mediaTime;
-        this.emit('frame', { pts: mediaTime * 1000, duration: 0 });
-      }
-    }, 100);
+    if (!video || !this.isCurrent(id)) return;
+    this.videoClock.start(video, ({ mediaTimeSeconds }) => {
+      this.emit('frame', { pts: mediaTimeSeconds * 1000, duration: 0 });
+    }, {
+      intervalMs: 100,
+      isActive: () => this.video === video && this.isCurrent(id) && this.active === 'webrtc',
+    });
   }
 
   private installTrackWatch(id: number): void {
@@ -518,7 +513,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     mse.on('error', (event) => this.emit('error', event));
     try {
       await mse.attach(this.target);
-      mse.setFitMode(this.fitMode);
+      mse.setFitMode(this.videoView.fitMode);
       mse.load(fallback);
     } catch (err) {
       this.emitFatal(ErrorCode.WEBRTC_FALLBACK_FAILED,
@@ -588,6 +583,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     if (!this.video) return;
     try { this.video.pause(); } catch { /* 忽略 */ }
     if (this.video.srcObject) this.video.srcObject = null;
+    for (const track of this.remoteStream?.getTracks() ?? []) track.onended = null;
     this.remoteStream = null;
   }
 
@@ -604,14 +600,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   private stopVideoClock(): void {
-    if (this.video && this.videoFrameCallbackId !== null
-      && typeof this.video.cancelVideoFrameCallback === 'function') {
-      this.video.cancelVideoFrameCallback(this.videoFrameCallbackId);
-    }
-    if (this.videoClockTimer !== null) window.clearInterval(this.videoClockTimer);
-    this.videoFrameCallbackId = null;
-    this.videoClockTimer = null;
-    this.lastVideoMediaTime = -1;
+    this.videoClock.stop();
   }
 
   private clearTrackTimer(): void {
@@ -677,10 +666,6 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private abortSignaling(): void {
     this.signalingController?.abort();
     this.signalingController = null;
-  }
-
-  private applyObjectFit(): void {
-    if (this.video) this.video.style.objectFit = this.fitMode === 'stretch' ? 'fill' : 'contain';
   }
 
   private isCurrent(id: number): boolean {

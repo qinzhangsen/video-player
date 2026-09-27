@@ -31,11 +31,8 @@ import {
 } from './types';
 import { ErrorCode, classifyError } from '../shared/error-code';
 import { slotIdJitterMs } from '../shared/jitter';
-import { placeholderColor } from './utils/pipeline-utils';
-
-interface PlaceholderConfig {
-  fill: string;
-}
+import { VideoElementView } from './utils/VideoElementView';
+import { VideoFrameClock } from './utils/VideoFrameClock';
 
 /**
  * The workspace MSE Player exposes these fields at runtime. Keep the narrow
@@ -100,14 +97,9 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
   private hybridAudioReady = false;
   private audioGeneration = 0;
   private pendingAudio: AudioPacket[] = [];
-  private videoFrameCallbackId: number | null = null;
-  private videoClockTimer: ReturnType<typeof setInterval> | null = null;
-  private lastObservedVideoTime = -1;
+  private readonly videoView = new VideoElementView();
+  private readonly videoClock = new VideoFrameClock();
   private lastVideoClockPublishedAt = -Infinity;
-
-  private fitMode: 'contain' | 'stretch' = 'contain';
-
-  private placeholder: PlaceholderConfig | null = null;
   private attached = false;
   private disposed = false;
   private state: RenderStatus = 'idle';
@@ -158,6 +150,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
     this.video.autoplay = true;
     this.video.controls = false;
     this.video.disablePictureInPicture = true;
+    this.videoView.attach(this.video);
     try { this.video.load(); } catch { /* 忽略 */ }
     this.audio.attachNativeMedia(this.video);
     this.audio.setDefaultPath('native');
@@ -183,6 +176,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
       try { v.load(); } catch { /* 忽略 */ }
     }
     this.video = null;
+    this.videoView.detach();
     this.audio.detachNativeMedia(v ?? undefined);
     this.attached = false;
   }
@@ -322,6 +316,15 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
     });
     player.on(msePlayer.Events.LOADING_COMPLETE, () => {
       // 直播流不应触发 LOADING_COMPLETE;若触发了说明服务端断流或 FLV 头标记结束。
+      this.emit('streamEnd', {
+        reason: 'eof',
+        protocol: source.protocol,
+        graceful: !this.isLive,
+        message: this.isLive
+          ? 'Live FLV stream reached EOF unexpectedly'
+          : 'FLV input reached EOF',
+        willReconnect: false,
+      });
       const code = ErrorCode.WS_FLV_EOF_UNEXPECTED;
       this.emitStructured(code,
         'FLV stream ended unexpectedly (LOADING_COMPLETE on a live stream)',
@@ -418,23 +421,15 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
   // ---------- 渲染 ----------
 
   resize(size: { w: number; h: number }): void {
-    if (!this.video) return;
-    this.video.style.width = `${size.w}px`;
-    this.video.style.height = `${size.h}px`;
-    this.applyObjectFit();
+    this.videoView.resize(size);
   }
 
   setFitMode(mode: 'contain' | 'stretch'): void {
-    this.fitMode = mode;
-    this.applyObjectFit();
+    this.videoView.setFitMode(mode);
   }
 
   renderPlaceholder(status: RenderStatus): void {
-    if (!this.video) return;
-    const fill = placeholderColor(status);
-    if (this.placeholder?.fill === fill) return;
-    this.placeholder = { fill };
-    this.video.style.background = fill;
+    this.videoView.renderPlaceholder(status);
   }
 
   getStats(): RenderPipelineStats {
@@ -442,11 +437,6 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
   }
 
   // ---------- 内部实现 ----------
-
-  private applyObjectFit(): void {
-    if (!this.video) return;
-    this.video.style.objectFit = this.fitMode === 'stretch' ? 'fill' : 'contain';
-  }
 
   private applyStats(s: unknown): void {
     const stats = s as {
@@ -629,39 +619,21 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
 
   private startVideoClock(): void {
     const video = this.video;
-    if (!video || this.videoFrameCallbackId !== null || this.videoClockTimer !== null) return;
-    if (typeof video.requestVideoFrameCallback === 'function') {
-      const tick: VideoFrameRequestCallback = (now, metadata) => {
-        this.videoFrameCallbackId = null;
-        if (!this.video) return;
-        if (Number.isFinite(metadata.mediaTime)) {
-          this.emit('frame', { pts: metadata.mediaTime * 1000, duration: 0 });
-        }
-        if (this.hybridAudio) {
-          // expectedDisplayTime 与 now 同属 performance 时间轴；换算成 AudioContext 偏移后，
-          // 音频锚点对应画面实际显示时刻，而不是主线程回调恰好执行的时刻。
-          const displayOffset = clamp(
-            (metadata.expectedDisplayTime - now) / 1000,
-            -0.1,
-            0.1,
-          );
-          this.publishVideoClock(metadata.mediaTime, displayOffset, now);
-        }
-        this.videoFrameCallbackId = this.video.requestVideoFrameCallback(tick);
-      };
-      this.videoFrameCallbackId = video.requestVideoFrameCallback(tick);
-      return;
-    }
-    // 老浏览器没有 requestVideoFrameCallback 时以较低精度轮询 currentTime。
-    this.videoClockTimer = setInterval(() => {
-      if (!this.video) return;
-      const mediaTime = this.video.currentTime;
-      if (Number.isFinite(mediaTime) && mediaTime !== this.lastObservedVideoTime) {
-        this.lastObservedVideoTime = mediaTime;
-        this.emit('frame', { pts: mediaTime * 1000, duration: 0 });
-      }
-      if (this.hybridAudio) this.publishVideoClock(mediaTime, 0, performance.now());
-    }, 50);
+    if (!video) return;
+    this.videoClock.start(video, ({ mediaTimeSeconds, now, expectedDisplayTime }) => {
+      this.emit('frame', { pts: mediaTimeSeconds * 1000, duration: 0 });
+      if (!this.hybridAudio) return;
+
+      // expectedDisplayTime 与 now 同属 performance 时间轴；换算成 AudioContext 偏移后，
+      // 音频锚点对应画面实际显示时刻，而不是主线程回调恰好执行的时刻。
+      const displayOffset = expectedDisplayTime === undefined
+        ? 0
+        : clamp((expectedDisplayTime - now) / 1000, -0.1, 0.1);
+      this.publishVideoClock(mediaTimeSeconds, displayOffset, now);
+    }, {
+      intervalMs: 50,
+      isActive: () => this.video === video && !this.disposed,
+    });
   }
 
   private publishVideoClock(
@@ -686,17 +658,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
    * 与 stopHybridAudio() 的区别：不终止 audio decoder、不清 hybridAudio 状态。
    */
   private stopVideoClock(): void {
-    if (this.videoFrameCallbackId !== null && this.video
-      && typeof this.video.cancelVideoFrameCallback === 'function') {
-      this.video.cancelVideoFrameCallback(this.videoFrameCallbackId);
-    }
-    this.videoFrameCallbackId = null;
-    this.lastObservedVideoTime = -1;
-
-    if (this.videoClockTimer !== null) {
-      clearInterval(this.videoClockTimer);
-      this.videoClockTimer = null;
-    }
+    this.videoClock.stop();
   }
 
   private stopHybridAudio(): void {

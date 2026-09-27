@@ -26,11 +26,7 @@ import type MediaInfo from '../core/media-info';
 import MSEEvents from '../core/mse-events';
 import PlayerEvents from './player-events';
 import TransmuxingEvents from '../core/transmuxing-events';
-import SeekingHandler from './seeking-handler';
-import LoadingController from './loading-controller';
-import StartupStallJumper from './startup-stall-jumper';
-import LiveLatencyChaser from './live-latency-chaser';
-import LiveLatencySynchronizer from './live-latency-synchronizer';
+import MediaElementRuntime from './media-element-runtime';
 import type {
     LoggingConfig,
     MediaDataSource,
@@ -62,7 +58,6 @@ import type {
 
 type DedicatedThreadEventHandlers = {
     onLoggingConfigChanged: (config: LoggingConfig) => void;
-    onMediaLoadedMetadata: (event: Event) => void;
     onMediaTimeUpdate: (event: Event) => void;
     onMediaReadyStateChanged: (event: Event) => void;
 };
@@ -76,11 +71,6 @@ type GlobalWithManagedMediaSource = typeof self & {
     ManagedMediaSource?: ManagedMediaSourceConstructor;
 };
 
-type VideoElementWithWebkitFrames = HTMLVideoElement & {
-    webkitDecodedFrameCount?: number;
-    webkitDroppedFrameCount?: number;
-};
-
 class PlayerEngineDedicatedThread implements PlayerEngine {
 
     private readonly TAG: string = 'PlayerEngineDedicatedThread';
@@ -89,18 +79,9 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
     private _media_data_source: MediaDataSource;
     private _config: PlayerConfig;
 
-    private _media_element?: HTMLMediaElement = null;
-
     private _worker: Worker;
     private _worker_destroying: boolean = false;
-
-    private _seeking_handler?: SeekingHandler = null;
-    private _loading_controller?: LoadingController = null;
-    private _startup_stall_jumper?: StartupStallJumper = null;
-    private _live_latency_chaser?: LiveLatencyChaser = null;
-    private _live_latency_synchronizer?: LiveLatencySynchronizer = null;
-
-    private _pending_seek_time?: number = null;
+    private _media_runtime: MediaElementRuntime;
 
     private _media_info?: MediaInfo = null;
     private _statistics_info?: StatisticsInfo = null;
@@ -137,10 +118,24 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
 
         this.e = {
             onLoggingConfigChanged: this._onLoggingConfigChanged.bind(this),
-            onMediaLoadedMetadata: this._onMediaLoadedMetadata.bind(this),
             onMediaTimeUpdate: this._onMediaTimeUpdate.bind(this),
             onMediaReadyStateChanged: this._onMediaReadyStateChange.bind(this),
         };
+
+        this._media_runtime = new MediaElementRuntime(this._config, {
+            seekUnbuffered: (milliseconds) => {
+                this._worker.postMessage({
+                    cmd: 'unbuffered_seek',
+                    milliseconds,
+                } as WorkerCommandPacketUnbufferedSeek);
+            },
+            pauseTransmuxer: () => {
+                this._worker.postMessage({ cmd: 'pause_transmuxer' } as WorkerCommandPacket);
+            },
+            resumeTransmuxer: () => {
+                this._worker.postMessage({ cmd: 'resume_transmuxer' } as WorkerCommandPacket);
+            },
+        });
 
         LoggingControl.registerListener(this.e.onLoggingConfigChanged);
 
@@ -192,17 +187,10 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
     }
 
     public attachMediaElement(mediaElement: HTMLMediaElement): void {
-        this._media_element = mediaElement;
-
-        // Remove src / srcObject of HTMLMediaElement for cleanup
-        this._media_element.src = '';
-        this._media_element.removeAttribute('src');
-        this._media_element.srcObject = null;
-        this._media_element.load();
-
-        this._media_element.addEventListener('loadedmetadata', this.e.onMediaLoadedMetadata);
-        this._media_element.addEventListener('timeupdate', this.e.onMediaTimeUpdate);
-        this._media_element.addEventListener('readystatechange', this.e.onMediaReadyStateChanged);
+        this._media_runtime.attach(mediaElement, {
+            timeupdate: this.e.onMediaTimeUpdate,
+            readystatechange: this.e.onMediaReadyStateChanged,
+        });
 
         this._worker.postMessage({
             cmd: 'initialize_mse',
@@ -216,19 +204,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
             cmd: 'shutdown_mse',
         });
 
-        if (this._media_element) {
-            // Remove all appended event listeners
-            this._media_element.removeEventListener('loadedmetadata', this.e.onMediaLoadedMetadata);
-            this._media_element.removeEventListener('timeupdate', this.e.onMediaTimeUpdate);
-            this._media_element.removeEventListener('readystatechange', this.e.onMediaReadyStateChanged);
-
-            // Detach media source from media element
-            this._media_element.src = '';
-            this._media_element.removeAttribute('src');
-            this._media_element.srcObject = null;
-            this._media_element.load();
-            this._media_element = null;
-        }
+        this._media_runtime.detach();
     }
 
     public load(): void {
@@ -236,83 +212,26 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
             cmd: 'load',
         });
 
-        this._seeking_handler = new SeekingHandler(
-            this._config,
-            this._media_element,
-            this._onRequiredUnbufferedSeek.bind(this)
-        );
-
-        this._loading_controller = new LoadingController(
-            this._config,
-            this._media_element,
-            this._onRequestPauseTransmuxer.bind(this),
-            this._onRequestResumeTransmuxer.bind(this)
-        );
-
-        this._startup_stall_jumper = new StartupStallJumper(
-            this._media_element,
-            this._onRequestDirectSeek.bind(this)
-        );
-
-        if (this._config.isLive && this._config.liveBufferLatencyChasing) {
-            this._live_latency_chaser = new LiveLatencyChaser(
-                this._config,
-                this._media_element,
-                this._onRequestDirectSeek.bind(this)
-            );
-        }
-
-        if (this._config.isLive && this._config.liveSync) {
-            this._live_latency_synchronizer = new LiveLatencySynchronizer(
-                this._config,
-                this._media_element
-            );
-        }
-
-        // Reset currentTime to 0
-        if (this._media_element.readyState > 0) {
-            // IE11 may throw InvalidStateError if readyState === 0
-            this._seeking_handler.directSeek(0);
-        }
+        this._media_runtime.startControllers();
     }
 
     public unload(): void {
-        this._media_element?.pause();
-
         this._worker.postMessage({
             cmd: 'unload',
         } as WorkerCommandPacket);
-
-        this._live_latency_synchronizer?.destroy();
-        this._live_latency_synchronizer = null;
-
-        this._live_latency_chaser?.destroy();
-        this._live_latency_chaser = null;
-
-        this._startup_stall_jumper?.destroy();
-        this._startup_stall_jumper = null;
-
-        this._loading_controller?.destroy();
-        this._loading_controller = null;
-
-        this._seeking_handler?.destroy();
-        this._seeking_handler = null;
+        this._media_runtime.stopControllers();
     }
 
     public play(): Promise<void> {
-        return this._media_element.play();
+        return this._media_runtime.play();
     }
 
     public pause(): void {
-        this._media_element.pause();
+        this._media_runtime.pause();
     }
 
     public seek(seconds: number): void {
-        if (this._media_element && this._seeking_handler) {
-            this._seeking_handler.seek(seconds);
-        } else {
-            this._pending_seek_time = seconds;
-        }
+        this._media_runtime.seek(seconds);
     }
 
     public get mediaInfo(): MediaInfo {
@@ -331,53 +250,19 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
     }
 
     private _onMSEUpdateEnd(): void {
-        if (this._config.isLive && this._config.liveBufferLatencyChasing && this._live_latency_chaser) {
-            this._live_latency_chaser.notifyBufferedRangeUpdate();
-        }
-
-        this._loading_controller.notifyBufferedPositionChanged();
+        this._media_runtime.notifyMSEUpdateEnd();
     }
 
     private _onMSEBufferFull(): void {
         Log.v(this.TAG, 'MSE SourceBuffer is full, suspend transmuxing task');
-        this._loading_controller.suspendTransmuxer();
-    }
-
-    private _onMediaLoadedMetadata(_event: Event): void {
-        if (this._pending_seek_time != null) {
-            this._seeking_handler.seek(this._pending_seek_time);
-            this._pending_seek_time = null;
-        }
-    }
-
-    private _onRequestDirectSeek(target: number): void {
-        this._seeking_handler.directSeek(target);
-    }
-
-    private _onRequiredUnbufferedSeek(milliseconds: number): void {
-        this._worker.postMessage({
-            cmd: 'unbuffered_seek',
-            milliseconds: milliseconds
-        } as WorkerCommandPacketUnbufferedSeek);
-    }
-
-    private _onRequestPauseTransmuxer(): void {
-        this._worker.postMessage({
-            cmd: 'pause_transmuxer'
-        } as WorkerCommandPacket);
-    }
-
-    private _onRequestResumeTransmuxer(): void {
-        this._worker.postMessage({
-            cmd: 'resume_transmuxer'
-        } as WorkerCommandPacket);
+        this._media_runtime.suspendTransmuxer();
     }
 
     private _onMediaTimeUpdate(event: Event): void {
         const mediaElement = event.currentTarget as HTMLMediaElement | null;
         this._worker.postMessage({
             cmd: 'timeupdate',
-            current_time: mediaElement?.currentTime ?? this._media_element.currentTime,
+            current_time: mediaElement?.currentTime ?? this._media_runtime.mediaElement.currentTime,
         } as WorkerCommandPacketTimeUpdate);
     }
 
@@ -385,7 +270,7 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
         const mediaElement = event.currentTarget as HTMLMediaElement | null;
         this._worker.postMessage({
             cmd: 'readystatechange',
-            ready_state: mediaElement?.readyState ?? this._media_element.readyState,
+            ready_state: mediaElement?.readyState ?? this._media_runtime.mediaElement.readyState,
         } as WorkerCommandPacketReadyStateChange);
     }
 
@@ -409,10 +294,10 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
                     && typeof self.MediaSource !== 'function';
                 if (use_managed_media_source) {
                     // When using ManagedMediaSource, MediaSource will not open unless disableRemotePlayback is set to true
-                    this._media_element['disableRemotePlayback'] = true;
+                    this._media_runtime.mediaElement['disableRemotePlayback'] = true;
                 }
                 // Attach to HTMLMediaElement by using MediaSource Handle
-                this._media_element.srcObject = packet.handle;
+                this._media_runtime.mediaElement.srcObject = packet.handle;
                 break;
             }
             case 'mse_event': {
@@ -438,12 +323,12 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
                     if (infoPacket.event !== TransmuxingEvents.STATISTICS_INFO) {
                         break;
                     }
-                    this._statistics_info = this._fillStatisticsInfo(infoPacket.info);
+                    this._statistics_info = this._media_runtime.fillStatisticsInfo(infoPacket.info);
                     this._emitter.emit(PlayerEvents.STATISTICS_INFO, Object.assign({}, infoPacket.info));
                 } else if (packet.event == TransmuxingEvents.RECOMMEND_SEEKPOINT) {
                     const packet = message_packet as WorkerMessagePacketTransmuxingEventRecommendSeekpoint;
-                    if (this._media_element && !this._config.accurateSeek) {
-                        this._seeking_handler.directSeek(packet.milliseconds / 1000);
+                    if (this._media_runtime.attached && !this._config.accurateSeek) {
+                        this._media_runtime.directSeek(packet.milliseconds / 1000);
                     }
                 }
                 break;
@@ -453,14 +338,16 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
                 if (packet.event == PlayerEvents.ERROR) {
                     const packet = message_packet as WorkerMessagePacketPlayerEventError;
                     this._emitter.emit(PlayerEvents.ERROR, packet.error_type, packet.error_detail, packet.info);
+                } else if (packet.event == PlayerEvents.LOADING_COMPLETE
+                    || packet.event == PlayerEvents.RECOVERED_EARLY_EOF) {
+                    // 无 extraData 的生命周期事件也必须从 Dedicated Worker 转发到播放器。
+                    this._emitter.emit(packet.event);
                 } else if ('extraData' in packet) {
                     const packet = message_packet as WorkerMessagePacketPlayerEventExtraData;
                     if (packet.event == PlayerEvents.EXTERNAL_AUDIO_CONFIG) {
                         // Keep external G.711 FIFO playback continuous; direct MSE seeks
                         // would otherwise force the Web Audio path to discard PCM.
-                        this._config.liveBufferLatencyChasing = false;
-                        this._live_latency_chaser?.destroy();
-                        this._live_latency_chaser = null;
+                        this._media_runtime.disableLatencyChasing();
                     }
                     this._emitter.emit(packet.event, packet.extraData);
                 }
@@ -473,43 +360,10 @@ class PlayerEngineDedicatedThread implements PlayerEngine {
             }
             case 'buffered_position_changed': {
                 const packet = message_packet as WorkerMessagePacketBufferedPositionChanged;
-                this._loading_controller.notifyBufferedPositionChanged(packet.buffered_position_milliseconds / 1000);
+                this._media_runtime.notifyBufferedPositionChanged(packet.buffered_position_milliseconds / 1000);
                 break;
             }
         }
-    }
-
-    private _fillStatisticsInfo(stat_info: StatisticsInfo): StatisticsInfo {
-        stat_info.playerType = 'MSEPlayer';
-
-        if (!(this._media_element instanceof HTMLVideoElement)) {
-            return stat_info;
-        }
-
-        let has_quality_info = true;
-        let decoded = 0;
-        let dropped = 0;
-
-        if (this._media_element.getVideoPlaybackQuality) {
-            const quality = this._media_element.getVideoPlaybackQuality();
-            decoded = quality.totalVideoFrames;
-            dropped = quality.droppedVideoFrames;
-        } else {
-            const webkitVideo = this._media_element as VideoElementWithWebkitFrames;
-            if (webkitVideo.webkitDecodedFrameCount != undefined) {
-                decoded = webkitVideo.webkitDecodedFrameCount;
-                dropped = webkitVideo.webkitDroppedFrameCount ?? 0;
-            } else {
-                has_quality_info = false;
-            }
-        }
-
-        if (has_quality_info) {
-            stat_info.decodedFrames = decoded;
-            stat_info.droppedFrames = dropped;
-        }
-
-        return stat_info;
     }
 
 }

@@ -29,7 +29,14 @@ export type TransportWorkerOutbound =
   | { type: 'mediaBatch'; slotId: string; batchId: number; events: TransportMediaEvent[] }
   | { type: 'stats'; slotId: string; stats: TransportStats }
   | { type: 'error'; slotId: string; code: string; message: string }
-  | { type: 'close'; slotId: string; reason: string };
+  | {
+    type: 'close';
+    slotId: string;
+    reason: string;
+    code: number;
+    wasClean: boolean;
+    willReconnect: boolean;
+  };
 
 // ---------- 解码 Worker（decoder.worker.ts） ----------
 export type DecoderWorkerInbound =

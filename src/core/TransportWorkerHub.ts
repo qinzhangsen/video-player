@@ -4,18 +4,28 @@ import type { TransportWorkerInbound, TransportWorkerOutbound } from '../shared/
 import type { SourceOptions } from '../shared/protocol';
 import type { TransportWorkerHandlers } from './TransportWorkerClient';
 import { ErrorCode, classifyError, isErrorCode } from '../shared/error-code';
+import { RestartableWorkerHost } from './RestartableWorkerHost';
 
 const MAX_SLOTS = 64;
-const MAX_WORKER_RESTARTS = 3;
 
 export class TransportWorkerHub {
   private static shared: TransportWorkerHub | null = null;
-  private worker: Worker | null = null;
-  private workerGeneration = 0;
-  private restartAttempts = 0;
-  private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private handlers = new Map<string, TransportWorkerHandlers>();
   private activeSources = new Map<string, SourceOptions>();
+  private readonly workerHost = new RestartableWorkerHost<TransportWorkerInbound, TransportWorkerOutbound>({
+    createWorker: () => new TransportWorker(),
+    hasConsumers: () => this.handlers.size > 0,
+    replayState: (worker) => {
+      for (const [slotId, opts] of this.activeSources) {
+        worker.postMessage({ type: 'init', slotId, opts } satisfies TransportWorkerInbound);
+      }
+    },
+    onMessage: (message) => this.dispatch(message),
+    onFailure: (message) => this.notifyWorkerFailure(message),
+    isHealthyMessage: (message) => message.type === 'open',
+    workerErrorMessage: 'transport worker error',
+    messageErrorMessage: 'transport worker message could not be deserialized',
+  });
 
   static instance(): TransportWorkerHub {
     if (!TransportWorkerHub.shared) TransportWorkerHub.shared = new TransportWorkerHub();
@@ -26,60 +36,22 @@ export class TransportWorkerHub {
     if (this.handlers.has(slotId)) throw new Error(`TransportWorkerHub: duplicate slotId '${slotId}'`);
     if (this.handlers.size >= MAX_SLOTS) throw new Error(`TransportWorkerHub: exceeding ${MAX_SLOTS} slots`);
     this.handlers.set(slotId, handlers);
-    this.ensureWorker();
+    this.workerHost.ensureWorker();
   }
 
   unregister(slotId: string): void {
     this.handlers.delete(slotId);
     this.activeSources.delete(slotId);
-    if (this.handlers.size === 0) this.releaseWorker();
+    if (this.handlers.size === 0) this.workerHost.release();
   }
 
   send(msg: TransportWorkerInbound, transfer?: Transferable[]): void {
     if (msg.type === 'init') this.activeSources.set(msg.slotId, msg.opts);
     else if (msg.type === 'close') this.activeSources.delete(msg.slotId);
-    const worker = this.ensureWorker();
-    if (!worker) return;
-    try {
-      worker.postMessage(msg, transfer ?? []);
-    } catch (error) {
-      this.handleWorkerFailure(worker, error instanceof Error ? error.message : String(error));
-    }
+    this.workerHost.post(msg, transfer);
   }
 
-  private ensureWorker(): Worker | null {
-    if (this.worker) return this.worker;
-    if (this.restartTimer !== null || this.handlers.size === 0 || this.restartAttempts >= MAX_WORKER_RESTARTS) return null;
-    return this.createWorker();
-  }
-
-  private createWorker(): Worker {
-    const worker = new TransportWorker();
-    const generation = ++this.workerGeneration;
-    this.worker = worker;
-    worker.onmessage = (event: MessageEvent<TransportWorkerOutbound>) => {
-      if (generation !== this.workerGeneration || this.worker !== worker) return;
-      if (event.data.type === 'open') this.restartAttempts = 0;
-      this.dispatch(event.data);
-    };
-    worker.onerror = (event) => {
-      event.preventDefault();
-      this.handleWorkerFailure(worker, event.message || 'transport worker error');
-    };
-    worker.onmessageerror = () => {
-      this.handleWorkerFailure(worker, 'transport worker message could not be deserialized');
-    };
-    for (const [slotId, opts] of this.activeSources) {
-      worker.postMessage({ type: 'init', slotId, opts } satisfies TransportWorkerInbound);
-    }
-    return worker;
-  }
-
-  private handleWorkerFailure(worker: Worker, message: string): void {
-    if (this.worker !== worker) return;
-    worker.terminate();
-    this.worker = null;
-    this.workerGeneration += 1;
+  private notifyWorkerFailure(message: string): void {
     const error = {
       code: ErrorCode.WORKER_CRASHED,
       severity: classifyError(ErrorCode.WORKER_CRASHED),
@@ -87,21 +59,6 @@ export class TransportWorkerHub {
       message: `Transport worker crashed: ${message}`,
     } as const;
     for (const handler of this.handlers.values()) handler.onError?.(error);
-    if (this.handlers.size === 0 || this.restartAttempts >= MAX_WORKER_RESTARTS) return;
-    this.restartAttempts += 1;
-    this.restartTimer = setTimeout(() => {
-      this.restartTimer = null;
-      if (this.handlers.size > 0) this.createWorker();
-    }, Math.min(250 * 2 ** (this.restartAttempts - 1), 2_000));
-  }
-
-  private releaseWorker(): void {
-    if (this.restartTimer !== null) clearTimeout(this.restartTimer);
-    this.restartTimer = null;
-    this.worker?.terminate();
-    this.worker = null;
-    this.workerGeneration += 1;
-    this.restartAttempts = 0;
   }
 
   private dispatch(msg: TransportWorkerOutbound): void {
@@ -109,7 +66,12 @@ export class TransportWorkerHub {
     if (!handlers) return;
     switch (msg.type) {
       case 'open': handlers.onOpen?.(); break;
-      case 'close': handlers.onClose?.(msg.reason); break;
+      case 'close': handlers.onClose?.({
+        reason: msg.reason,
+        code: msg.code,
+        wasClean: msg.wasClean,
+        willReconnect: msg.willReconnect,
+      }); break;
       case 'mediaBatch':
         try {
           for (const event of msg.events) {

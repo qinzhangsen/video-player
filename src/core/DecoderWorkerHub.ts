@@ -3,9 +3,9 @@ import DecoderWorker from '../workers/decoder.worker?worker&inline';
 import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/messages';
 import type { DecoderBackend } from '../decoder/IDecoder';
 import type { DecoderWorkerHandlers } from './DecoderWorkerClient';
+import { RestartableWorkerHost } from './RestartableWorkerHost';
 
 const MAX_SLOTS = 36;
-const MAX_WORKER_RESTARTS = 3;
 
 interface DecoderSlotState {
   video?: Extract<DecoderWorkerInbound, { type: 'configure' }>;
@@ -15,12 +15,27 @@ interface DecoderSlotState {
 
 export class DecoderWorkerHub {
   private static shared: DecoderWorkerHub | null = null;
-  private worker: Worker | null = null;
-  private workerGeneration = 0;
-  private restartAttempts = 0;
-  private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private handlers = new Map<string, DecoderWorkerHandlers>();
   private slots = new Map<string, DecoderSlotState>();
+  private readonly workerHost = new RestartableWorkerHost<DecoderWorkerInbound, DecoderWorkerOutbound>({
+    createWorker: () => new DecoderWorker(),
+    hasConsumers: () => this.handlers.size > 0,
+    replayState: (worker) => {
+      for (const state of this.slots.values()) {
+        if (state.video) worker.postMessage(state.video);
+        if (state.audio) worker.postMessage(state.audio);
+        state.awaitingKeyframe = Boolean(state.video);
+      }
+    },
+    onMessage: (message) => this.dispatch(message),
+    onStaleMessage: (message) => {
+      if (message.type === 'frame') message.frame.close();
+    },
+    onFailure: (message) => this.notifyWorkerFailure(message),
+    isHealthyMessage: (message) => message.type === 'configured',
+    workerErrorMessage: 'decoder worker error',
+    messageErrorMessage: 'decoder worker message could not be deserialized',
+  });
 
   static instance(): DecoderWorkerHub {
     if (!DecoderWorkerHub.shared) DecoderWorkerHub.shared = new DecoderWorkerHub();
@@ -32,13 +47,13 @@ export class DecoderWorkerHub {
     if (this.handlers.size >= MAX_SLOTS) throw new Error(`DecoderWorkerHub: exceeding ${MAX_SLOTS} slots`);
     this.handlers.set(slotId, handlers);
     this.slots.set(slotId, { awaitingKeyframe: false });
-    this.ensureWorker();
+    this.workerHost.ensureWorker();
   }
 
   unregister(slotId: string): void {
     this.handlers.delete(slotId);
     this.slots.delete(slotId);
-    if (this.handlers.size === 0) this.releaseWorker();
+    if (this.handlers.size === 0) this.workerHost.release();
   }
 
   send(msg: DecoderWorkerInbound, transfer?: Transferable[]): void {
@@ -58,71 +73,13 @@ export class DecoderWorkerHub {
       }
     }
 
-    const worker = this.ensureWorker();
-    if (!worker) return;
-    try {
-      worker.postMessage(msg, transfer ?? []);
-    } catch (error) {
-      this.handleWorkerFailure(worker, error instanceof Error ? error.message : String(error));
-    }
+    this.workerHost.post(msg, transfer);
   }
 
-  private ensureWorker(): Worker | null {
-    if (this.worker) return this.worker;
-    if (this.restartTimer !== null || this.handlers.size === 0 || this.restartAttempts >= MAX_WORKER_RESTARTS) return null;
-    return this.createWorker();
-  }
-
-  private createWorker(): Worker {
-    const worker = new DecoderWorker();
-    const generation = ++this.workerGeneration;
-    this.worker = worker;
-    worker.onmessage = (event: MessageEvent<DecoderWorkerOutbound>) => {
-      if (generation !== this.workerGeneration || this.worker !== worker) {
-        if (event.data.type === 'frame') event.data.frame.close();
-        return;
-      }
-      if (event.data.type === 'configured') this.restartAttempts = 0;
-      this.dispatch(event.data);
-    };
-    worker.onerror = (event) => {
-      event.preventDefault();
-      this.handleWorkerFailure(worker, event.message || 'decoder worker error');
-    };
-    worker.onmessageerror = () => {
-      this.handleWorkerFailure(worker, 'decoder worker message could not be deserialized');
-    };
-    for (const state of this.slots.values()) {
-      if (state.video) worker.postMessage(state.video);
-      if (state.audio) worker.postMessage(state.audio);
-      state.awaitingKeyframe = Boolean(state.video);
-    }
-    return worker;
-  }
-
-  private handleWorkerFailure(worker: Worker, message: string): void {
-    if (this.worker !== worker) return;
-    worker.terminate();
-    this.worker = null;
-    this.workerGeneration += 1;
+  private notifyWorkerFailure(message: string): void {
     for (const state of this.slots.values()) state.awaitingKeyframe = Boolean(state.video);
     const error = { code: 'WORKER', fatal: true, message: `Decoder worker crashed: ${message}` };
     for (const handler of this.handlers.values()) handler.onError?.(error);
-    if (this.handlers.size === 0 || this.restartAttempts >= MAX_WORKER_RESTARTS) return;
-    this.restartAttempts += 1;
-    this.restartTimer = setTimeout(() => {
-      this.restartTimer = null;
-      if (this.handlers.size > 0) this.createWorker();
-    }, Math.min(250 * 2 ** (this.restartAttempts - 1), 2_000));
-  }
-
-  private releaseWorker(): void {
-    if (this.restartTimer !== null) clearTimeout(this.restartTimer);
-    this.restartTimer = null;
-    this.worker?.terminate();
-    this.worker = null;
-    this.workerGeneration += 1;
-    this.restartAttempts = 0;
   }
 
   private dispatch(msg: DecoderWorkerOutbound): void {

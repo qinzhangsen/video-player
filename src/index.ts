@@ -34,6 +34,7 @@ export type { DecoderMode } from './decoder/IDecoder';
 
 // ---------- 传输 / 数据源 ----------
 export type { SourceOptions, DecoderAssetOptions, SourceProtocol } from './shared/protocol';
+export type { StreamEndPayload, StreamEndReason } from './shared/stream-end';
 export type { PlaybackTimeInput, PlaybackTimeSnapshot, PlaybackClockOptions } from './shared/playback-time';
 export type { AudioMode, AudioPath } from './audio/types';
 

@@ -99,7 +99,15 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
       ws.onclose = (e) => {
         const reason = e.reason || `code=${e.code}`;
         if (this.ws !== ws) return;
-        this.emit('close', { reason });
+        const willReconnect = !this.closedByUser
+          && this.opts.autoReconnect
+          && !reconnectExhausted(this.reconnectAttempts, this.opts.maxReconnectAttempts);
+        this.emit('close', {
+          reason,
+          code: e.code,
+          wasClean: e.wasClean,
+          willReconnect,
+        });
         this.ws = null;
         this.rejectPendingOpen(`WebSocket closed before opening: ${reason}`);
         if (!this.closedByUser && this.opts.autoReconnect) {

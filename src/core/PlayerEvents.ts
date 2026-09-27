@@ -10,6 +10,7 @@ import type { ErrorCode, PipelineError } from '../shared/error-code';
 import type { SlotStats } from '../shared/stats';
 import type { SourceOptions } from '../shared/protocol';
 import type { PlaybackTimeSnapshot } from '../shared/playback-time';
+import type { StreamEndPayload } from '../shared/stream-end';
 
 /** 规范化、对外可读的 Player 错误负载;带结构化 code。 */
 export interface PlayerErrorPayload {
@@ -84,6 +85,8 @@ export interface PlayerEventsMap {
   timeUpdate: PlayerTimeUpdatePayload;
   /** 每个收到的 FLV 视频包的原始 PTS（毫秒）；不保证与当前显示帧同步。 */
   rawFlvPts: { rawFlvPtsMs: number };
+  /** 输入流结束、远端关闭或 WebRTC 视频轨道结束。 */
+  streamEnd: StreamEndPayload;
   /** 错误:错误码 + 结构化负载 */
   error: PlayerErrorPayload;
   /** Stats 变更(1~2 Hz) */

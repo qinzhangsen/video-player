@@ -1,5 +1,6 @@
 // 解复用器接口：把容器字节流拆成配置消息和音视频数据包。
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
+import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 
 export interface DemuxerEvents {
   videoConfig: VideoConfig;
@@ -17,30 +18,8 @@ export interface IDemuxer {
   on<E extends keyof DemuxerEvents>(event: E, listener: (data: DemuxerEvents[E]) => void): () => void;
 }
 
-type Listener<T> = (data: T) => void;
-
-export class DemuxerEmitter {
-  private listeners = new Map<keyof DemuxerEvents, Set<Listener<unknown>>>();
-
-  on<E extends keyof DemuxerEvents>(event: E, listener: Listener<DemuxerEvents[E]>): () => void {
-    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
-    this.listeners.get(event)!.add(listener as Listener<unknown>);
-    return () => this.listeners.get(event)?.delete(listener as Listener<unknown>);
-  }
-
-  protected emit<E extends keyof DemuxerEvents>(event: E, data: DemuxerEvents[E]): void {
-    const set = this.listeners.get(event);
-    if (!set) return;
-    for (const l of set) {
-      try {
-        (l as Listener<DemuxerEvents[E]>)(data);
-      } catch (err) {
-        console.error(`[demuxer] listener for ${String(event)} threw`, err);
-      }
-    }
-  }
-
-  removeAllListeners(): void {
-    this.listeners.clear();
+export class DemuxerEmitter extends TypedEventEmitter<DemuxerEvents> {
+  constructor() {
+    super('demuxer');
   }
 }

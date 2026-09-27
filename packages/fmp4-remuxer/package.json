@@ -26,6 +26,10 @@
     "./mpegts": {
       "types": "./dist/mpegts.d.ts",
       "import": "./dist/mpegts.js"
+    },
+    "./codec": {
+      "types": "./dist/codec/index.d.ts",
+      "import": "./dist/codec/index.js"
     }
   },
   "files": [

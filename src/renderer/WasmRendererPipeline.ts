@@ -14,8 +14,6 @@
  */
 
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
-import { DecoderWorkerClient, type DecoderWorkerHandlers } from '../core/DecoderWorkerClient';
-import { DecoderWorkerHub } from '../core/DecoderWorkerHub';
 import type { DecoderAssetOptions } from '../shared/protocol';
 import { AudioEngine } from '../audio/AudioEngine';
 import {
@@ -25,10 +23,9 @@ import {
   type RenderStatus,
   RenderPipelineEmitter,
 } from './types';
-import { ErrorCode, classifyError } from '../shared/error-code';
-import { placeholderColor, mapDecoderErrorCode } from './utils/pipeline-utils';
+import { placeholderColor } from './utils/pipeline-utils';
 import { LatestFrameScheduler } from './utils/LatestFrameScheduler';
-import { MAX_PENDING_AUDIO_PACKETS } from '../shared/defaults';
+import { DecoderPipelineController } from './utils/DecoderPipelineController';
 
 const VERTEX_SHADER_2 = `#version 300 es
 in vec2 a_pos;
@@ -89,12 +86,8 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
   private target: RenderTarget | null = null;
   private readonly slotId: string;
-  private readonly assets: DecoderAssetOptions;
   private readonly audio: AudioEngine;
-  private decoder: DecoderWorkerClient | null = null;
-  private audioReady = false;
-  private audioGeneration = 0;
-  private pendingAudio: AudioPacket[] = [];
+  private readonly decoderController: DecoderPipelineController;
 
   private gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
   private program: WebGLProgram | null = null;
@@ -111,35 +104,31 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   private canvasHeight = 1;
   private placeholder: PlaceholderState | null = null;
 
-  private dropped = 0;
-  private stats: RenderPipelineStats = {
-    backend: 'wasm-ffmpeg',
-    fps: 0,
-    dropped: 0,
-  };
-
   private disposed = false;
 
   constructor(slotId: string, assets: DecoderAssetOptions = {}, audio = new AudioEngine()) {
     super();
     this.slotId = slotId;
-    this.assets = assets;
     this.audio = audio;
     this.frameScheduler = new LatestFrameScheduler(
       async (frame) => {
         await this.drawFrame(frame);
         if (!this.disposed) this.emit('frame', { pts: frame.timestamp / 1000, duration: 0 });
       },
-      () => { this.dropped += 1; },
-      (error) => {
-        const code = ErrorCode.WS_FLV_DECODE_ERROR;
-        this.emit('error', {
-          code, severity: classifyError(code), fatal: false,
-          message: error instanceof Error ? error.message : String(error),
-          detail: error,
-        });
-      },
+      () => this.decoderController.recordDrop(),
+      (error) => this.decoderController.reportRenderError(error),
     );
+    this.decoderController = new DecoderPipelineController({
+      slotId,
+      mode: 'software',
+      assets,
+      audio,
+      initialBackend: this.backend,
+      onConfigured: (backend) => this.emit('configured', { backend }),
+      onFrame: (frame) => this.frameScheduler.enqueue(frame),
+      onStateError: (error) => this.emit('state', { status: 'error', error }),
+      onError: (error) => this.emit('error', error),
+    });
   }
 
   // ---------- 生命周期 ----------
@@ -155,14 +144,11 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     this.canvasWidth = target.canvas.width || target.canvas.clientWidth || 1;
     this.canvasHeight = target.canvas.height || target.canvas.clientHeight || 1;
     this.renderPlaceholder('idle');
-    this.decoder = new DecoderWorkerClient(this.slotId, this.buildHandlers(), DecoderWorkerHub.instance());
+    this.decoderController.attach();
   }
 
   detach(): void {
-    if (this.decoder) {
-      this.decoder.terminate();
-      this.decoder = null;
-    }
+    this.decoderController.detach();
     this.target = null;
     this.frameScheduler.clear();
     this.audio.reset();
@@ -173,6 +159,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     if (this.disposed) return;
     this.disposed = true;
     this.detach();
+    this.decoderController.dispose();
     this.frameScheduler.dispose();
     this.removeAllListeners();
   }
@@ -183,9 +170,9 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
    * 同样思想,这里补齐以避免 MonitorSlot.pause() 在三个后端上行为不一致。
    */
   pause(): void {
-    if (this.disposed || !this.decoder) return;
+    if (this.disposed) return;
     try {
-      this.decoder.flush();
+      this.decoderController.flush();
       this.emit('state', { status: 'paused' as RenderStatus });
     } catch {
       // pause 是软操作,worker 已经在重置等异常态时也允许继续走后续路径
@@ -213,34 +200,22 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
   feedVideoConfig(config: VideoConfig): void {
     if (this.disposed) return;
-    if (this.decoder) {
-      this.decoder.configure(config, 'software', this.assets);
-    }
+    this.decoderController.configureVideo(config);
   }
 
   feedVideoPacket(packet: VideoPacket): void {
     if (this.disposed) return;
-    if (!this.decoder) {
-      this.dropped++;
-      return;
-    }
-    this.audio.setVideoClock(packet.pts);
-    this.decoder.decode(packet);
+    this.decoderController.decodeVideo(packet);
   }
 
   feedAudioConfig(config: AudioConfig): void {
-    if (this.disposed || !this.decoder) return;
-    void this.configureAudio(config);
+    if (this.disposed) return;
+    this.decoderController.configureAudio(config);
   }
 
   feedAudioPacket(packet: AudioPacket): void {
-    if (this.disposed || !this.decoder) return;
-    if (!this.audioReady) {
-      this.pendingAudio.push(packet);
-      if (this.pendingAudio.length > MAX_PENDING_AUDIO_PACKETS) this.pendingAudio.shift();
-      return;
-    }
-    this.decoder.decodeAudio(packet);
+    if (this.disposed) return;
+    this.decoderController.decodeAudio(packet);
   }
 
   resize(size: { w: number; h: number }): void {
@@ -274,7 +249,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   }
 
   getStats(): RenderPipelineStats {
-    return { ...this.stats, dropped: this.dropped };
+    return this.decoderController.getStats();
   }
 
   // ---------- WebGL 初始化 ----------
@@ -380,7 +355,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       console.warn(
         `[${this.slotId}] WasmRendererPipeline.drawFrame: unexpected VideoFrame.format="${fmt ?? '<null>'}", expected I420`,
       );
-      this.dropped++;
+      this.decoderController.recordDrop();
       frame.close();
       return;
     }
@@ -428,57 +403,6 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 
-  // ---------- DecoderWorker 连接 ----------
-
-  private buildHandlers(): DecoderWorkerHandlers {
-    return {
-      onConfigured: (backend) => {
-        this.stats.backend = backend as RenderPipelineStats['backend'];
-        this.emit('configured', { backend: backend as RenderPipelineStats['backend'] });
-      },
-      onFrame: (frame) => {
-        this.audio.setVideoClock(frame.timestamp / 1000);
-        this.frameScheduler.enqueue(frame);
-      },
-      onAudio: (frame) => this.audio.enqueue(frame),
-      onStats: (info) => {
-        this.stats.fps = info.fps;
-        this.dropped = info.dropped;
-      },
-      onError: (err) => {
-        if (err.code.startsWith('AUDIO_')) {
-          const code = ErrorCode.WS_FLV_DECODE_ERROR;
-          const severity = classifyError(code);
-          this.emit('error', { code, severity, fatal: false, message: err.message, detail: { originalCode: err.code } });
-          return;
-        }
-        // 将解码器自由格式的 `code` 字符串桥接为结构化的 ErrorCode 枚举。
-        // 无法识别的值回退为 WS_FLV_DECODE_ERROR（语义最接近）。
-        const code = mapDecoderErrorCode(err.code);
-        const detail = { originalCode: err.code };
-        const severity = classifyError(code);
-        this.emit('state', { status: 'error' as RenderStatus, error: { code, severity, message: err.message, detail } });
-        this.emit('error', { code, severity, fatal: err.fatal, message: err.message, detail });
-      },
-    };
-  }
-
-  private async configureAudio(config: AudioConfig): Promise<void> {
-    const generation = ++this.audioGeneration;
-    this.audioReady = false;
-    const outputSampleRate = await this.audio.configure(config);
-    if (this.disposed || generation !== this.audioGeneration || !this.decoder) return;
-    if (this.audio.currentPath !== 'wasm') {
-      this.audioReady = true;
-      this.pendingAudio = [];
-      return;
-    }
-    this.decoder.configureAudio(config, outputSampleRate, this.assets);
-    this.audioReady = true;
-    const queued = this.pendingAudio;
-    this.pendingAudio = [];
-    for (const packet of queued) this.decoder.decodeAudio(packet);
-  }
 }
 
 /** 尽力将解码器报告的字符串错误码映射为 ErrorCode 枚举(已在 utils/pipeline-utils 中共享实现) */
