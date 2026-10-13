@@ -11,8 +11,8 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
 
   // WebSocket 使用 arraybuffer 接收，避免 Blob 转换带来的额外延迟和内存拷贝。
   readonly url: string;
-  /** 稳定的槽位标识；用于计算确定性的重连抖动。 */
-  readonly slotId: string;
+  /** 稳定的播放实例标识；用于计算确定性的重连抖动。 */
+  readonly playerId: string;
 
   private ws: WebSocket | null = null;
   private opts: Required<Pick<SourceOptions, 'autoReconnect' | 'maxReconnectAttempts' | 'reconnectDelayMs'>>;
@@ -36,10 +36,10 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
   private lastBytesSampleAt = 0;
   private lastBytesSample = 0;
 
-  constructor(url: string, slotId: string, opts: SourceOptions) {
+  constructor(url: string, playerId: string, opts: SourceOptions) {
     super();
     this.url = url;
-    this.slotId = slotId;
+    this.playerId = playerId;
     this.opts = {
       autoReconnect: opts.autoReconnect ?? true,
       maxReconnectAttempts: opts.maxReconnectAttempts ?? 5,
@@ -159,7 +159,7 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
       return;
     }
     this.reconnectAttempts++;
-    const delay = reconnectDelayMs(this.slotId, this.opts.reconnectDelayMs, this.reconnectAttempts);
+    const delay = reconnectDelayMs(this.playerId, this.opts.reconnectDelayMs, this.reconnectAttempts);
     this.stats.reconnectCount++;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

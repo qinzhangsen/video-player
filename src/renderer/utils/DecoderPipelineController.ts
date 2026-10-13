@@ -10,7 +10,7 @@ import { mapDecoderErrorCode } from './pipeline-utils';
 import { DecoderAudioBridge } from './DecoderAudioBridge';
 
 export interface DecoderPipelineControllerOptions {
-  slotId: string;
+  playerId: string;
   mode: DecoderMode;
   assets: DecoderAssetOptions;
   audio: AudioEngine;
@@ -43,7 +43,7 @@ export class DecoderPipelineController {
     if (this.disposed) throw new Error('DecoderPipelineController: disposed');
     if (this.decoder) return;
     this.decoder = new DecoderWorkerClient(
-      this.options.slotId,
+      this.options.playerId,
       this.buildHandlers(),
       DecoderWorkerHub.instance(),
     );

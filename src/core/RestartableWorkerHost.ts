@@ -17,7 +17,7 @@ export interface RestartableWorkerHostOptions<TOutbound> {
  * 共享 Worker 的通用生命周期宿主。
  *
  * 只负责 Worker 创建、代际隔离、崩溃通知、指数退避重启和空闲释放；
- * 各 Hub 仍自行维护槽位状态、消息路由和崩溃后的业务恢复语义。
+ * 各 Hub 仍自行维护播放实例状态、消息路由和崩溃后的业务恢复语义。
  */
 export class RestartableWorkerHost<TInbound, TOutbound> {
   private worker: Worker | null = null;

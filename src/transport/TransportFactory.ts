@@ -17,17 +17,17 @@ import type { SourceOptions } from '../shared/protocol';
 
 export class TransportFactory {
   /**
-   * @param slotId 稳定的槽位标识。传输层据此计算确定性的重连抖动，
+   * @param playerId 稳定的播放实例标识。传输层据此计算确定性的重连抖动，
    *               避免 32 路通道在服务器故障后同时重连。
    */
-  static create(opts: SourceOptions, slotId: string): ITransport {
+  static create(opts: SourceOptions, playerId: string): ITransport {
     switch (opts.protocol) {
       case 'ws-flv':
-        return new WebSocketFlvTransport(opts.url, slotId, opts);
+        return new WebSocketFlvTransport(opts.url, playerId, opts);
       case 'ws-h264':
       case 'ws-h265':
         // 传输层只负责 WebSocket 字节；容器/裸流差异由 DemuxerFactory 处理。
-        return new WebSocketFlvTransport(opts.url, slotId, opts);
+        return new WebSocketFlvTransport(opts.url, playerId, opts);
       case 'webrtc':
         throw new Error('WebRTC must use WebRtcRendererPipeline instead of TransportFactory');
       case 'http-flv':

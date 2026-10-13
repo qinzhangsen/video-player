@@ -67,7 +67,7 @@ void main() {
 interface PlaceholderState { fill: string }
 
 export interface WebCodecsPipelineOptions {
-  slotId: string;
+  playerId: string;
   assets?: DecoderAssetOptions;
   /** 解码模式：'auto' | 'hardware' | 'software'。 */
   decoderMode?: DecoderMode;
@@ -123,7 +123,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
       (error) => this.decoderController.reportRenderError(error),
     );
     this.decoderController = new DecoderPipelineController({
-      slotId: opts.slotId,
+      playerId: opts.playerId,
       mode: this.decoderMode,
       assets: this.assets,
       audio: this.audio,

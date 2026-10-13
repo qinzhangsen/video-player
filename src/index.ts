@@ -3,7 +3,7 @@
  *
  * 主入口:Player
  * - `new Player({ container })` + `player.play(url)` 是 0.3.0 之后的主路径。
- * - 渲染管线、MonitorSlot 与 Worker Hub 均为 Player 的内部基础设施。
+ * - 渲染管线、PlaybackEngine 与 Worker Hub 均为 Player 的内部基础设施。
  */
 
 // ---------- 主入口 ----------
@@ -40,8 +40,8 @@ export type { AudioMode, AudioPath } from './audio/types';
 
 // ---------- 统计信息 ----------
 export type {
-  SlotStatus,
-  SlotStats,
+  PlayerStatus,
+  PlayerStats,
   DecoderStats,
   TransportStats,
 } from './shared/stats';
@@ -56,4 +56,4 @@ export type {
   ErrorSeverity,
   PipelineError,
 } from './shared/error-code';
-export { slotIdJitterMs } from './shared/jitter';
+export { jitterMs } from './shared/jitter';

@@ -91,10 +91,10 @@ export interface PlayerOptions {
 export type VideoFitMode = 'contain' | 'stretch';
 
 /**
- * Player 与 MonitorSlot 之间的"内部规范化"形态:
+ * Player 与 PlaybackEngine 之间的"内部规范化"形态:
  * - PlayerOptions 各种 jessibuca 命名(useMSE/useWCS)被翻译为 decoderBackend。
  * - decoderMode 也整理。
- * 这个对象可以直接喂给 MonitorSlot。
+ * 这个对象可以直接喂给 PlaybackEngine。
  */
 export interface ResolvedPlayerCoreOptions {
   width: number;

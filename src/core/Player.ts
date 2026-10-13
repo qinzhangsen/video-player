@@ -20,16 +20,16 @@
  * ```
  *
  * 内部:
- * - 维护一个 MonitorSlot 实例（MSE 路径自管理传输，WebCodecs/WASM 路径由 Player 持有 video/canvas）。
+ * - 维护一个 PlaybackEngine 实例（MSE 路径自管理传输，WebCodecs/WASM 路径由 Player 持有 video/canvas）。
  * - PlayerInternals 跟踪状态/心跳/录像,跨多个状态。
  * - 水印通过内部简单实现提供,不依赖UI模块。
  *
  * 共享资源:
  * - 多个 Player 实例共享底层 Transport / Decoder Worker。
- * - MAX_SLOTS=64 (Transport) / 36 (Decoder):超过即报错,与监控墙保持一致。
+ * - 多个 Player 实例共享底层 Transport / Decoder Worker，并按 playerId 路由。
  */
 
-import { MonitorSlot } from './MonitorSlot';
+import { PlaybackEngine } from './PlaybackEngine';
 import { isMseProtocol, type SourceOptions } from '../shared/protocol';
 import {
   resolveContainer,
@@ -58,9 +58,9 @@ import {
 import { PlayerContainer } from '../ui/PlayerContainer';
 import { PlayerScreenshot } from '../ui/PlayerScreenshot';
 import { PlayerRecorder } from '../ui/PlayerRecorder';
-import { slotIdJitterMs } from '../shared/jitter';
+import { jitterMs } from '../shared/jitter';
 import { ErrorCode, classifyError } from '../shared/error-code';
-import { snapshotSlotStats, type SlotStats, type SlotStatus } from '../shared/stats';
+import { snapshotPlayerStats, type PlayerStats, type PlayerStatus } from '../shared/stats';
 import type { PipelineError } from '../shared/error-code';
 import { PlaybackClock } from '../shared/playback-time';
 import { DEFAULT_RECONNECT_DELAY_MS, DEFAULT_VIDEO_BUFFER_SECONDS } from '../shared/defaults';
@@ -70,9 +70,9 @@ type AnyListener = (data?: unknown) => void;
 let playerInstanceCounter = 0;
 
 export class Player {
-  readonly slotId: string;
+  readonly playerId: string;
   readonly container: PlayerContainer;
-  private slot: MonitorSlot;
+  private engine: PlaybackEngine;
   private readonly listeners = new Map<PlayerEventName, Set<AnyListener>>();
   private readonly state: PlayerInternalsState;
   private readonly options: ResolvedPlayerCoreOptions;
@@ -96,10 +96,10 @@ export class Player {
     const decoderBackend = resolveDecoderBackend(opts);
     const containerHost = root;
 
-    const slotId = `hq-player-${(++playerInstanceCounter).toString(36)}-${slotIdJitterMs(containerHost.id || containerHost.dataset['hqPlayerRoot'] || 'root', 0xfff).toString(36)}`;
+    const playerId = `hq-player-${(++playerInstanceCounter).toString(36)}-${jitterMs(containerHost.id || containerHost.dataset['hqPlayerRoot'] || 'root', 0xfff).toString(36)}`;
     const volume = opts.volume ?? 1;
     const muted = opts.muted !== false;
-    const startInternals = createPlayerInternals(slotId, {
+    const startInternals = createPlayerInternals(playerId, {
       heartbeat: opts.heartbeat ?? 2000,
       timeout: opts.timeout ?? 5000,
       muted,
@@ -108,7 +108,7 @@ export class Player {
       scale: opts.scale ?? 1,
     });
 
-    this.slotId = slotId;
+    this.playerId = playerId;
     this.container = container;
     this.state = startInternals;
 
@@ -153,8 +153,8 @@ export class Player {
       : { protocol: 'ws-flv', url: '' };
     this.state.source = source;
 
-    const slotOpts = {
-      slotId,
+    const engineOpts = {
+      playerId,
       source,
       video: videoEl ?? undefined,
       canvas: canvasEl ?? undefined,
@@ -170,7 +170,7 @@ export class Player {
       volume,
       audioMode: this.options.audioMode,
     };
-    this.slot = new MonitorSlot(slotOpts);
+    this.engine = new PlaybackEngine(engineOpts);
 
     this.mountListeners();
     this.installFullscreenListener();
@@ -179,7 +179,7 @@ export class Player {
     this.stopHeartbeat = startHeartbeat(this.state, {
       onTick: () => undefined,
       onTimeout: (code, message) => this.handleTimeout(code, message),
-      onStatsChange: (status) => this.handleStatus(status as SlotStatus),
+      onStatsChange: (status) => this.handleStatus(status as PlayerStatus),
     });
 
     if (opts.autoplay) {
@@ -229,15 +229,15 @@ export class Player {
     this.rawFlvPtsMs = null;
     this.playStarted = true;
     try {
-      if (this.slot.getSource().protocol !== source.protocol) {
-        this.rebuildSlotForProtocol(source);
+      if (this.engine.getSource().protocol !== source.protocol) {
+        this.rebuildEngineForProtocol(source);
       } else {
-        this.slot.replaceSource(source);
+        this.engine.replaceSource(source);
       }
-      this.slot.start();
+      this.engine.start();
     } catch (err) {
-      // 当前 source 与后端不兼容时（例如把 ws-flv URL 传给 wasm 槽位），
-      // 内部 Record 仍可能被 MonitorSlot 接受，这里直接暴露错误。
+      // 当前 source 与后端不兼容时（例如把 ws-flv URL 传给 wasm 后端），
+      // 内部 Record 仍可能被 PlaybackEngine 接受，这里直接暴露错误。
       const code = ErrorCode.PROTOCOL_UNSUPPORTED;
       this.emitError(code, err instanceof Error ? err.message : String(err));
     }
@@ -246,13 +246,13 @@ export class Player {
 
   pause(): void {
     if (this.destroyed) return;
-    this.slot.pause();
+    this.engine.pause();
     this.emit('pause', undefined);
   }
 
   resume(): void {
     if (this.destroyed) return;
-    this.slot.resume();
+    this.engine.resume();
   }
 
   /** 销毁 Player 并释放所有资源。调用后对象不可再用。 */
@@ -262,9 +262,9 @@ export class Player {
     if (this.fullscreenUnsub) this.fullscreenUnsub();
     if (this.stopHeartbeat) this.stopHeartbeat();
     try {
-      this.slot.destroy();
+      this.engine.destroy();
     } catch (err) {
-      if (this.options.debug) console.error('[Player] slot.destroy threw', err);
+      if (this.options.debug) console.error('[Player] engine.destroy threw', err);
     }
     this.container.dispose();
     this.emit('destroy', undefined);
@@ -370,7 +370,7 @@ export class Player {
   setVolume(volume: number): void {
     const v = Math.max(0, Math.min(1, volume));
     this.state.volume = v;
-    this.slot.setVolume(v);
+    this.engine.setVolume(v);
     this.emitVolume();
   }
 
@@ -379,13 +379,13 @@ export class Player {
 
   mute(): void {
     this.state.muted = true;
-    this.slot.setMuted(true);
+    this.engine.setMuted(true);
     this.emitVolume();
   }
 
   unmute(): void {
     this.state.muted = false;
-    this.slot.setMuted(false);
+    this.engine.setMuted(false);
     this.emitVolume();
   }
 
@@ -426,7 +426,7 @@ export class Player {
 
   // ---- 状态查询 ----
 
-  getStats(): SlotStats { return snapshotSlotStats(this.state.lastStats); }
+  getStats(): PlayerStats { return snapshotPlayerStats(this.state.lastStats); }
 
   /**
    * Returns the relative playback position in seconds. The first rendered
@@ -445,28 +445,28 @@ export class Player {
   // 内部
   // ----------------------------------------------------------------------
   private mountListeners(): void {
-    this.slot.on('rawFlvPts', (pts) => {
+    this.engine.on('rawFlvPts', (pts) => {
       this.rawFlvPtsMs = pts;
       this.emit('rawFlvPts', { rawFlvPtsMs: pts });
     });
-    this.slot.on('streamEnd', (event) => this.emit('streamEnd', event));
-    // slot.on('status') 把生命周期作为 state 事件对外分发,与 jessibuca 'state' 一致。
-    this.slot.on('status', (status: SlotStatus) => {
+    this.engine.on('streamEnd', (event) => this.emit('streamEnd', event));
+    // engine.on("status") 把生命周期作为 state 事件对外分发,与 jessibuca 'state' 一致。
+    this.engine.on('status', (status: PlayerStatus) => {
       this.handleStatus(status);
     });
-    // slot.on('stats') 镜像 stats(加入 currentSource)
-    this.slot.on('stats', (stats) => {
-      this.state.lastStats = snapshotSlotStats(stats);
+    // engine.on("stats") 镜像 stats(加入 currentSource)
+    this.engine.on('stats', (stats) => {
+      this.state.lastStats = snapshotPlayerStats(stats);
       this.emit('stats', this.toPlayerStats(stats));
     });
-    // 将 slot.on('error') 转发为 emit('error')。
-    this.slot.on('error', (err) => {
+    // 将 engine.on("error") 转发为 emit("error")。
+    this.engine.on('error', (err) => {
       const severity = err.severity ?? classifyError(err.code);
       this.state.lastError = { code: err.code, severity, message: err.message, detail: err.detail };
       this.emitError(err.code, err.message, undefined, err.detail);
     });
     // pipeline 帧事件
-    this.slot.getPipeline().on('frame', ({ pts }) => {
+    this.engine.getPipeline().on('frame', ({ pts }) => {
       const recoveredFromTimeout = markFrame(this.state);
       if (recoveredFromTimeout) {
         if (this.state.lastError?.code === ErrorCode.WEBRTC_TRACK_TIMEOUT) {
@@ -481,14 +481,14 @@ export class Player {
     });
   }
 
-  private toPlayerStats(stats: SlotStats): import('./PlayerEvents').PlayerStatsPayload {
+  private toPlayerStats(stats: PlayerStats): import('./PlayerEvents').PlayerStatsPayload {
     return {
-      ...snapshotSlotStats(stats),
+      ...snapshotPlayerStats(stats),
       currentSource: this.state.source ? { ...this.state.source } : null,
     };
   }
 
-  private handleStatus(status: SlotStatus): void {
+  private handleStatus(status: PlayerStatus): void {
     this.state.lastStats.status = status;
     this.emit('state', status);
   }
@@ -519,10 +519,10 @@ export class Player {
 
   /**
    * 不同协议可能要求不同的渲染目标（例如 WebRTC 和 MSE 使用 video）。
-   * 因此跨协议换源时重建槽位和管线；同协议换 URL 则由 MonitorSlot 原地重启。
+   * 因此跨协议换源时重建引擎和管线；同协议换 URL 则由 PlaybackEngine 原地重启。
    */
-  private rebuildSlotForProtocol(source: SourceOptions): void {
-    this.slot.destroy();
+  private rebuildEngineForProtocol(source: SourceOptions): void {
+    this.engine.destroy();
 
     const useVideo = this.requiresVideoTarget(source);
     let video = this.container.getVideoElement();
@@ -546,8 +546,8 @@ export class Player {
       this.container.setCanvasElement(canvas);
     }
 
-    this.slot = new MonitorSlot({
-      slotId: this.slotId,
+    this.engine = new PlaybackEngine({
+      playerId: this.playerId,
       source,
       video: video ?? undefined,
       canvas: canvas ?? undefined,

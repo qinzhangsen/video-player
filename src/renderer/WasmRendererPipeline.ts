@@ -7,7 +7,7 @@
  * 4 字节对齐时的绿屏 —— 参考 jessibuca openWebglAlignment)。
  *
  * 设计要点:
- * - 每个 slot 用一个 slotId 注册到共享 DecoderWorkerHub;hub 持有唯一 Worker 实例。
+ * - 每个播放实例用一个 playerId 注册到共享 DecoderWorkerHub;hub 持有唯一 Worker 实例。
  * - I420 上传使用 LUMINANCE + UNSIGNED_BYTE 三平面,兼容所有 WebGL2/WebGL1 浏览器,
  *   避免 I420 packed 扩展带来的兼容性问题。
  * - placeholder 维持单一颜色填充,resize 时保持最后一帧(由 drawLastFrame 重画 placeholder)。
@@ -85,7 +85,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   readonly backend = 'wasm-ffmpeg' as const;
 
   private target: RenderTarget | null = null;
-  private readonly slotId: string;
+  private readonly playerId: string;
   private readonly audio: AudioEngine;
   private readonly decoderController: DecoderPipelineController;
 
@@ -106,9 +106,9 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
   private disposed = false;
 
-  constructor(slotId: string, assets: DecoderAssetOptions = {}, audio = new AudioEngine()) {
+  constructor(playerId: string, assets: DecoderAssetOptions = {}, audio = new AudioEngine()) {
     super();
-    this.slotId = slotId;
+    this.playerId = playerId;
     this.audio = audio;
     this.frameScheduler = new LatestFrameScheduler(
       async (frame) => {
@@ -119,7 +119,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
       (error) => this.decoderController.reportRenderError(error),
     );
     this.decoderController = new DecoderPipelineController({
-      slotId,
+      playerId,
       mode: 'software',
       assets,
       audio,
@@ -167,7 +167,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   /**
    * 软暂停：通过 DecoderWorkerClient.flush() 让 worker 清空待解码队列,管线本身
    * 保持挂载、可被 resume() 唤醒;MseRendererPipeline.pause() / WebCodecsRendererPipeline.pause()
-   * 同样思想,这里补齐以避免 MonitorSlot.pause() 在三个后端上行为不一致。
+   * 同样思想,这里补齐以避免 PlaybackEngine.pause() 在三个后端上行为不一致。
    */
   pause(): void {
     if (this.disposed) return;
@@ -181,7 +181,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
 
   /**
    * 软恢复:通知 DecoderWorker 恢复解码,WASM 解码不像 MSE 有固定缓冲,这里仅恢复
-   * heartbeat + 监听;MonitorSlot.resume() 必要时也会重新 attach/load。
+   * heartbeat + 监听;PlaybackEngine.resume() 必要时也会重新 attach/load。
    */
   async resume(): Promise<void> {
     // WASM 解码器无独立暂停状态,decoder.flush() 已清队列,下一帧自动恢复解码。
@@ -189,7 +189,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
   }
 
   /**
-   * 硬销毁(decode worker 端)。MonitorSlot 仅在 destroy()/dispose() 调用,
+   * 硬销毁(decode worker 端)。PlaybackEngine 仅在 destroy()/dispose() 调用,
    * pause() 不会触发;此处仅 forward 给 decoder 客户端,本类自己仍由 dispose() 管。
    */
   unload(): void {
@@ -353,7 +353,7 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     if (fmt !== 'I420' && fmt !== 'I420A') {
       // 理论上不该发生:WasmDecoder 永远是 I420。这里兜底防 NV12 / I422 出现。
       console.warn(
-        `[${this.slotId}] WasmRendererPipeline.drawFrame: unexpected VideoFrame.format="${fmt ?? '<null>'}", expected I420`,
+        `[${this.playerId}] WasmRendererPipeline.drawFrame: unexpected VideoFrame.format="${fmt ?? '<null>'}", expected I420`,
       );
       this.decoderController.recordDrop();
       frame.close();

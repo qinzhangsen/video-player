@@ -1,4 +1,4 @@
-/** 共享传输 Worker：按 slotId 路由，并在 Worker 崩溃后重建活动连接。 */
+/** 共享传输 Worker：按 playerId 路由，并在 Worker 崩溃后重建活动连接。 */
 import TransportWorker from '../workers/transport.worker?worker&inline';
 import type { TransportWorkerInbound, TransportWorkerOutbound } from '../shared/messages';
 import type { SourceOptions } from '../shared/protocol';
@@ -6,7 +6,6 @@ import type { TransportWorkerHandlers } from './TransportWorkerClient';
 import { ErrorCode, classifyError, isErrorCode } from '../shared/error-code';
 import { RestartableWorkerHost } from './RestartableWorkerHost';
 
-const MAX_SLOTS = 64;
 
 export class TransportWorkerHub {
   private static shared: TransportWorkerHub | null = null;
@@ -16,8 +15,8 @@ export class TransportWorkerHub {
     createWorker: () => new TransportWorker(),
     hasConsumers: () => this.handlers.size > 0,
     replayState: (worker) => {
-      for (const [slotId, opts] of this.activeSources) {
-        worker.postMessage({ type: 'init', slotId, opts } satisfies TransportWorkerInbound);
+      for (const [playerId, opts] of this.activeSources) {
+        worker.postMessage({ type: 'init', playerId, opts } satisfies TransportWorkerInbound);
       }
     },
     onMessage: (message) => this.dispatch(message),
@@ -32,22 +31,21 @@ export class TransportWorkerHub {
     return TransportWorkerHub.shared;
   }
 
-  register(slotId: string, handlers: TransportWorkerHandlers): void {
-    if (this.handlers.has(slotId)) throw new Error(`TransportWorkerHub: duplicate slotId '${slotId}'`);
-    if (this.handlers.size >= MAX_SLOTS) throw new Error(`TransportWorkerHub: exceeding ${MAX_SLOTS} slots`);
-    this.handlers.set(slotId, handlers);
+  register(playerId: string, handlers: TransportWorkerHandlers): void {
+    if (this.handlers.has(playerId)) throw new Error(`TransportWorkerHub: duplicate playerId '${playerId}'`);
+    this.handlers.set(playerId, handlers);
     this.workerHost.ensureWorker();
   }
 
-  unregister(slotId: string): void {
-    this.handlers.delete(slotId);
-    this.activeSources.delete(slotId);
+  unregister(playerId: string): void {
+    this.handlers.delete(playerId);
+    this.activeSources.delete(playerId);
     if (this.handlers.size === 0) this.workerHost.release();
   }
 
   send(msg: TransportWorkerInbound, transfer?: Transferable[]): void {
-    if (msg.type === 'init') this.activeSources.set(msg.slotId, msg.opts);
-    else if (msg.type === 'close') this.activeSources.delete(msg.slotId);
+    if (msg.type === 'init') this.activeSources.set(msg.playerId, msg.opts);
+    else if (msg.type === 'close') this.activeSources.delete(msg.playerId);
     this.workerHost.post(msg, transfer);
   }
 
@@ -62,7 +60,7 @@ export class TransportWorkerHub {
   }
 
   private dispatch(msg: TransportWorkerOutbound): void {
-    const handlers = this.handlers.get(msg.slotId);
+    const handlers = this.handlers.get(msg.playerId);
     if (!handlers) return;
     switch (msg.type) {
       case 'open': handlers.onOpen?.(); break;
@@ -86,7 +84,7 @@ export class TransportWorkerHub {
             }
           }
         } finally {
-          this.send({ type: 'batchAck', slotId: msg.slotId, batchId: msg.batchId });
+          this.send({ type: 'batchAck', playerId: msg.playerId, batchId: msg.batchId });
         }
         break;
       case 'stats': handlers.onStats?.(msg.stats); break;

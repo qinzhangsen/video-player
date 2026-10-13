@@ -38,59 +38,59 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
   try {
     switch (msg.type) {
       case 'configure': {
-        await configure(msg.slotId, msg.config, msg.mode, msg.assets);
+        await configure(msg.playerId, msg.config, msg.mode, msg.assets);
         break;
       }
       case 'decode': {
-        if (configuring.has(msg.slotId)) {
-          enqueuePendingVideo(msg.slotId, msg.packet);
+        if (configuring.has(msg.playerId)) {
+          enqueuePendingVideo(msg.playerId, msg.packet);
         } else {
-          decode(msg.slotId, msg.packet);
+          decode(msg.playerId, msg.packet);
         }
         break;
       }
       case 'configureAudio': {
-        await configureAudio(msg.slotId, msg.config, msg.outputSampleRate, msg.assets);
+        await configureAudio(msg.playerId, msg.config, msg.outputSampleRate, msg.assets);
         break;
       }
       case 'decodeAudio': {
-        if (audioConfiguring.has(msg.slotId)) {
-          enqueuePendingAudio(msg.slotId, msg.packet);
+        if (audioConfiguring.has(msg.playerId)) {
+          enqueuePendingAudio(msg.playerId, msg.packet);
         } else {
-          audioDecoders.get(msg.slotId)?.decode(msg.packet);
+          audioDecoders.get(msg.playerId)?.decode(msg.packet);
         }
         break;
       }
       case 'flush': {
-        await decoders.get(msg.slotId)?.flush();
+        await decoders.get(msg.playerId)?.flush();
         break;
       }
       case 'reset': {
-        const d = decoders.get(msg.slotId);
+        const d = decoders.get(msg.playerId);
         d?.reset();
         d?.close();
-        decoders.delete(msg.slotId);
-        configuring.delete(msg.slotId);
-        pendingPackets.delete(msg.slotId);
-        pendingVideoNeedsKeyframe.delete(msg.slotId);
-        disposeAudio(msg.slotId);
+        decoders.delete(msg.playerId);
+        configuring.delete(msg.playerId);
+        pendingPackets.delete(msg.playerId);
+        pendingVideoNeedsKeyframe.delete(msg.playerId);
+        disposeAudio(msg.playerId);
         break;
       }
       case 'close': {
-        const d = decoders.get(msg.slotId);
+        const d = decoders.get(msg.playerId);
         d?.close();
-        decoders.delete(msg.slotId);
-        configuring.delete(msg.slotId);
-        pendingPackets.delete(msg.slotId);
-        pendingVideoNeedsKeyframe.delete(msg.slotId);
-        disposeAudio(msg.slotId);
+        decoders.delete(msg.playerId);
+        configuring.delete(msg.playerId);
+        pendingPackets.delete(msg.playerId);
+        pendingVideoNeedsKeyframe.delete(msg.playerId);
+        disposeAudio(msg.playerId);
         break;
       }
     }
   } catch (err) {
     post({
       type: 'error',
-      slotId: 'slotId' in msg ? msg.slotId : 'unknown',
+      playerId: 'playerId' in msg ? msg.playerId : 'unknown',
       code: 'WORKER_INTERNAL',
       fatal: true,
       message: err instanceof Error ? err.message : String(err),
@@ -98,51 +98,51 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
   }
 };
 
-async function configure(slotId: string, config: VideoConfig, mode: DecoderMode, assets?: DecoderAssetOptions): Promise<void> {
+async function configure(playerId: string, config: VideoConfig, mode: DecoderMode, assets?: DecoderAssetOptions): Promise<void> {
   // 配置是异步的（WASM 下载/实例化或 WebCodecs configure），期间先缓存收到的包。
-  configuring.add(slotId);
-  let dec = decoders.get(slotId);
+  configuring.add(playerId);
+  let dec = decoders.get(playerId);
   if (!dec) {
     dec = await createDecoder(config, mode, assets);
-    // configuring 期间可能收到 close/reset，slot 已被清理，这个 decoder 成了孤儿，
+    // configuring 期间可能收到 close/reset，实例已被清理，这个 decoder 成了孤儿，
     // 必须立即关闭，不能再写回 decoders，否则永远不会被 close（硬件解码会话/内存泄漏）。
-    if (!configuring.has(slotId)) {
+    if (!configuring.has(playerId)) {
       dec.close();
       return;
     }
-    wireDecoder(slotId, dec);
-    decoders.set(slotId, dec);
+    wireDecoder(playerId, dec);
+    decoders.set(playerId, dec);
   }
   try {
     await dec.configure(config);
     // dec.configure() 同样是异步的，await 期间也可能被 close/reset。
-    if (!configuring.has(slotId)) {
+    if (!configuring.has(playerId)) {
       dec.close();
-      decoders.delete(slotId);
+      decoders.delete(playerId);
       return;
     }
-    post({ type: 'configured', slotId, backend: dec.backend });
+    post({ type: 'configured', playerId, backend: dec.backend });
   } finally {
-    configuring.delete(slotId);
+    configuring.delete(playerId);
   }
 
-  const queued = pendingPackets.get(slotId);
-  pendingPackets.delete(slotId);
-  pendingVideoNeedsKeyframe.delete(slotId);
+  const queued = pendingPackets.get(playerId);
+  pendingPackets.delete(playerId);
+  pendingVideoNeedsKeyframe.delete(playerId);
   if (queued) {
-    for (const packet of queued) decode(slotId, packet);
+    for (const packet of queued) decode(playerId, packet);
   }
 }
 
-function enqueuePendingVideo(slotId: string, packet: VideoPacket): void {
-  if (pendingVideoNeedsKeyframe.has(slotId)) {
+function enqueuePendingVideo(playerId: string, packet: VideoPacket): void {
+  if (pendingVideoNeedsKeyframe.has(playerId)) {
     if (!packet.isKeyFrame) return;
-    pendingVideoNeedsKeyframe.delete(slotId);
+    pendingVideoNeedsKeyframe.delete(playerId);
   }
 
-  const queue = pendingPackets.get(slotId) ?? [];
+  const queue = pendingPackets.get(playerId) ?? [];
   queue.push(packet);
-  pendingPackets.set(slotId, queue);
+  pendingPackets.set(playerId, queue);
   if (!videoQueueExceeded(queue)) return;
 
   let latestKeyframe = -1;
@@ -154,7 +154,7 @@ function enqueuePendingVideo(slotId: string, packet: VideoPacket): void {
   }
   if (latestKeyframe < 0) {
     queue.length = 0;
-    pendingVideoNeedsKeyframe.add(slotId);
+    pendingVideoNeedsKeyframe.add(playerId);
     return;
   }
   if (latestKeyframe > 0) queue.splice(0, latestKeyframe);
@@ -172,10 +172,10 @@ function videoQueueExceeded(queue: VideoPacket[]): boolean {
   return Boolean(first && last && last.dts - first.dts > MAX_PENDING_VIDEO_DURATION_MS);
 }
 
-function enqueuePendingAudio(slotId: string, packet: AudioPacket): void {
-  const queue = pendingAudioPackets.get(slotId) ?? [];
+function enqueuePendingAudio(playerId: string, packet: AudioPacket): void {
+  const queue = pendingAudioPackets.get(playerId) ?? [];
   queue.push(packet);
-  pendingAudioPackets.set(slotId, queue);
+  pendingAudioPackets.set(playerId, queue);
   let bytes = queue.reduce((total, item) => total + item.data.byteLength, 0);
   while (queue.length > 1) {
     const first = queue[0];
@@ -187,23 +187,23 @@ function enqueuePendingAudio(slotId: string, packet: AudioPacket): void {
 }
 
 async function configureAudio(
-  slotId: string,
+  playerId: string,
   config: AudioConfig,
   outputSampleRate: number | undefined,
   assets?: DecoderAssetOptions,
 ): Promise<void> {
-  audioConfiguring.add(slotId);
-  let decoder = audioDecoders.get(slotId);
+  audioConfiguring.add(playerId);
+  let decoder = audioDecoders.get(playerId);
   if (!decoder) {
     decoder = new WasmAudioDecoder({
       assets,
-      module: decoders.get(slotId) instanceof WasmVideoDecoder
-        ? (decoders.get(slotId) as WasmVideoDecoder).getWasmModule() ?? undefined
+      module: decoders.get(playerId) instanceof WasmVideoDecoder
+        ? (decoders.get(playerId) as WasmVideoDecoder).getWasmModule() ?? undefined
         : undefined,
       onAudio: (frame) => {
         post({
           type: 'audioPcm',
-          slotId,
+          playerId,
           pts: frame.pts,
           sampleRate: frame.sampleRate,
           channels: frame.channels,
@@ -211,32 +211,32 @@ async function configureAudio(
         }, frame.planes);
       },
       onError: (error) => {
-        post({ type: 'error', slotId, code: 'AUDIO_WASM_DECODE', fatal: false, message: error.message });
+        post({ type: 'error', playerId, code: 'AUDIO_WASM_DECODE', fatal: false, message: error.message });
       },
     });
-    audioDecoders.set(slotId, decoder);
+    audioDecoders.set(playerId, decoder);
   }
   try {
     await decoder.configure(config, outputSampleRate);
   } finally {
-    audioConfiguring.delete(slotId);
+    audioConfiguring.delete(playerId);
   }
-  if (audioDecoders.get(slotId) !== decoder) {
+  if (audioDecoders.get(playerId) !== decoder) {
     decoder.close();
     return;
   }
-  const queued = pendingAudioPackets.get(slotId);
-  pendingAudioPackets.delete(slotId);
+  const queued = pendingAudioPackets.get(playerId);
+  pendingAudioPackets.delete(playerId);
   if (queued) {
     for (const packet of queued) decoder.decode(packet);
   }
 }
 
-function disposeAudio(slotId: string): void {
-  audioConfiguring.delete(slotId);
-  pendingAudioPackets.delete(slotId);
-  const decoder = audioDecoders.get(slotId);
-  audioDecoders.delete(slotId);
+function disposeAudio(playerId: string): void {
+  audioConfiguring.delete(playerId);
+  pendingAudioPackets.delete(playerId);
+  const decoder = audioDecoders.get(playerId);
+  audioDecoders.delete(playerId);
   decoder?.close();
 }
 
@@ -275,17 +275,17 @@ async function createDecoder(config: VideoConfig, mode: DecoderMode, assets?: De
   }
 }
 
-function decode(slotId: string, packet: VideoPacket): void {
-  const dec = decoders.get(slotId);
+function decode(playerId: string, packet: VideoPacket): void {
+  const dec = decoders.get(playerId);
   if (!dec) return;
   dec.decode(packet);
 }
 
-function wireDecoder(slotId: string, dec: IDecoder): void {
+function wireDecoder(playerId: string, dec: IDecoder): void {
   dec.on('frame', (frame) => {
     // VideoFrame 可转移；主线程接管所有权后必须调用 close()。
     post(
-      { type: 'frame', slotId, frame, pts: frame.timestamp / 1000, dur: 0 },
+      { type: 'frame', playerId, frame, pts: frame.timestamp / 1000, dur: 0 },
       [frame],
     );
   });
@@ -293,13 +293,13 @@ function wireDecoder(slotId: string, dec: IDecoder): void {
   dec.on('stats', (stats) => {
     post({
       type: 'stats',
-      slotId,
+      playerId,
       fps: stats.fps,
       dropped: stats.dropped,
     });
   });
 
   dec.on('error', (e) => {
-    post({ type: 'error', slotId, code: e.code, fatal: e.fatal, message: e.message });
+    post({ type: 'error', playerId, code: e.code, fatal: e.fatal, message: e.message });
   });
 }

@@ -37,8 +37,8 @@ export interface ITransportEvents {
 
 export interface ITransport {
   readonly url: string;
-  /** 稳定的槽位标识；用于计算确定性的重连抖动。 */
-  readonly slotId: string;
+  /** 稳定的播放实例标识；用于计算确定性的重连抖动。 */
+  readonly playerId: string;
 
   connect(): Promise<void>;
   close(reason?: string): Promise<void>;

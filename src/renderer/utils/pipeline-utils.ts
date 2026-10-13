@@ -7,7 +7,7 @@
  * - mapDecoderErrorCode: 把解码器worker 的字符串 code 桥接到 ErrorCode。
  *   WebCodecs / WASM 两种后端共用同一份映射表。
  *
- * 渲染管线的状态机相关工具(`Slottatus` → 'idle' / 'buffering' / 'playing'
+ * 渲染管线的状态机相关工具(`PlayerStatus` → 'idle' / 'buffering' / 'playing'
  * 等)见 `renderer/types.ts`。
  */
 

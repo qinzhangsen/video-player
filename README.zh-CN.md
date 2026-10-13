@@ -30,8 +30,8 @@
   严重级别，使告警与自动恢复逻辑可以基于意图分支，而不是正则匹配。
 - **权威状态机** —— 渲染管线统一发出 `state` 事件；Player 镜像后转发为 jessibuca 风格的
   `state` 事件，消费方只需订阅一次。
-- **每槽位错峰重连** —— 当 32+ 个 Player 实例同时重连时，每个实例的重试窗口会按
-  `slotId` 的 FNV-1a 哈希进行偏移，避免雪崩式并发重连。
+- **每个实例错峰重连** —— 当 32+ 个 Player 实例同时重连时，每个实例的重试窗口会按
+  `playerId` 的 FNV-1a 哈希进行偏移，避免雪崩式并发重连。
 - **ZLMediaKit WebRTC 回退** —— 不具备 WebRTC HEVC 能力的 H.265 接收端会自动回退到
   WS-FLV + MSE。N 个 Player 实例共享 1 个 transport worker + 1 个 decoder worker。
 
@@ -253,11 +253,11 @@ let i = 0;
 const next = () => {
   if (i >= urls.length) return;
   for (let k = 0; k < STEP && i < urls.length; k++, i++) {
-    const slot = document.createElement('div');
-    slot.style.cssText = 'position:relative; width:100%; height:100%;';
-    grid.appendChild(slot);
+    const cell = document.createElement('div');
+    cell.style.cssText = 'position:relative; width:100%; height:100%;';
+    grid.appendChild(cell);
     const player = new Player({
-      container: slot,
+      container: cell,
       source: { protocol: 'ws-flv', url: urls[i]!, autoReconnect: true },
       decoderBackend: 'mse',
       muted: true,
@@ -276,7 +276,7 @@ next();
 
 需要注意：
 
-- 同一页面同时存在的 Player 数受 `TransportWorkerHub.MAX_SLOTS = 64` 限制
+- Player 实例按需创建；所有实例共享同一传输 / 解码 Worker。
   （decoder hub 是 36）。`Player` 构造时会检查是否已超限。
 - 每个 Player 持有自己的内部播放管线，但所有实例共享 worker。
 - `destroy()` 必须被调用,否则 Player 的 heartbeat / keyboard
@@ -295,7 +295,7 @@ next();
 | --- | --- | --- | --- |
 | `container` | `string \| HTMLElement` | **(必填)** | CSS selector 或 `HTMLElement`。 |
 | `width` / `height` | `number` | 容器尺寸 | 初始视频窗口；跟随 root.clientWidth。 |
-| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | 与 MonitorSlot.setFitMode 一致。 |
+| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | 与 PlaybackEngine.setFitMode 一致。 |
 
 ### 协议 / 后端
 
@@ -428,8 +428,8 @@ setWatermark(options: PlayerWatermarkOptions | null): void
 clearWatermark(): void
 
 // 状态查询
-getStatus(): SlotStatus
-getStats(): SlotStats
+getStatus(): PlayerStatus
+getStats(): PlayerStats
 getSource(): SourceOptions | null
 getBackend(): RenderBackend
 
@@ -445,10 +445,10 @@ off<E>(event: E, listener: PlayerEventListener<E>): void
 | `play` | play() 调用 | `void` |
 | `pause` | pause() 调用或状态切到 paused | `void` |
 | `error` | 任何 ErrorCode | `{ code: ErrorCode, message, cause? }` |
-| `stats` | stats 更新（1~2 Hz） | `PlayerStatsPayload`（继承 `SlotStats` + `currentSource`） |
+| `stats` | stats 更新（1~2 Hz） | `PlayerStatsPayload`（继承 `PlayerStats` + `currentSource`） |
 | `timeUpdate` | 显示视频帧时 | `{ rawFlvPtsMs, displayTimeMs, currentTime, ... }` |
 | `rawFlvPts` | 每收到一个 FLV 视频包时 | `{ rawFlvPtsMs }`（毫秒） |
-| `state` | 状态字符串变化（jessibuca 风格） | `SlotStatus` |
+| `state` | 状态字符串变化（jessibuca 风格） | `PlayerStatus` |
 | `fullscreen` | 进入 / 退出全屏 | `{ fullscreen }` |
 | `volume` | 音量 / 静音变化 | `{ volume, muted }` |
 | `screenshot` | 截图完成 | `{ blob, url, width, height, capturedAt }` |
@@ -465,13 +465,13 @@ off<E>(event: E, listener: PlayerEventListener<E>): void
 ### PlayerStatsPayload
 
 ```ts
-interface PlayerStatsPayload extends SlotStats {
+interface PlayerStatsPayload extends PlayerStats {
   currentSource: SourceOptions | null;
 }
 
-interface SlotStats {
-  slotId: string;
-  status: SlotStatus;
+interface PlayerStats {
+  playerId: string;
+  status: PlayerStatus;
   health: 'healthy' | 'warning' | 'critical';
   transport?: TransportStats;
   decoder?: DecoderStats;
@@ -529,7 +529,7 @@ import { ErrorCode, classifyError } from 'hq-video-player';
 
 player.on('error', ({ code, message }) => {
   if (classifyError(code) === 'fatal') {
-    pageOperator({ slot: player.slotId, code, message });
+    pageOperator({ player: player.playerId, code, message });
   }
 });
 
@@ -540,7 +540,7 @@ player.on('error', ({ code, message }) => {
 ## 状态机
 
 管线在每次状态转换时统一发出权威的 `state` 事件，Player 转发该事件并维护
-`SlotStats.status`。
+`PlayerStats.status`。
 
 ```text
        idle ──► connecting ──► buffering ──► playing
@@ -602,11 +602,11 @@ Player 内置心跳 + 错峰重连。当大量 Player 实例同时重连时（�
 
 ```ts
 const baseDelay = 2000 * Math.pow(2, attempts);
-const jitter = slotIdJitterMs(player.slotId);  // 0..500 ms
+const jitter = jitterMs(player.playerId);  // 0..500 ms
 const delay = baseDelay + jitter;
 ```
 
-`slotIdJitterMs` 是对 `slotId` 字符串做 FNV-1a 32 位哈希——同一 slotId 永远得到同一个偏移，
+`jitterMs` 是对 `playerId` 字符串做 FNV-1a 32 位哈希——同一 playerId 永远得到同一个偏移，
 因此多次重连之间抖动保持稳定。
 
 抖动应用于以下三个调用点：
@@ -631,18 +631,11 @@ const delay = baseDelay + jitter;
 | `hqVideoPlayer.pause()` | 遍历 `players[]` 调 `player.pause()` |
 | `hqVideoPlayer.clear()` | 遍历 `players[]` 调 `player.destroy()` |
 | `hqVideoPlayer.create(opts)` | `new Player(opts)` |
-| `slot.on('status', …)` | `player.on('state', …)` |
-| `slot.on('error', …)` | `player.on('error', ({ code, message }) => …)` |
-| `slot.getStats()` | `player.getStats()` |
-| `slot.getPipeline().on('configured', …)` | `player.on('stats', …)`（已包含 backend） |
 
 迁移步骤：
 
 1. 把 `import { hqVideoPlayer } from 'hq-video-player'` 替换为 `import { Player } from 'hq-video-player'`。
 2. 把 `bindVideoChannel(videoEl, source, opts)` 替换为 `new Player({ container, source, ...opts }).play()`。
-3. 把 `slot.on('error', ...)` 替换为 `player.on('error', ({ code, message }) => ...)`。
-4. 把 `slot.getStats()` 等老方法对应改为 `player.getStats()`。
-5. 使用 Player 上对应的截图、录像和水印方法替换 slot 辅助方法。
 
 ---
 

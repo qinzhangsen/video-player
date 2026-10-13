@@ -34,7 +34,7 @@ export class PlayerContainer {
     this.installFullscreenListeners();
   }
 
-  /** 供 Player 设置 video 元素(用于 attach 到 MonitorSlot);返回旧元素(用于回收)。 */
+  /** 供 Player 设置 video 元素(用于 attach 到 PlaybackEngine);返回旧元素(用于回收)。 */
   setVideoElement(v: HTMLVideoElement | null): HTMLVideoElement | null {
     const prev = this.videoElement;
     if (v && v !== this.videoElement) {

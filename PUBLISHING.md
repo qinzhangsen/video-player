@@ -152,7 +152,7 @@ mkdir /tmp/hq-verify && cd /tmp/hq-verify
 npm init -y
 npm install hq-video-player
 node -e "import('hq-video-player').then(m => console.log(Object.keys(m)))"
-# Expected: ['Player', 'ErrorCode', 'classifyError', 'slotIdJitterMs']
+# Expected: ['Player', 'ErrorCode', 'classifyError', 'jitterMs']
 ```
 
 The expected top-level exports are documented in [`README.md`](./README.md#api-reference).

@@ -5,7 +5,7 @@
  *
  * - FLV：在 Worker 内解复用为 VideoConfig/VideoPacket/AudioPacket；
  * - 裸 H.264/H.265：剥离每个 WebSocket 消息的私有头后，原样交给主线程 JMuxer；
- * - 每路连接由 slotId 隔离，所有回传消息都携带 slotId。
+ * - 每路连接由 playerId 隔离，所有回传消息都携带 playerId。
  */
 
 import { TransportFactory } from '../transport/TransportFactory';
@@ -19,7 +19,7 @@ import { DEFAULT_RAW_PACKET_HEADER_BYTES } from '../shared/defaults';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-interface SlotContext {
+interface ConnectionContext {
   transport: ITransport;
   /** 裸 Annex-B 不需要项目内 Demuxer，因此该字段为空。 */
   demuxer?: IDemuxer;
@@ -41,7 +41,7 @@ const MAX_OUTBOUND_EVENTS = 256;
 const MAX_OUTBOUND_BYTES = 12 * 1024 * 1024;
 const BATCH_WINDOW_MS = 8;
 
-const slots = new Map<string, SlotContext>();
+const connections = new Map<string, ConnectionContext>();
 
 function post(msg: TransportWorkerOutbound, transfer?: Transferable[]): void {
   self.postMessage(msg, transfer ?? []);
@@ -52,71 +52,71 @@ self.onmessage = async (e: MessageEvent<TransportWorkerInbound>) => {
   try {
     switch (msg.type) {
       case 'init': {
-        await init(msg.slotId, msg.opts);
+        await init(msg.playerId, msg.opts);
         break;
       }
       case 'close': {
-        destroySlot(msg.slotId, 'client-close');
+        destroyConnection(msg.playerId, 'client-close');
         break;
       }
       case 'batchAck': {
-        acknowledgeBatch(msg.slotId, msg.batchId);
+        acknowledgeBatch(msg.playerId, msg.batchId);
         break;
       }
     }
   } catch (err) {
     post({
       type: 'error',
-      slotId: 'slotId' in msg ? msg.slotId : 'unknown',
+      playerId: 'playerId' in msg ? msg.playerId : 'unknown',
       code: 'WORKER_INTERNAL',
       message: err instanceof Error ? err.message : String(err),
     });
   }
 };
 
-function destroySlot(slotId: string, reason: string): void {
-  const ctx = slots.get(slotId);
+function destroyConnection(playerId: string, reason: string): void {
+  const ctx = connections.get(playerId);
   if (!ctx) return;
   ctx.demuxer?.reset();
   if (ctx.outbound.flushTimer !== null) clearTimeout(ctx.outbound.flushTimer);
   ctx.transport.close(reason);
-  slots.delete(slotId);
+  connections.delete(playerId);
 }
 
-async function init(slotId: string, opts: SourceOptions): Promise<void> {
-  // 同一 slotId 重复 init（例如重连或重绑）先清理旧的一路，避免句柄泄漏与串台。
-  destroySlot(slotId, 're-init');
+async function init(playerId: string, opts: SourceOptions): Promise<void> {
+  // 同一 playerId 重复 init（例如重连或重绑）先清理旧的一路，避免句柄泄漏与串台。
+  destroyConnection(playerId, 're-init');
 
-  const transport = TransportFactory.create(opts, slotId);
+  const transport = TransportFactory.create(opts, playerId);
   const rawAnnexB = isRawAnnexBProtocol(opts.protocol);
   const demuxer = rawAnnexB ? undefined : createDemuxer(opts.protocol);
-  slots.set(slotId, { transport, demuxer, outbound: createOutboundQueue() });
+  connections.set(playerId, { transport, demuxer, outbound: createOutboundQueue() });
 
   transport.on('open', () => {
-    post({ type: 'open', slotId });
+    post({ type: 'open', playerId });
   });
 
   if (rawAnnexB) {
-    bindRawAnnexBTransport(transport, slotId, opts.rawPacketHeaderBytes);
+    bindRawAnnexBTransport(transport, playerId, opts.rawPacketHeaderBytes);
   } else if (demuxer) {
-    bindDemuxedTransport(transport, demuxer, slotId);
+    bindDemuxedTransport(transport, demuxer, playerId);
   }
 
   transport.on('stats', (stats) => {
-    post({ type: 'stats', slotId, stats });
+    post({ type: 'stats', playerId, stats });
   });
 
   transport.on('error', (err) => {
-    post({ type: 'error', slotId, code: 'TRANSPORT_ERROR', message: err.message });
+    post({ type: 'error', playerId, code: 'TRANSPORT_ERROR', message: err.message });
   });
 
-  transport.on('close', (event) => post({ type: 'close', slotId, ...event }));
+  transport.on('close', (event) => post({ type: 'close', playerId, ...event }));
 
   try {
     await transport.connect();
   } catch (error) {
-    // close/re-init 会主动取消尚未完成的连接；该 slot 已失效时无需再向主线程报错。
-    if (slots.get(slotId)?.transport !== transport) return;
+    // close/re-init 会主动取消尚未完成的连接；该连接已失效时无需再向主线程报错。
+    if (connections.get(playerId)?.transport !== transport) return;
     throw error;
   }
 }
@@ -129,13 +129,13 @@ async function init(slotId: string, opts: SourceOptions): Promise<void> {
  */
 function bindRawAnnexBTransport(
   transport: ITransport,
-  slotId: string,
+  playerId: string,
   configuredHeaderBytes: number | undefined,
 ): void {
   const headerBytes = normalizeRawPacketHeaderBytes(configuredHeaderBytes);
   transport.on('data', (bytes) => {
     if (bytes.byteLength <= headerBytes) return;
-    queueMedia(slotId, {
+    queueMedia(playerId, {
       type: 'rawVideoData',
       data: bytes.buffer,
       byteOffset: bytes.byteOffset + headerBytes,
@@ -145,30 +145,30 @@ function bindRawAnnexBTransport(
 }
 
 /** 将 FLV 字节送入解复用器，并转发结构化音视频数据。 */
-function bindDemuxedTransport(transport: ITransport, demuxer: IDemuxer, slotId: string): void {
+function bindDemuxedTransport(transport: ITransport, demuxer: IDemuxer, playerId: string): void {
   transport.on('data', (bytes) => {
     try {
       demuxer.feed(bytes);
     } catch (err) {
       post({
         type: 'error',
-        slotId,
+        playerId,
         code: 'DEMUXER_FEED',
         message: err instanceof Error ? err.message : String(err),
       });
     }
   });
 
-  demuxer.on('videoConfig', (config) => queueMedia(slotId, { type: 'videoConfig', config }));
-  demuxer.on('audioConfig', (config) => queueMedia(slotId, { type: 'audioConfig', config }));
+  demuxer.on('videoConfig', (config) => queueMedia(playerId, { type: 'videoConfig', config }));
+  demuxer.on('audioConfig', (config) => queueMedia(playerId, { type: 'audioConfig', config }));
   demuxer.on('videoPacket', (packet: VideoPacket) => {
-    queueMedia(slotId, { type: 'videoPacket', packet });
+    queueMedia(playerId, { type: 'videoPacket', packet });
   });
   demuxer.on('audioPacket', (packet: AudioPacket) => {
-    queueMedia(slotId, { type: 'audioPacket', packet });
+    queueMedia(playerId, { type: 'audioPacket', packet });
   });
   demuxer.on('error', (err) => {
-    post({ type: 'error', slotId, code: 'DEMUXER_ERROR', message: err.message });
+    post({ type: 'error', playerId, code: 'DEMUXER_ERROR', message: err.message });
   });
 }
 
@@ -179,8 +179,8 @@ function createOutboundQueue(): OutboundQueue {
   };
 }
 
-function queueMedia(slotId: string, event: TransportMediaEvent): void {
-  const ctx = slots.get(slotId);
+function queueMedia(playerId: string, event: TransportMediaEvent): void {
+  const ctx = connections.get(playerId);
   if (!ctx) return;
   const queue = ctx.outbound;
   if (event.type === 'videoPacket' && queue.awaitingKeyframe) {
@@ -195,7 +195,7 @@ function queueMedia(slotId: string, event: TransportMediaEvent): void {
   queue.events.push(event);
   queue.queuedBytes += mediaEventBytes(event);
   enforceOutboundLimit(queue);
-  scheduleFlush(slotId, queue);
+  scheduleFlush(playerId, queue);
 }
 
 function enforceOutboundLimit(queue: OutboundQueue): void {
@@ -231,16 +231,16 @@ function enforceOutboundLimit(queue: OutboundQueue): void {
   }
 }
 
-function scheduleFlush(slotId: string, queue: OutboundQueue): void {
+function scheduleFlush(playerId: string, queue: OutboundQueue): void {
   if (queue.flushTimer !== null || queue.inFlight.size >= MAX_IN_FLIGHT_BATCHES || queue.events.length === 0) return;
   queue.flushTimer = setTimeout(() => {
     queue.flushTimer = null;
-    flushMedia(slotId);
+    flushMedia(playerId);
   }, BATCH_WINDOW_MS);
 }
 
-function flushMedia(slotId: string): void {
-  const queue = slots.get(slotId)?.outbound;
+function flushMedia(playerId: string): void {
+  const queue = connections.get(playerId)?.outbound;
   if (!queue || queue.inFlight.size >= MAX_IN_FLIGHT_BATCHES || queue.events.length === 0) return;
   const events = queue.events.splice(0, MAX_BATCH_EVENTS);
   for (const event of events) queue.queuedBytes -= mediaEventBytes(event);
@@ -251,15 +251,15 @@ function flushMedia(slotId: string): void {
     if (event.type === 'rawVideoData') transfer.push(event.data);
     else if (event.type === 'videoPacket' || event.type === 'audioPacket') transfer.push(event.packet.data);
   }
-  post({ type: 'mediaBatch', slotId, batchId, events }, transfer);
-  scheduleFlush(slotId, queue);
+  post({ type: 'mediaBatch', playerId, batchId, events }, transfer);
+  scheduleFlush(playerId, queue);
 }
 
-function acknowledgeBatch(slotId: string, batchId: number): void {
-  const queue = slots.get(slotId)?.outbound;
+function acknowledgeBatch(playerId: string, batchId: number): void {
+  const queue = connections.get(playerId)?.outbound;
   if (!queue) return;
   queue.inFlight.delete(batchId);
-  scheduleFlush(slotId, queue);
+  scheduleFlush(playerId, queue);
 }
 
 function mediaEventBytes(event: TransportMediaEvent): number {

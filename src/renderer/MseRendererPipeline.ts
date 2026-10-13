@@ -5,7 +5,7 @@
  * - MSE Player 负责 WS/HTTP IO、Worker、MediaSource、SourceBuffer 与直播缓冲控制；
  *   FLV demux 和 fMP4 remux 则通过适配器统一到 `@hq-video/fmp4-remuxer`。
  * - 整个传输(WebSocket 连接)也由 MSE Player 内部管理,所以这个管线声明 ownsTransport = true,
- *   MonitorSlot 不会为它创建 TransportWorkerClient,直接调用 pipeline.load(source)。
+ *   PlaybackEngine 不会为它创建 TransportWorkerClient,直接调用 pipeline.load(source)。
  * - 我们只负责把 MSE Player 的事件(MEDIA_INFO / ERROR / STATISTICS_INFO / RECOVERED_EARLY_EOF)
  *   翻译成 RenderPipeline 的统一事件接口,并通过 `state` 事件外露生命周期。
  *
@@ -30,7 +30,7 @@ import {
   RenderPipelineEmitter,
 } from './types';
 import { ErrorCode, classifyError } from '../shared/error-code';
-import { slotIdJitterMs } from '../shared/jitter';
+import { jitterMs } from '../shared/jitter';
 import { VideoElementView } from './utils/VideoElementView';
 import { VideoFrameClock } from './utils/VideoFrameClock';
 
@@ -63,9 +63,9 @@ interface ExternalAudioEvents {
   RAW_FLV_VIDEO_PTS: string;
 }
 
-/** 稳定的槽位标识；连接看门狗用它计算带抖动的重试延迟。 */
+/** 稳定的播放实例标识；连接看门狗用它计算带抖动的重试延迟。 */
 export interface MseRendererPipelineOptions {
-  slotId?: string;
+  playerId?: string;
   /** 直播延迟目标（秒）。 */
   videoBuffer?: number;
   isLive?: boolean;
@@ -79,14 +79,14 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
 
   /**
    * 关键字段:声明这条管线自己管理传输(WebSocket 握手、FLV 字节接收、fMP4 mux、
-    * MediaSource 喂数据全部在 MSE Player 内部完成)。MonitorSlot 会跳过 TransportWorkerClient
+    * MediaSource 喂数据全部在 MSE Player 内部完成)。PlaybackEngine 会跳过 TransportWorkerClient
    * 的创建,直接调用 load(source) 即可。
    */
   readonly ownsTransport = true;
 
   private player: msePlayer.Player | null = null;
   private video: HTMLVideoElement | null = null;
-  private readonly slotId: string;
+  private readonly playerId: string;
   private readonly videoBuffer: number;
   private readonly isLive: boolean;
   private readonly audio: AudioEngine;
@@ -130,7 +130,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
 
   constructor(opts: MseRendererPipelineOptions = {}) {
     super();
-    this.slotId = opts.slotId ?? 'mse-unknown';
+    this.playerId = opts.playerId ?? 'mse-unknown';
     this.videoBuffer = Math.min(Math.max(opts.videoBuffer ?? DEFAULT_VIDEO_BUFFER_SECONDS, 0.05), 30);
     this.isLive = opts.isLive ?? true;
     this.audio = opts.audio ?? new AudioEngine();
@@ -351,7 +351,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
     this.player = player;
   }
 
-  /** 暂停并销毁 player。MonitorSlot.pause() 在 ownsTransport 管线上一并触发。 */
+  /** 暂停并销毁 player。PlaybackEngine.pause() 在 ownsTransport 管线上一并触发。 */
   unload(): void {
     this.stopHybridAudio();
     if (!this.player) return;
@@ -498,7 +498,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
    */
   private scheduleFirstFrameWatch(): void {
     this.clearWatchdog();
-    const jitter = slotIdJitterMs(this.slotId, 200);
+    const jitter = jitterMs(this.playerId, 200);
     this.watchdogTimer = setTimeout(() => {
       this.watchdogTimer = null;
       if (this.state === 'error') this.setState('frozen');
@@ -604,7 +604,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
    */
   private ensureExternalAudioDecoder(generation: number): DecoderWorkerClient {
     if (this.externalAudioDecoder) return this.externalAudioDecoder;
-    this.externalAudioDecoder = new DecoderWorkerClient(`${this.slotId}-mse-audio`, {
+    this.externalAudioDecoder = new DecoderWorkerClient(`${this.playerId}-mse-audio`, {
       onAudio: (frame) => {
         if (generation !== this.audioGeneration || !this.hybridAudio) return;
         this.audio.enqueue(frame);

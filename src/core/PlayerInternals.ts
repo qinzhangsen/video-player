@@ -1,7 +1,7 @@
 /**
  * PlayerInternals:每个 Player 实例独立维护的"逻辑"状态。
  *
- * 它独立于 MonitorSlot 的 stats 对象,集中处理:
+ * 它独立于 PlaybackEngine 的 stats 对象,集中处理:
  * - source 缓存:每次 play() 都更新 currentSource / currentUrl;
  * - volume / muted:Player 自身的音量控制器,与浏览器 video.muted 同步;
  * - 录像缓冲:MediaRecorder chunks;
@@ -13,7 +13,7 @@
  */
 
 import type { SourceOptions } from '../shared/protocol';
-import type { SlotStats } from '../shared/stats';
+import type { PlayerStats } from '../shared/stats';
 import type { ErrorCode, PipelineError } from '../shared/error-code';
 import { ErrorCode as ErrorCodes } from '../shared/error-code';
 
@@ -45,7 +45,7 @@ export interface PlayerInternalsState {
   muted: boolean;
   rotate: number;
   scale: number;
-  lastStats: SlotStats;
+  lastStats: PlayerStats;
   record: RecordInternalState;
   heartbeat: HeartbeatState;
   /** 最近的错误 code(payload)。 */
@@ -53,7 +53,7 @@ export interface PlayerInternalsState {
 }
 
 export function createPlayerInternals(
-  slotId: string,
+  playerId: string,
   opts: { heartbeat: number; timeout: number; muted: boolean; volume: number; rotate: number; scale: number },
 ): PlayerInternalsState {
   return {
@@ -63,7 +63,7 @@ export function createPlayerInternals(
     rotate: opts.rotate % 360,
     scale: opts.scale,
     lastStats: {
-      slotId,
+      playerId,
       lastFramePts: 0,
       lastFrameAt: 0,
       status: 'idle',
@@ -99,7 +99,7 @@ export function createPlayerInternals(
  */
 export function startHeartbeat(
   state: PlayerInternalsState,
-  callbacks: { onTick: (stats: SlotStats) => void; onTimeout: (code: ErrorCode, message: string) => void; onStatsChange: (status: string) => void },
+  callbacks: { onTick: (stats: PlayerStats) => void; onTimeout: (code: ErrorCode, message: string) => void; onStatsChange: (status: string) => void },
 ): () => void {
   const hb = state.heartbeat;
   if (!hb.enabled) return () => undefined;

@@ -1,13 +1,12 @@
-/** 共享解码 Worker：按 slotId 路由，并在崩溃后重放解码配置。 */
+/** 共享解码 Worker：按 playerId 路由，并在崩溃后重放解码配置。 */
 import DecoderWorker from '../workers/decoder.worker?worker&inline';
 import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/messages';
 import type { DecoderBackend } from '../decoder/IDecoder';
 import type { DecoderWorkerHandlers } from './DecoderWorkerClient';
 import { RestartableWorkerHost } from './RestartableWorkerHost';
 
-const MAX_SLOTS = 36;
 
-interface DecoderSlotState {
+interface DecoderState {
   video?: Extract<DecoderWorkerInbound, { type: 'configure' }>;
   audio?: Extract<DecoderWorkerInbound, { type: 'configureAudio' }>;
   awaitingKeyframe: boolean;
@@ -16,12 +15,12 @@ interface DecoderSlotState {
 export class DecoderWorkerHub {
   private static shared: DecoderWorkerHub | null = null;
   private handlers = new Map<string, DecoderWorkerHandlers>();
-  private slots = new Map<string, DecoderSlotState>();
+  private states = new Map<string, DecoderState>();
   private readonly workerHost = new RestartableWorkerHost<DecoderWorkerInbound, DecoderWorkerOutbound>({
     createWorker: () => new DecoderWorker(),
     hasConsumers: () => this.handlers.size > 0,
     replayState: (worker) => {
-      for (const state of this.slots.values()) {
+      for (const state of this.states.values()) {
         if (state.video) worker.postMessage(state.video);
         if (state.audio) worker.postMessage(state.audio);
         state.awaitingKeyframe = Boolean(state.video);
@@ -42,22 +41,21 @@ export class DecoderWorkerHub {
     return DecoderWorkerHub.shared;
   }
 
-  register(slotId: string, handlers: DecoderWorkerHandlers): void {
-    if (this.handlers.has(slotId)) throw new Error(`DecoderWorkerHub: duplicate slotId '${slotId}'`);
-    if (this.handlers.size >= MAX_SLOTS) throw new Error(`DecoderWorkerHub: exceeding ${MAX_SLOTS} slots`);
-    this.handlers.set(slotId, handlers);
-    this.slots.set(slotId, { awaitingKeyframe: false });
+  register(playerId: string, handlers: DecoderWorkerHandlers): void {
+    if (this.handlers.has(playerId)) throw new Error(`DecoderWorkerHub: duplicate playerId '${playerId}'`);
+    this.handlers.set(playerId, handlers);
+    this.states.set(playerId, { awaitingKeyframe: false });
     this.workerHost.ensureWorker();
   }
 
-  unregister(slotId: string): void {
-    this.handlers.delete(slotId);
-    this.slots.delete(slotId);
+  unregister(playerId: string): void {
+    this.handlers.delete(playerId);
+    this.states.delete(playerId);
     if (this.handlers.size === 0) this.workerHost.release();
   }
 
   send(msg: DecoderWorkerInbound, transfer?: Transferable[]): void {
-    const state = this.slots.get(msg.slotId);
+    const state = this.states.get(msg.playerId);
     if (state) {
       if (msg.type === 'configure') state.video = msg;
       else if (msg.type === 'configureAudio') state.audio = msg;
@@ -66,7 +64,7 @@ export class DecoderWorkerHub {
         state.audio = undefined;
         state.awaitingKeyframe = false;
       } else if (msg.type === 'close') {
-        this.slots.delete(msg.slotId);
+        this.states.delete(msg.playerId);
       } else if (msg.type === 'decode' && state.awaitingKeyframe) {
         if (!msg.packet.isKeyFrame) return;
         state.awaitingKeyframe = false;
@@ -77,13 +75,13 @@ export class DecoderWorkerHub {
   }
 
   private notifyWorkerFailure(message: string): void {
-    for (const state of this.slots.values()) state.awaitingKeyframe = Boolean(state.video);
+    for (const state of this.states.values()) state.awaitingKeyframe = Boolean(state.video);
     const error = { code: 'WORKER', fatal: true, message: `Decoder worker crashed: ${message}` };
     for (const handler of this.handlers.values()) handler.onError?.(error);
   }
 
   private dispatch(msg: DecoderWorkerOutbound): void {
-    const handlers = this.handlers.get(msg.slotId);
+    const handlers = this.handlers.get(msg.playerId);
     if (!handlers) {
       if (msg.type === 'frame') msg.frame.close();
       return;

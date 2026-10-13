@@ -30,7 +30,7 @@ import type { SourceOptions } from '../shared/protocol';
 import { type RenderBackend, type RenderPipeline, type RenderTarget } from './types';
 
 export interface CreatePipelineOptions {
-  slotId: string;
+  playerId: string;
   backend: RenderBackend | 'auto';
   target: RenderTarget;
   assets?: DecoderAssetOptions;
@@ -50,7 +50,7 @@ export interface CreatePipelineOptions {
 export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipeline {
   if (opts.source?.protocol === 'webrtc') {
     return new WebRtcRendererPipeline({
-      slotId: opts.slotId,
+      playerId: opts.playerId,
       audio: opts.audio ?? new AudioEngine(),
       assets: opts.assets,
       videoBuffer: opts.videoBuffer,
@@ -64,7 +64,7 @@ export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipelin
 }
 
 function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
-  const slotId = opts.slotId;
+  const playerId = opts.playerId;
   const assets = opts.assets ?? {};
   const audio = opts.audio ?? new AudioEngine();
   switch (backend) {
@@ -73,7 +73,7 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
         return new JMuxerRawMseRendererPipeline(opts.source);
       }
       return new MseRendererPipeline({
-        slotId,
+        playerId,
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
         audio,
@@ -81,18 +81,18 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
       });
     case 'webrtc':
       return new WebRtcRendererPipeline({
-        slotId,
+        playerId,
         audio,
         assets,
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
       });
     case 'wasm-ffmpeg':
-      return new WasmRendererPipeline(slotId, assets, audio);
+      return new WasmRendererPipeline(playerId, assets, audio);
     case 'webcodecs-hw':
     case 'webcodecs-sw':
       return new WebCodecsRendererPipeline({
-        slotId,
+        playerId,
         assets,
         decoderMode: opts.decoderMode ?? (backend === 'webcodecs-hw' ? 'hardware' : 'software'),
         useVideoRender: opts.useVideoRender ?? false,
@@ -111,7 +111,7 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
 function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipeline {
   if (opts.source?.protocol === 'webrtc') {
     return new WebRtcRendererPipeline({
-      slotId: opts.slotId,
+      playerId: opts.playerId,
       audio: opts.audio ?? new AudioEngine(),
       assets: opts.assets,
       videoBuffer: opts.videoBuffer,
@@ -125,7 +125,7 @@ function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipelin
     }
     if (isMseFlvProtocol(opts.source.protocol) && canMsePlayerRun()) {
       return new MseRendererPipeline({
-        slotId: opts.slotId,
+        playerId: opts.playerId,
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
         audio: opts.audio ?? new AudioEngine(),
@@ -142,7 +142,7 @@ function autoChoose(opts: Omit<CreatePipelineOptions, 'backend'>): RenderPipelin
     return new WebCodecsRendererPipeline({ ...opts, decoderMode: 'hardware' });
   }
   // 3. WASM 兜底
-  return new WasmRendererPipeline(opts.slotId, opts.assets ?? {}, opts.audio ?? new AudioEngine());
+  return new WasmRendererPipeline(opts.playerId, opts.assets ?? {}, opts.audio ?? new AudioEngine());
 }
 
 /**

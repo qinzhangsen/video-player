@@ -7,7 +7,7 @@
  */
 
 import type { ErrorCode, PipelineError } from '../shared/error-code';
-import type { SlotStats } from '../shared/stats';
+import type { PlayerStats } from '../shared/stats';
 import type { SourceOptions } from '../shared/protocol';
 import type { PlaybackTimeSnapshot } from '../shared/playback-time';
 import type { StreamEndPayload } from '../shared/stream-end';
@@ -17,7 +17,7 @@ export interface PlayerErrorPayload {
   code: ErrorCode;
   message: string;
   detail?: unknown;
-  /** 兼容:来自管线 / slot 的最原始对象 */
+  /** 兼容:来自管线 / 引擎 的最原始对象 */
   cause?: PipelineError | Error;
 }
 
@@ -69,8 +69,8 @@ export interface PlayerRotatePayload { rotate: number; }
 /** scale 切换 payload。 */
 export interface PlayerScalePayload { scale: number; }
 
-/** stats 事件:除了继承 SlotStats,加一个 Player 级别的 currentSource。 */
-export interface PlayerStatsPayload extends SlotStats {
+/** stats 事件:除了继承 PlayerStats,加一个 Player 级别的 currentSource。 */
+export interface PlayerStatsPayload extends PlayerStats {
   currentSource: SourceOptions | null;
 }
 
@@ -105,8 +105,8 @@ export interface PlayerEventsMap {
   rotate: PlayerRotatePayload;
   /** 缩放变更 */
   scale: PlayerScalePayload;
-  /** 状态字符串切换(对齐 MonitorSlot 的 status 事件;字段名沿用 jessibuca 的 'state')*/
-  state: import('../shared/stats').SlotStatus;
+  /** 状态字符串切换(对齐 PlaybackEngine 的 status 事件;字段名沿用 jessibuca 的 'state')*/
+  state: import('../shared/stats').PlayerStatus;
   /** 心跳超时:屏幕冻结或无信号 */
   timeout: { code: ErrorCode; message: string };
   /** 销毁(不可恢复) */

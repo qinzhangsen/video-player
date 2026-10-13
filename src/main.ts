@@ -2,9 +2,9 @@
  * hq-video-player demo:多 Player 实例 N 路监控墙压力测试。
  *
  * 主题:用 0.3.0 的实例化 Player API 同时跑 32 路。
- * - 每个 grid cell 持有独立的 Player 实例(Player.slotId = s-<index>);
+ * - 每个 grid cell 持有独立的 Player 实例(Player.playerId = s-<index>);
  * - 每个 Player 内部创建一个 <video> 或 <canvas> 渲染目标;
- * - Player → MonitorSlot → RenderPipeline 的链路不变,但 host 现在由 Player 管理 DOM 而非 <video> 节点;
+ * - Player → PlaybackEngine → RenderPipeline 的链路不变,但 host 现在由 Player 管理 DOM 而非 <video> 节点;
  * - 共享 TransportWorkerHub / DecoderWorkerHub 实例保持不变(N 个 Player 共享 1 个 transport.worker
  *   + 1 个 decoder.worker,资源开销不会爆炸)。
  *
@@ -318,8 +318,8 @@ style.textContent = `
     height: 100%;
   }
 
-  /* Video Slot */
-  .stress-slot {
+  /* Video Cell */
+  .stress-cell {
     position: relative;
     background: #000;
     border: 1px solid var(--border-color);
@@ -329,39 +329,39 @@ style.textContent = `
     min-height: 0;
     transition: border-color 0.3s ease, box-shadow 0.3s ease;
   }
-  .stress-slot:hover {
+  .stress-cell:hover {
     border-color: var(--accent-cyan);
     box-shadow: var(--shadow-glow);
   }
-  .stress-slot[data-status="playing"] {
+  .stress-cell[data-status="playing"] {
     border-color: var(--accent-green);
     box-shadow: 0 0 15px rgba(74, 222, 128, 0.2);
   }
-  .stress-slot[data-status="buffering"],
-  .stress-slot[data-status="connecting"] {
+  .stress-cell[data-status="buffering"],
+  .stress-cell[data-status="connecting"] {
     border-color: var(--accent-yellow);
     box-shadow: 0 0 15px rgba(251, 191, 36, 0.2);
   }
-  .stress-slot[data-status="reconnecting"] {
+  .stress-cell[data-status="reconnecting"] {
     border-color: var(--accent-yellow);
-    animation: slot-pulse 1.5s ease-in-out infinite;
+    animation: cell-pulse 1.5s ease-in-out infinite;
   }
-  .stress-slot[data-status="error"],
-  .stress-slot[data-status="no-signal"] {
+  .stress-cell[data-status="error"],
+  .stress-cell[data-status="no-signal"] {
     border-color: var(--accent-red);
     box-shadow: 0 0 15px rgba(248, 113, 113, 0.2);
   }
-  .stress-slot[data-status="paused"] {
+  .stress-cell[data-status="paused"] {
     border-color: var(--text-muted);
   }
 
-  @keyframes slot-pulse {
+  @keyframes cell-pulse {
     0%, 100% { border-color: var(--accent-yellow); box-shadow: 0 0 10px rgba(251, 191, 36, 0.2); }
     50% { border-color: var(--accent-cyan); box-shadow: 0 0 20px rgba(74, 214, 255, 0.4); }
   }
 
-  /* Slot Tag (top-left) */
-  .stress-slot__tag {
+  /* Cell Tag (top-left) */
+  .stress-cell__tag {
     position: absolute;
     top: 6px;
     left: 6px;
@@ -376,8 +376,8 @@ style.textContent = `
     border: 1px solid rgba(255, 255, 255, 0.1);
   }
 
-  /* Slot Live Info (bottom) */
-  .stress-slot__live {
+  /* Cell Live Info (bottom) */
+  .stress-cell__live {
     position: absolute;
     bottom: 0;
     left: 0;
@@ -392,51 +392,51 @@ style.textContent = `
     pointer-events: none;
     z-index: 10;
   }
-  .stress-slot__live .status {
+  .stress-cell__live .status {
     padding: 2px 6px;
     border-radius: var(--radius-sm);
     font-size: 9px;
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }
-  .stress-slot__live .status.ok {
+  .stress-cell__live .status.ok {
     color: var(--accent-green);
     background: rgba(74, 222, 128, 0.15);
   }
-  .stress-slot__live .status.warn {
+  .stress-cell__live .status.warn {
     color: var(--accent-yellow);
     background: rgba(251, 191, 36, 0.15);
   }
-  .stress-slot__live .status.err {
+  .stress-cell__live .status.err {
     color: var(--accent-red);
     background: rgba(248, 113, 113, 0.15);
   }
-  .stress-slot__live .fps {
+  .stress-cell__live .fps {
     color: var(--accent-cyan);
     font-size: 10px;
   }
 
   /* Player Container */
-  .stress-slot .hq-player {
+  .stress-cell .hq-player {
     width: 100% !important;
     height: 100% !important;
     position: absolute;
     inset: 0;
   }
-  .stress-slot .hq-player__stage {
+  .stress-cell .hq-player__stage {
     position: absolute;
     inset: 0;
     background: #000;
   }
-  .stress-slot .hq-player__stage video,
-  .stress-slot .hq-player__stage canvas {
+  .stress-cell .hq-player__stage video,
+  .stress-cell .hq-player__stage canvas {
     width: 100% !important;
     height: 100% !important;
     object-fit: contain;
   }
 
   /* Error Code Badge */
-  .stress-slot__tag::after {
+  .stress-cell__tag::after {
     content: attr(data-code);
     display: none;
     margin-left: 6px;
@@ -446,7 +446,7 @@ style.textContent = `
     border-radius: 3px;
     font-size: 9px;
   }
-  .stress-slot[data-code] .stress-slot__tag::after {
+  .stress-cell[data-code] .stress-cell__tag::after {
     display: inline-block;
   }
 
@@ -959,7 +959,7 @@ const modeSubtitle = document.getElementById('mode-subtitle') as HTMLElement;
 
 // ---------- 全局状态 ----------
 
-interface SlotMeter {
+interface PlayerMeter {
   index: number;
   player: Player | null;
   video: HTMLVideoElement | null;
@@ -975,7 +975,7 @@ interface SlotMeter {
   lastSnapshotAt: number;
 }
 
-let meters: SlotMeter[] = [];
+let meters: PlayerMeter[] = [];
 let totalFrames = 0;
 let totalLongTasks = 0;
 let worstLongTask = 0;
@@ -1028,26 +1028,26 @@ function rebuildGrid(): void {
   grid.style.gridTemplateRows = `repeat(${currentLayout.rows}, 1fr)`;
 
   for (let i = 0; i < currentLayout.count; i++) {
-    const slot = document.createElement('div');
-    slot.className = 'stress-slot';
-    slot.dataset.status = 'idle';
-    slot.dataset.index = String(i);
+    const cell = document.createElement('div');
+    cell.className = 'stress-cell';
+    cell.dataset.status = 'idle';
+    cell.dataset.index = String(i);
     const tag = document.createElement('div');
-    tag.className = 'stress-slot__tag';
+    tag.className = 'stress-cell__tag';
     tag.textContent = `#${i.toString().padStart(2, '0')} ${isWebRtcMode() ? 'webrtc' : 'mse'}`;
-    slot.appendChild(tag);
+    cell.appendChild(tag);
 
     const host = document.createElement('div');
     host.style.position = 'absolute';
     host.style.inset = '0';
-    slot.appendChild(host);
+    cell.appendChild(host);
 
     const live = document.createElement('div');
-    live.className = 'stress-slot__live';
+    live.className = 'stress-cell__live';
     live.innerHTML = `<span class="status" data-status="">idle</span><span class="fps">0.0 fps</span>`;
-    slot.appendChild(live);
+    cell.appendChild(live);
 
-    grid.appendChild(slot);
+    grid.appendChild(cell);
 
     meters.push({
       index: i,
@@ -1069,7 +1069,7 @@ function rebuildGrid(): void {
 
 // ---------- requestVideoFrameCallback 统计每路 fps ----------
 
-function attachRvfc(meter: SlotMeter): void {
+function attachRvfc(meter: PlayerMeter): void {
   const video = meter.video;
   if (!video || typeof video.requestVideoFrameCallback !== 'function') return;
   meter.cancelRvfc = false;
@@ -1112,7 +1112,7 @@ function buildSource(): SourceOptions {
   };
 }
 
-function connectOne(meter: SlotMeter, source: SourceOptions): void {
+function connectOne(meter: PlayerMeter, source: SourceOptions): void {
   meter.cancelRvfc = false;
   const protocol = source.protocol;
   // 压测页可能同时创建 64 个实例。示例只让第 1 路解码音频，避免多路同源声音叠加，
@@ -1141,29 +1141,29 @@ function connectOne(meter: SlotMeter, source: SourceOptions): void {
   attachRvfc(meter);
   if (meter.index === 0) updateAudioButton(player.isMuted());
 
-  // 外层 .stress-slot 节点;Player 内部 host 是 meter.container
-  const slotEl = meter.container.parentElement as HTMLElement | null;
+  // 外层 .stress-cell 节点;Player 内部 host 是 meter.container
+  const cellEl = meter.container.parentElement as HTMLElement | null;
 
   player.on('state', (status) => {
-    if (slotEl) {
-      slotEl.dataset.status = String(status);
+    if (cellEl) {
+      cellEl.dataset.status = String(status);
     }
     meter.statusLabel.textContent = String(status);
     meter.statusLabel.className = `status ${statusColorClass(status)}`;
-    if (status === 'playing' && slotEl) slotEl.removeAttribute('data-code');
+    if (status === 'playing' && cellEl) cellEl.removeAttribute('data-code');
   });
   player.on('stats', (stats) => {
     if (stats.lastError && stats.lastError.code && stats.status !== 'playing') {
-      if (slotEl) slotEl.dataset.code = stats.lastError.code;
-    } else if (stats.status === 'playing' && slotEl) {
-      slotEl.removeAttribute('data-code');
+      if (cellEl) cellEl.dataset.code = stats.lastError.code;
+    } else if (stats.status === 'playing' && cellEl) {
+      cellEl.removeAttribute('data-code');
     }
     if (stats.decoder) {
       meter.tag.textContent = `#${meter.index.toString().padStart(2, '0')} ${stats.decoder.backend}`;
     }
   });
   player.on('error', (err) => {
-    if (err.code && slotEl) slotEl.dataset.code = err.code;
+    if (err.code && cellEl) cellEl.dataset.code = err.code;
     if (meter.index === 0) log('error', `[s-${meter.index}] ${err.code}: ${err.message}`);
   });
   // player.on('timeUpdate', (err) => {
@@ -1212,7 +1212,7 @@ function connectAll(): void {
       log('info', `${meters.length} 路 ${backend} 通道已启动`);
       return;
     }
-    const meter = meters[i] as SlotMeter;
+    const meter = meters[i] as PlayerMeter;
     connectOne(meter, source);
     i += 1;
     if (step === 0) {
@@ -1297,8 +1297,8 @@ function refreshAggregate(): void {
   const now = performance.now();
 
   for (const meter of meters) {
-    const slot = meter.container.parentElement as HTMLElement | null;
-    const status = slot?.dataset.status ?? 'idle';
+    const cell = meter.container.parentElement as HTMLElement | null;
+    const status = cell?.dataset.status ?? 'idle';
     if (status === 'playing') playing += 1;
     else if (status === 'buffering') buffering += 1;
     else if (status === 'error' || status === 'no-signal') error += 1;

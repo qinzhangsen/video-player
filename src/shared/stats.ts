@@ -13,12 +13,12 @@ export type DecoderBackendTag =
   | 'webcodecs-sw';
 
 /**
- * 标准的槽位生命周期状态。
+ * 标准的播放实例生命周期状态。
  *
  * 渲染管线通过 `state` 事件发出权威状态转换；
- * {@link SlotStats.status} 镜像最新状态，供监控面板轮询。
+ * {@link PlayerStats.status} 镜像最新状态，供监控面板轮询。
  */
-export type SlotStatus =
+export type PlayerStatus =
   | 'idle'
   | 'connecting'
   | 'buffering'
@@ -45,24 +45,24 @@ export interface DecoderStats {
   dropped: number;
 }
 
-export interface SlotStats {
-  slotId: string;
+export interface PlayerStats {
+  playerId: string;
   transport?: TransportStats;
   decoder?: DecoderStats;
   /** 最近已呈现视频帧的 PTS，单位为毫秒。 */
   lastFramePts: number;
   lastFrameAt: number;
-  status: SlotStatus;
+  status: PlayerStatus;
   health: 'healthy' | 'warning' | 'critical';
   /**
-   * 槽位最近发出的结构化错误。连接成功（或重连成功）后清除，
+   * 播放实例最近发出的结构化错误。连接成功（或重连成功）后清除，
    * 便于监控面板区分历史错误。
    */
   lastError?: PipelineError;
 }
 
 /** 对外返回不可反向修改内部状态的统计快照。 */
-export function snapshotSlotStats(stats: SlotStats): SlotStats {
+export function snapshotPlayerStats(stats: PlayerStats): PlayerStats {
   return {
     ...stats,
     transport: stats.transport ? { ...stats.transport } : undefined,

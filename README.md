@@ -37,8 +37,8 @@
 - **Authoritative state machine** — pipelines emit `{ status, error }` events;
   `Player` mirrors them as a jessibuca-style `state` event; consumers subscribe
   once and never hand-roll transitions from media-element events.
-- **Per-slot reconnect jitter** — when 32+ players reconnect at once, each
-  slot's retry window is offset by an FNV-1a hash of its `slotId`, preventing
+- **Per-player reconnect jitter** — when 32+ players reconnect at once, each
+  player's retry window is offset by an FNV-1a hash of its `playerId`, preventing
   thundering-herd reconnects.
 - **ZLMediaKit WebRTC fallback** — H.265 receivers without WebRTC HEVC
   capability automatically fall back to WS-FLV + MSE.
@@ -274,13 +274,12 @@ next();
 ```
 
 The full stress demo (`/src/main.ts`) places 32 Players into an 8×4 grid and
-runs `requestVideoFrameCallback` per-slot FPS plus a `PerformanceObserver`
+runs `requestVideoFrameCallback` per-player FPS plus a `PerformanceObserver`
 long-task panel.
 
 Notes:
 
-- Active Player count per page is capped at `TransportWorkerHub.MAX_SLOTS = 64`
-  (decoder hub is 36). The constructor throws when exceeded.
+- Player instances are created on demand; all instances share the same transport / decoder workers.
 - Each Player has its own internal playback pipeline, while all instances share
   the same transport / decoder workers.
 - Always call `destroy()` when a Player leaves the page; otherwise its
@@ -300,7 +299,7 @@ package-specific extensions are listed together.
 | --- | --- | --- | --- |
 | `container` | `string \| HTMLElement` | **(required)** | CSS selector or HTMLElement. |
 | `width` / `height` | `number` | container size | Initial video window; falls back to `root.clientWidth`. |
-| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | Maps to MonitorSlot.setFitMode. |
+| `fitMode` | `'contain' \| 'stretch'` | `'contain'` | Maps to PlaybackEngine.setFitMode. |
 
 ### Protocol / backend
 
@@ -435,8 +434,8 @@ setWatermark(options: PlayerWatermarkOptions | null): void
 clearWatermark(): void
 
 // Status
-getStatus(): SlotStatus
-getStats(): SlotStats
+getStatus(): PlayerStatus
+getStats(): PlayerStats
 getSource(): SourceOptions | null
 getBackend(): RenderBackend
 
@@ -452,10 +451,10 @@ off<E>(event: E, listener: PlayerEventListener<E>): void
 | `play` | `play()` | `void` |
 | `pause` | `pause()` or paused state | `void` |
 | `error` | Any `ErrorCode` | `{ code: ErrorCode, message, cause? }` |
-| `stats` | Stats update (1–2 Hz) | `PlayerStatsPayload` (`SlotStats` + `currentSource`) |
+| `stats` | Stats update (1–2 Hz) | `PlayerStatsPayload` (`PlayerStats` + `currentSource`) |
 | `timeUpdate` | A video frame is displayed | `{ rawFlvPtsMs, displayTimeMs, currentTime, ... }` |
 | `rawFlvPts` | Each FLV video packet arrives | `{ rawFlvPtsMs }` (milliseconds) |
-| `state` | State changes (jessibuca-style) | `SlotStatus` |
+| `state` | State changes (jessibuca-style) | `PlayerStatus` |
 | `fullscreen` | Enter/exit fullscreen | `{ fullscreen }` |
 | `volume` | volume/muted change | `{ volume, muted }` |
 | `screenshot` | Capture complete | `{ blob, url, width, height, capturedAt }` |
@@ -471,13 +470,13 @@ off<E>(event: E, listener: PlayerEventListener<E>): void
 ### PlayerStatsPayload
 
 ```ts
-interface PlayerStatsPayload extends SlotStats {
+interface PlayerStatsPayload extends PlayerStats {
   currentSource: SourceOptions | null;
 }
 
-interface SlotStats {
-  slotId: string;
-  status: SlotStatus;
+interface PlayerStats {
+  playerId: string;
+  status: PlayerStatus;
   health: 'healthy' | 'warning' | 'critical';
   transport?: TransportStats;
   decoder?: DecoderStats;
@@ -538,7 +537,7 @@ import { ErrorCode, classifyError } from 'hq-video-player';
 
 player.on('error', ({ code, message }) => {
   if (classifyError(code) === 'fatal') {
-    pageOperator({ slot: player.slotId, code, message });
+    pageOperator({ player: player.playerId, code, message });
   }
 });
 
@@ -549,7 +548,7 @@ player.on('error', ({ code, message }) => {
 ## State machine
 
 Pipelines emit a single authoritative `state` event on every transition. The
-Player mirrors it as `state` and updates `SlotStats.status`.
+Player mirrors it as `state` and updates `PlayerStats.status`.
 
 ```text
        idle ──► connecting ──► buffering ──► playing
@@ -606,7 +605,7 @@ The pipeline automatically:
 - Sets HEVC codec preferences when `preferredCodec: 'h265'`.
 - Detects browser HEVC capability and falls back to MSE if `preferredCodec === 'h265'`
   and the browser does not advertise HEVC support.
-- Performs up to `maxIceRestartAttempts` ICE restarts (each jittered by `slotId`).
+- Performs up to `maxIceRestartAttempts` ICE restarts (each jittered by `playerId`).
 - Emits `state: reconnecting` between attempts and `state: error` when recovery is
   exhausted (or `state: reconnecting → playing` when the fallback succeeds).
 - Maps HTTP 401/403 from the signaling endpoint to `WEBRTC_SIGNALING_AUTH_FAILED`
@@ -620,14 +619,14 @@ When many Players reconnect at once (e.g. an upstream server restart), naive
 exponential backoff would synchronise every retry, recreating the storm:
 
 ```ts
-import { slotIdJitterMs } from 'hq-video-player';
+import { jitterMs } from 'hq-video-player';
 
 const baseDelay = 2000 * Math.pow(2, attempts);
-const jitter = slotIdJitterMs(player.slotId);  // 0..500 ms
+const jitter = jitterMs(player.playerId);  // 0..500 ms
 const delay = baseDelay + jitter;
 ```
 
-`slotIdJitterMs` is FNV-1a 32-bit over the slotId string — same slotId always
+`jitterMs` is FNV-1a 32-bit over the playerId string — same playerId always
 yields the same offset, so retries remain stable across reconnects.
 
 Applied at three call sites:
@@ -653,18 +652,11 @@ table below to migrate existing integrations.
 | `hqVideoPlayer.pause()` | iterate `players[]` → `player.pause()` |
 | `hqVideoPlayer.clear()` | iterate `players[]` → `player.destroy()` |
 | `hqVideoPlayer.create(opts)` | `new Player(opts)` |
-| `slot.on('status', …)` | `player.on('state', …)` |
-| `slot.on('error', …)` | `player.on('error', ({ code, message }) => …)` |
-| `slot.getStats()` | `player.getStats()` |
-| `slot.getPipeline().on('configured', …)` | `player.on('stats', …)` already carries backend |
 
 Migration steps:
 
 1. Replace `import { hqVideoPlayer } from 'hq-video-player'` with `import { Player } from 'hq-video-player'`.
 2. Replace `bindVideoChannel(videoEl, source, opts)` with `new Player({ container, source, ...opts }).play()`.
-3. Replace `slot.on('error', err => …)` with `player.on('error', ({ code, message }) => …)`.
-4. Replace `slot.getStats()`, `slot.getPipeline()`, etc. with `player.getStats()` / `player.getBackend()`.
-5. Replace slot helpers with the corresponding screenshot, record and watermark methods on `Player`.
 
 ---
 

@@ -1,6 +1,6 @@
 /**
  * 渲染管线统一抽象:把"解码 + 渲染"合并成一个对象,使三种后端(mse / wasm-ffmpeg / webcodecs-*)
- * 在 MonitorSlot 层对外形态一致。
+ * 在 PlaybackEngine 层对外形态一致。
  *
  * 设计要点:
  * - RenderTarget 用 kind 区分 canvas 和 video 元素;具体管线自行决定是否支持某类 target。
@@ -15,7 +15,7 @@ import type { SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import type { ErrorCode, ErrorSeverity, PipelineError } from '../shared/error-code';
 import type { StreamEndPayload } from '../shared/stream-end';
-import type { SlotStatus } from '../shared/stats';
+import type { PlayerStatus } from '../shared/stats';
 import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 
 export type RenderBackend =
@@ -32,7 +32,7 @@ export type RenderTarget =
 /**
  * 重新导出标准生命周期类型，调用方无需仅为标注回调类型而导入 `shared/stats`。
  */
-export type RenderStatus = SlotStatus;
+export type RenderStatus = PlayerStatus;
 
 export interface RenderPipelineStats {
   backend: RenderBackend;
@@ -77,7 +77,7 @@ export interface RenderPipeline {
 
   /**
    * 可选:如果 true,管线自己管理传输层(WebSocket 握手、字节接收、解复用、fMP4 mux
-   * 全部内部完成,例如 FLV/MSE Player)。MonitorSlot 会跳过 TransportWorkerClient 的创建,
+   * 全部内部完成,例如 FLV/MSE Player)。PlaybackEngine 会跳过 TransportWorkerClient 的创建,
    * 改为调用 `load(source)` 启动。
    */
   readonly ownsTransport?: boolean;
@@ -87,23 +87,23 @@ export interface RenderPipeline {
   detach(): void;
 
   /**
-   * 当 ownsTransport === true 时由 MonitorSlot.start() 调用,代替 transport.start(source)。
+   * 当 ownsTransport === true 时由 PlaybackEngine.start() 调用,代替 transport.start(source)。
    * 默认实现 no-op。
    */
   load?(source: SourceOptions): void;
   /**
-   * 软暂停（可选）。MonitorSlot.pause() 优先调用此方法，避免销毁式 unload。
+   * 软暂停（可选）。PlaybackEngine.pause() 优先调用此方法，避免销毁式 unload。
    * 同一管线后续可被 resume() 唤醒。
    */
   pause?(): void;
   /**
-   * 软恢复（可选）。与 pause() 配对，MonitorSlot.resume() 优先调用。
+   * 软恢复（可选）。与 pause() 配对，PlaybackEngine.resume() 优先调用。
    */
   resume?(): Promise<void>;
   /** fatal 后原地重建内部媒体资源；不需要恢复的管线可以省略。 */
   recover?(): void;
   /**
-   * 硬销毁（可选）。MonitorSlot 仅在 destroy/dispose 时调用；pause 不会触发。
+   * 硬销毁（可选）。PlaybackEngine 仅在 destroy/dispose 时调用；pause 不会触发。
    */
   unload?(): void;
 

@@ -1,4 +1,4 @@
-import type { SlotStatus } from './stats';
+import type { PlayerStatus } from './stats';
 
 export type PlaybackTimeInput = number | string;
 
@@ -21,7 +21,7 @@ export interface PlaybackTimeSnapshot {
   duration: number | null;
   /** Expected playback duration in milliseconds, when both range endpoints are known. */
   durationMs: number | null;
-  state: SlotStatus;
+  state: PlayerStatus;
 }
 
 export interface PlaybackClockOptions {
@@ -78,7 +78,7 @@ export class PlaybackClock {
     this.lastPtsMs = ptsMs;
   }
 
-  snapshot(state: SlotStatus, rawFlvPtsMs: number | null = null): PlaybackTimeSnapshot {
+  snapshot(state: PlayerStatus, rawFlvPtsMs: number | null = null): PlaybackTimeSnapshot {
     const currentTimeMs = this.firstPtsMs === null || this.lastPtsMs === null
       ? null
       : Math.max(0, this.lastPtsMs - this.firstPtsMs);

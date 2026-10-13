@@ -27,7 +27,7 @@ import {
   RenderPipelineEmitter,
 } from './types';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
-import { slotIdJitterMs } from '../shared/jitter';
+import { jitterMs } from '../shared/jitter';
 import {
   DEFAULT_FIRST_FRAME_TIMEOUT_MS,
   DEFAULT_ICE_DISCONNECT_GRACE_MS,
@@ -49,7 +49,7 @@ interface ZlmAnswer {
 }
 
 export interface WebRtcRendererPipelineOptions {
-  slotId?: string;
+  playerId?: string;
   audio?: AudioEngine;
   assets?: DecoderAssetOptions;
   videoBuffer?: number;
@@ -60,7 +60,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   readonly backend = 'webrtc' as const;
   readonly ownsTransport = true;
 
-  private readonly slotId: string;
+  private readonly playerId: string;
   private readonly audio: AudioEngine;
   private readonly assets?: DecoderAssetOptions;
   private readonly videoBuffer?: number;
@@ -100,7 +100,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
   constructor(opts: WebRtcRendererPipelineOptions = {}) {
     super();
-    this.slotId = opts.slotId ?? 'webrtc-unknown';
+    this.playerId = opts.playerId ?? 'webrtc-unknown';
     this.audio = opts.audio ?? new AudioEngine();
     this.assets = opts.assets;
     this.videoBuffer = opts.videoBuffer;
@@ -500,7 +500,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.active = 'mse';
     this.stats = { backend: 'mse', fps: 0, dropped: 0 };
     const mse = new MseRendererPipeline({
-      slotId: `${this.slotId}-fallback`,
+      playerId: `${this.playerId}-fallback`,
       audio: this.audio,
       assets: this.assets,
       videoBuffer: this.videoBuffer,
@@ -530,7 +530,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     }
     this.reconnectAttempts += 1;
     const baseDelay = source.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS;
-    const delay = reconnectDelayMs(this.slotId, baseDelay, this.reconnectAttempts);
+    const delay = reconnectDelayMs(this.playerId, baseDelay, this.reconnectAttempts);
     this.emitReconnecting(code, `${message}; retry #${this.reconnectAttempts} in ${delay}ms`,
       { attempt: this.reconnectAttempts, baseDelay, delay });
     this.reconnectTimer = window.setTimeout(() => {
@@ -630,7 +630,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private installFrozenWatchdog(): void {
     this.clearFrozenWatchdog();
     const timeoutMs = this.source?.firstFrameTimeoutMs ?? DEFAULT_FIRST_FRAME_TIMEOUT_MS;
-    const jitter = slotIdJitterMs(this.slotId, 200);
+    const jitter = jitterMs(this.playerId, 200);
     this.frozenWatchdogTimer = window.setTimeout(() => {
       this.frozenWatchdogTimer = null;
       if (this.state !== 'playing' && this.state !== 'error' && this.state !== 'paused') {
@@ -656,7 +656,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       source.signalingTimeoutMs ?? DEFAULT_SIGNALING_TIMEOUT_MS,
     );
     try {
-      return await requestZlmAnswer(this.slotId, source, offerSdp, controller.signal);
+      return await requestZlmAnswer(this.playerId, source, offerSdp, controller.signal);
     } finally {
       window.clearTimeout(timeout);
       if (this.signalingController === controller) this.signalingController = null;
@@ -687,7 +687,7 @@ function supportsWebRtcHevc(): boolean {
  * 调用方可将其交给 `emitFatal` / `emitReconnecting` 处理。
  */
 async function requestZlmAnswer(
-  slotId: string,
+  playerId: string,
   source: SourceOptions,
   offerSdp: string,
   signal: AbortSignal,
@@ -737,7 +737,7 @@ async function requestZlmAnswer(
     if (error instanceof Error && (error as Error & { code?: ErrorCode }).code) {
       throw error;
     }
-    const err = new SignalingError(`Signaling request failed (${slotId}): ${errorMessage(error)}`);
+    const err = new SignalingError(`Signaling request failed (${playerId}): ${errorMessage(error)}`);
     throw err;
   }
 }
