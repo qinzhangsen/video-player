@@ -2,7 +2,7 @@
   "name": "@hq-video/mse-player",
   "version": "0.1.0",
   "private": true,
-  "description": "Low-latency FLV and MPEG-TS player built on Media Source Extensions",
+  "description": "Low-latency FLV player built on Media Source Extensions",
   "types": "./d.ts/mse-player.d.ts",
   "repository": {
     "type": "git",
@@ -11,11 +11,7 @@
   "keywords": [
     "html5",
     "flv",
-    "mpegts",
-    "m2ts",
-    "mse",
-    "arib",
-    "dvb"
+    "mse"
   ],
   "engines": {
     "node": ">=20.9.0"

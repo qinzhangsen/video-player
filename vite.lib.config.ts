@@ -10,7 +10,7 @@ export default defineConfig({
       // 发布构建直接内嵌 workspace MSE Player 源码，不依赖独立产物。
       { find: /^@hq-video\/mse-player$/, replacement: workspaceMsePlayerEntry },
       {
-        find: /^@hq-video\/fmp4-remuxer(?:\/(flv|ts|remux|mpegts))?$/,
+        find: /^@hq-video\/fmp4-remuxer(?:\/(flv|remux|mpegts))?$/,
         replacement: `${workspaceFmp4RemuxerSource}/$1`,
         customResolver(source, importer, options) {
           const resolvedSource = source.endsWith('/') ? `${source}index.ts` : `${source}.ts`;

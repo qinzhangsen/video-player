@@ -135,6 +135,13 @@ test('FLV demux output is independent of network chunk boundaries', () => {
   assert.deepEqual([...fragmented.video[0].data], [...whole.video[0].data]);
 });
 
+test('FLV probe does not accept MPEG-TS input', () => {
+  const packets = new Uint8Array(188 * 3);
+  packets[0] = packets[188] = packets[376] = 0x47;
+  assert.deepEqual(FlvDemuxer.probe(packets), { match: false });
+  assert.deepEqual(MpegtsFlvDemuxerAdapter.probe(packets), { match: false });
+});
+
 test('emits G.711 as external audio instead of an MP4 audio track', () => {
   const header = Uint8Array.of(0x46, 0x4c, 0x56, 1, 4, 0, 0, 0, 9);
   const data = concat(header, u32(0), tag(8, 25, Uint8Array.of(0x70, 1, 2, 3, 4)));

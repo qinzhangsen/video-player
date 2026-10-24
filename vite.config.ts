@@ -15,7 +15,7 @@ export default defineConfig({
       // 直接把 workspace MSE Player 源码纳入主包，避免先生成独立产物。
       { find: /^@hq-video\/mse-player$/, replacement: workspaceMsePlayerEntry },
       {
-        find: /^@hq-video\/fmp4-remuxer(?:\/(flv|ts|remux|mpegts))?$/,
+        find: /^@hq-video\/fmp4-remuxer(?:\/(flv|remux|mpegts))?$/,
         replacement: `${workspaceFmp4RemuxerSource}/$1`,
         customResolver(source, importer, options) {
           const resolvedSource = source.endsWith('/') ? `${source}index.ts` : `${source}.ts`;
@@ -30,7 +30,6 @@ export default defineConfig({
       '@hq-video/mse-player',
       '@hq-video/fmp4-remuxer',
       '@hq-video/fmp4-remuxer/flv',
-      '@hq-video/fmp4-remuxer/ts',
       '@hq-video/fmp4-remuxer/remux',
       '@hq-video/fmp4-remuxer/mpegts',
     ],

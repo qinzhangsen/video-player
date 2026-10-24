@@ -1,5 +1,4 @@
-// 兼容聚合入口；新调用方应优先使用 /flv、/ts、/remux 或 /mpegts 子入口。
+// 兼容聚合入口；新调用方优先使用 /flv、/remux，/mpegts 仅保留旧适配器入口。
 export * from './flv.js';
-export * from './ts.js';
 export * from './remux.js';
 export * from './mpegts.js';

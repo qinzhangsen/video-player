@@ -21,7 +21,7 @@ import Log from '../utils/logger.js';
 import Browser from '../utils/browser.js';
 import MediaInfo from './media-info.js';
 import MP4Remuxer from '../remux/mp4-remuxer.js';
-import {MpegtsFlvDemuxerAdapter, MpegtsRemuxerAdapter, MpegtsTsDemuxerAdapter} from '@hq-video/fmp4-remuxer/mpegts';
+import {MpegtsFlvDemuxerAdapter, MpegtsRemuxerAdapter} from '@hq-video/fmp4-remuxer/mpegts';
 import DemuxErrors from '../demux/demux-errors.js';
 import IOController from '../io/io-controller.js';
 import TransmuxingEvents from './transmuxing-events';
@@ -77,7 +77,7 @@ class TransmuxingController {
         }
 
         this._mediaInfo = null;
-        /** @type {MpegtsFlvDemuxerAdapter | MpegtsTsDemuxerAdapter} */
+        /** @type {MpegtsFlvDemuxerAdapter} */
         this._demuxer = null;
         this._remuxer = null;
         this._ioctl = null;
@@ -257,7 +257,7 @@ class TransmuxingController {
             // byteStart == 0, Initial data, probe it first
             let probeData = null;
 
-            // Try probing input data as FLV first
+            // Format selection stays here so another demux adapter can be added later.
             probeData = MpegtsFlvDemuxerAdapter.probe(data);
             if (probeData.match) {
                 // Hit as FLV
@@ -266,23 +266,12 @@ class TransmuxingController {
             }
 
             if (!probeData.match && !probeData.needMoreData) {
-                // Non-FLV, try MPEG-TS probe
-                probeData = MpegtsTsDemuxerAdapter.probe(data);
-                if (probeData.match) {
-                    // Hit as MPEG-TS
-                    this._setupTSDemuxerRemuxer(probeData);
-                    consumed = this._demuxer.parseChunks(data, byteStart);
-                }
-            }
-
-            if (!probeData.match && !probeData.needMoreData) {
-                // Both probing as FLV / MPEG-TS failed, report error
-                probeData = null;
-                Log.e(this.TAG, 'Non MPEG-TS/FLV, Unsupported media type!');
+                // No registered demuxer recognizes the stream.
+                Log.e(this.TAG, 'Unsupported media type: expected FLV');
                 Promise.resolve().then(() => {
                     this._internalAbort();
                 });
-                this._emitter.emit(TransmuxingEvents.DEMUX_ERROR, DemuxErrors.FORMAT_UNSUPPORTED, 'Non MPEG-TS/FLV, Unsupported media type!');
+                this._emitter.emit(TransmuxingEvents.DEMUX_ERROR, DemuxErrors.FORMAT_UNSUPPORTED, 'Unsupported media type: expected FLV');
                 // Leave consumed as 0
             }
         }
@@ -324,33 +313,6 @@ class TransmuxingController {
         this._remuxer.bindDataSource(this._demuxer
                         .bindDataSource(this._ioctl
         ));
-
-        this._remuxer.onInitSegment = this._onRemuxerInitSegmentArrival.bind(this);
-        this._remuxer.onMediaSegment = this._onRemuxerMediaSegmentArrival.bind(this);
-    }
-
-    _setupTSDemuxerRemuxer(probeData) {
-        const demuxer = this._demuxer = new MpegtsTsDemuxerAdapter(probeData, this._config);
-
-        if (!this._remuxer) {
-            this._remuxer = this._createRemuxer();
-        }
-
-        demuxer.onError = this._onDemuxException.bind(this);
-        demuxer.onMediaInfo = this._onMediaInfo.bind(this);
-        demuxer.onMetaDataArrived = this._onMetaDataArrived.bind(this);
-        demuxer.onTimedID3Metadata = this._onTimedID3Metadata.bind(this);
-        demuxer.onPGSSubtitleData = this._onPGSSubtitle.bind(this);
-        demuxer.onSynchronousKLVMetadata = this._onSynchronousKLVMetadata.bind(this);
-        demuxer.onAsynchronousKLVMetadata = this._onAsynchronousKLVMetadata.bind(this);
-        demuxer.onSMPTE2038Metadata = this._onSMPTE2038Metadata.bind(this);
-        demuxer.onSEI = this._onSEI.bind(this);
-        demuxer.onSCTE35Metadata = this._onSCTE35Metadata.bind(this);
-        demuxer.onPESPrivateDataDescriptor = this._onPESPrivateDataDescriptor.bind(this);
-        demuxer.onPESPrivateData = this._onPESPrivateData.bind(this);
-
-        this._remuxer.bindDataSource(this._demuxer);
-        this._demuxer.bindDataSource(this._ioctl);
 
         this._remuxer.onInitSegment = this._onRemuxerInitSegmentArrival.bind(this);
         this._remuxer.onMediaSegment = this._onRemuxerMediaSegmentArrival.bind(this);
@@ -433,74 +395,6 @@ class TransmuxingController {
         this._emitter.emit(TransmuxingEvents.EXTERNAL_AUDIO_RESET);
     }
 
-    _onTimedID3Metadata(timed_id3_metadata) {
-        const timestamp_base = this._remuxer.getTimestampBase();
-        if (timestamp_base == undefined) { return; }
-
-        if (timed_id3_metadata.pts != undefined) {
-            timed_id3_metadata.pts -= timestamp_base;
-        }
-
-        if (timed_id3_metadata.dts != undefined) {
-            timed_id3_metadata.dts -= timestamp_base;
-        }
-
-        this._emitter.emit(TransmuxingEvents.TIMED_ID3_METADATA_ARRIVED, timed_id3_metadata);
-    }
-
-    _onPGSSubtitle(pgs_data) {
-        const timestamp_base = this._remuxer.getTimestampBase();
-        if (timestamp_base == undefined) { return; }
-
-        if (pgs_data.pts != undefined) {
-            pgs_data.pts -= timestamp_base;
-        }
-
-        if (pgs_data.dts != undefined) {
-            pgs_data.dts -= timestamp_base;
-        }
-
-        this._emitter.emit(TransmuxingEvents.PGS_SUBTITLE_ARRIVED, pgs_data);
-    }
-
-    _onSynchronousKLVMetadata(synchronous_klv_metadata) {
-        const timestamp_base = this._remuxer.getTimestampBase();
-        if (timestamp_base == undefined) { return; }
-
-        if (synchronous_klv_metadata.pts != undefined) {
-            synchronous_klv_metadata.pts -= timestamp_base;
-        }
-
-        if (synchronous_klv_metadata.dts != undefined) {
-            synchronous_klv_metadata.dts -= timestamp_base;
-        }
-
-        this._emitter.emit(TransmuxingEvents.SYNCHRONOUS_KLV_METADATA_ARRIVED, synchronous_klv_metadata);
-    }
-
-    _onAsynchronousKLVMetadata(asynchronous_klv_metadata) {
-        this._emitter.emit(TransmuxingEvents.ASYNCHRONOUS_KLV_METADATA_ARRIVED, asynchronous_klv_metadata);
-    }
-
-    _onSMPTE2038Metadata(smpte2038_metadata) {
-        const timestamp_base = this._remuxer.getTimestampBase();
-        if (timestamp_base == undefined) { return; }
-
-        if (smpte2038_metadata.pts != undefined) {
-            smpte2038_metadata.pts -= timestamp_base;
-        }
-
-        if (smpte2038_metadata.dts != undefined) {
-            smpte2038_metadata.dts -= timestamp_base;
-        }
-
-        if (smpte2038_metadata.nearest_pts != undefined) {
-            smpte2038_metadata.nearest_pts -= timestamp_base;
-        }
-
-        this._emitter.emit(TransmuxingEvents.SMPTE2038_METADATA_ARRIVED, smpte2038_metadata);
-    }
-
     _onSEI(sei_data) {
         const timestamp_base = this._remuxer.getTimestampBase();
         if (timestamp_base == undefined) { return; }
@@ -510,44 +404,6 @@ class TransmuxingController {
         }
 
         this._emitter.emit(TransmuxingEvents.SEI_ARRIVED, sei_data);
-    }
-
-    _onSCTE35Metadata(scte35) {
-        const timestamp_base = this._remuxer.getTimestampBase();
-        if (timestamp_base == undefined) { return; }
-
-        if (scte35.pts != undefined) {
-            scte35.pts -= timestamp_base;
-        }
-
-        if (scte35.nearest_pts != undefined) {
-            scte35.nearest_pts -= timestamp_base;
-        }
-
-        this._emitter.emit(TransmuxingEvents.SCTE35_METADATA_ARRIVED, scte35);
-    }
-
-    _onPESPrivateDataDescriptor(descriptor) {
-        this._emitter.emit(TransmuxingEvents.PES_PRIVATE_DATA_DESCRIPTOR, descriptor);
-    }
-
-    _onPESPrivateData(private_data) {
-        const timestamp_base = this._remuxer.getTimestampBase();
-        if (timestamp_base == undefined) { return; }
-
-        if (private_data.pts != undefined) {
-            private_data.pts -= timestamp_base;
-        }
-
-        if (private_data.nearest_pts != undefined) {
-            private_data.nearest_pts -= timestamp_base;
-        }
-
-        if (private_data.dts != undefined) {
-            private_data.dts -= timestamp_base;
-        }
-
-        this._emitter.emit(TransmuxingEvents.PES_PRIVATE_DATA_ARRIVED, private_data);
     }
 
     _onIOSeeked() {

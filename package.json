@@ -15,7 +15,6 @@
     "h264",
     "h265",
     "hevc",
-    "mpegts",
     "media-source",
     "webcodecs",
     "webgl",

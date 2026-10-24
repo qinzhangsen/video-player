@@ -20,7 +20,7 @@ import Log from '../utils/logger.js';
 import {BaseLoader, LoaderStatus, LoaderErrors} from './loader.js';
 import {RuntimeException} from '../utils/exception.js';
 
-// For MPEG-TS/FLV over WebSocket live stream
+// FLV over WebSocket live stream
 class WebSocketLoader extends BaseLoader {
     [key: string]: any;
     static [key: string]: any;

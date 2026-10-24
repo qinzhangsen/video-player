@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath, URL } from 'node:url';
 import test from 'node:test';
 import { build } from 'vite';
@@ -47,3 +48,13 @@ for (const [name, entry] of [['aggregate', aggregateEntry], ['flv subpath', flvE
     assert.doesNotMatch(code, /MpegtsTsDemuxerAdapter/);
   });
 }
+
+test('package entry does not emit an MPEG-TS subpath or parser', async () => {
+  const dist = new URL('../dist/', import.meta.url);
+  const outputFiles = await readdir(dist);
+  assert.equal(outputFiles.some((name) => /^ts\.(?:js|d\.ts)/.test(name)), false);
+  const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(Object.hasOwn(packageJson.exports, './ts'), false);
+  const code = await readFile(aggregateEntry, 'utf8');
+  assert.doesNotMatch(code, /TsDemuxer|MpegtsTsDemuxerAdapter|SCTE35/);
+});

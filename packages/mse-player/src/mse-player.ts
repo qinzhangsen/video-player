@@ -45,10 +45,11 @@ function createPlayer(mediaDataSource, optionalConfig) {
 
     switch (mds.type) {
         case 'mse':
-        case 'mpegts':
-        case 'm2ts':
         case 'flv':
             return new MSEPlayer(mds, optionalConfig);
+        case 'mpegts':
+        case 'm2ts':
+            throw new InvalidArgumentException('MPEG-TS input is not supported in this build');
         default:
             return new NativePlayer(mds, optionalConfig);
     }

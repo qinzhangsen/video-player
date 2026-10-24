@@ -15,10 +15,6 @@
       "types": "./dist/flv.d.ts",
       "import": "./dist/flv.js"
     },
-    "./ts": {
-      "types": "./dist/ts.d.ts",
-      "import": "./dist/ts.js"
-    },
     "./remux": {
       "types": "./dist/remux.d.ts",
       "import": "./dist/remux.js"
@@ -36,8 +32,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "prepare": "tsc -p tsconfig.json",
+    "build": "rimraf dist && tsc -b tsconfig.json --force",
+    "prepare": "pnpm run build",
     "test": "pnpm run build && node --test tests/*.test.mjs"
   },
   "license": "Apache-2.0"
