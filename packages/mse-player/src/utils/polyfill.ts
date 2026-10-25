@@ -17,9 +17,6 @@
  */
 
 class Polyfill {
-    [key: string]: any;
-    static [key: string]: any;
-
     static install() {
         // ES6 Object.setPrototypeOf
         Object.setPrototypeOf = Object.setPrototypeOf || function (obj, proto) {

@@ -4,6 +4,7 @@ import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/mess
 import type { DecoderBackend } from '../decoder/IDecoder';
 import type { DecoderWorkerHandlers } from './DecoderWorkerClient';
 import { RestartableWorkerHost } from './RestartableWorkerHost';
+import { ErrorCode } from '../shared/error-code';
 
 
 interface DecoderState {
@@ -76,7 +77,11 @@ export class DecoderWorkerHub {
 
   private notifyWorkerFailure(message: string): void {
     for (const state of this.states.values()) state.awaitingKeyframe = Boolean(state.video);
-    const error = { code: 'WORKER', fatal: true, message: `Decoder worker crashed: ${message}` };
+    const error = {
+      code: ErrorCode.WORKER_CRASHED,
+      fatal: true,
+      message: `Decoder worker crashed: ${message}`,
+    };
     for (const handler of this.handlers.values()) handler.onError?.(error);
   }
 
@@ -98,7 +103,8 @@ export class DecoderWorkerHub {
         } catch (error) {
           msg.frame.close();
           handlers.onError?.({
-            code: 'FRAME_DELIVERY', fatal: false,
+            code: ErrorCode.WORKER_INTERNAL,
+            fatal: false,
             message: error instanceof Error ? error.message : String(error),
           });
         }

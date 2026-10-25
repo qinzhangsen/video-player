@@ -19,6 +19,8 @@
 import Log from '../utils/logger.js';
 import Browser from '../utils/browser.js';
 import {BaseLoader, LoaderStatus, LoaderErrors} from './loader.js';
+import type {LoaderErrorType, LoaderRange, LoaderSeekHandler} from './loader.js';
+import type {MediaSegmentSource, PlayerConfig} from '../types';
 import {RuntimeException} from '../utils/exception.js';
 
 /* fetch + stream IO loader. Currently working on chrome 43+.
@@ -28,8 +30,15 @@ import {RuntimeException} from '../utils/exception.js';
  * stream spec  https://streams.spec.whatwg.org/
  */
 class FetchStreamLoader extends BaseLoader {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private readonly _seekHandler: LoaderSeekHandler;
+    private readonly _config: PlayerConfig;
+    private _requestAbort: boolean;
+    private _abortController: AbortController | null;
+    private _contentLength: number | null;
+    private _receivedLength: number;
+    private _dataSource: MediaSegmentSource;
+    private _range: LoaderRange;
 
     static isSupported() {
         try {
@@ -242,7 +251,7 @@ class FetchStreamLoader extends BaseLoader {
             }
 
             this._status = LoaderStatus.kError;
-            let type: any = 0;
+            let type: LoaderErrorType = LoaderErrors.EXCEPTION;
             let info = null;
 
             if ((e.code === 19 || e.message === 'network error') && // NETWORK_ERR

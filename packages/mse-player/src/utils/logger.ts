@@ -19,10 +19,17 @@
 import EventEmitter from 'events';
 
 class Log {
-    [key: string]: any;
-    static [key: string]: any;
+    static GLOBAL_TAG: string;
+    static FORCE_GLOBAL_TAG: boolean;
+    static ENABLE_ERROR: boolean;
+    static ENABLE_INFO: boolean;
+    static ENABLE_WARN: boolean;
+    static ENABLE_DEBUG: boolean;
+    static ENABLE_VERBOSE: boolean;
+    static ENABLE_CALLBACK: boolean;
+    static emitter: EventEmitter;
 
-    static e(tag, msg) {
+    static e(tag: string, msg: string): void {
         if (!tag || Log.FORCE_GLOBAL_TAG)
             tag = Log.GLOBAL_TAG;
 
@@ -45,7 +52,7 @@ class Log {
         }
     }
 
-    static i(tag, msg) {
+    static i(tag: string, msg: string): void {
         if (!tag || Log.FORCE_GLOBAL_TAG)
             tag = Log.GLOBAL_TAG;
 
@@ -66,7 +73,7 @@ class Log {
         }
     }
 
-    static w(tag, msg) {
+    static w(tag: string, msg: string): void {
         if (!tag || Log.FORCE_GLOBAL_TAG)
             tag = Log.GLOBAL_TAG;
 
@@ -87,7 +94,7 @@ class Log {
         }
     }
 
-    static d(tag, msg) {
+    static d(tag: string, msg: string): void {
         if (!tag || Log.FORCE_GLOBAL_TAG)
             tag = Log.GLOBAL_TAG;
 
@@ -108,7 +115,7 @@ class Log {
         }
     }
 
-    static v(tag, msg) {
+    static v(tag: string, msg: string): void {
         if (!tag || Log.FORCE_GLOBAL_TAG)
             tag = Log.GLOBAL_TAG;
 

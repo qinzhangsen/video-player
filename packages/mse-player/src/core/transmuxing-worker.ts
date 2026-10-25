@@ -25,13 +25,13 @@ import TransmuxingEvents from './transmuxing-events';
 /* post message to worker:
    data: {
        cmd: string
-       param: any
+       param: unknown
    }
 
    receive message from worker:
    data: {
        msg: string,
-       data: any
+       data: unknown
    }
  */
 

@@ -21,13 +21,68 @@ import Log from '../utils/logger.js';
 import Browser from '../utils/browser.js';
 import MSEEvents from './mse-events';
 import {IllegalStateException} from '../utils/exception.js';
+import type { PlayerConfig } from '../types';
+
+type TrackType = 'audio' | 'video';
+
+type InitSegment = {
+    type: TrackType;
+    container: string;
+    codec?: string;
+    data?: ArrayBuffer;
+    mediaDuration: number;
+    timestampOffset?: number;
+};
+
+type MediaSegment = {
+    type: TrackType;
+    data?: ArrayBuffer;
+    timestampOffset?: number;
+};
+
+type PendingSegment = InitSegment | MediaSegment;
+type TimeRange = { start: number; end: number };
+type MediaElementProxy = {
+    getCurrentTime(): number;
+    getReadyState(): number;
+};
+type ManagedMediaSourceLike = MediaSource & {
+    streaming?: boolean;
+    handle?: MediaProvider & Transferable;
+};
+type MSEEventHandlers = {
+    onSourceOpen: () => void;
+    onSourceEnded: () => void;
+    onSourceClose: () => void;
+    onStartStreaming: () => void;
+    onEndStreaming: () => void;
+    onQualityChange: () => void;
+    onSourceBufferError: (event: Event) => void;
+    onSourceBufferUpdateEnd: () => void;
+};
 
 // Media Source Extensions controller
 class MSEController {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private _config: PlayerConfig;
+    private _emitter: EventEmitter;
+    private _mediaSource: ManagedMediaSourceLike | null;
+    private _mediaSourceObjectURL: string | null;
+    private _mediaElementProxy: MediaElementProxy | null;
+    private _useManagedMediaSource: boolean;
+    private _isBufferFull: boolean;
+    private _hasPendingEos: boolean;
+    private _requireSetMediaDuration: boolean;
+    private _pendingMediaDuration: number;
+    private _pendingSourceBufferInit: InitSegment[];
+    private _mimeTypes: Record<TrackType, string | null>;
+    private _sourceBuffers: Record<TrackType, SourceBuffer | null>;
+    private _lastInitSegments: Record<TrackType, InitSegment | null>;
+    private _pendingSegments: Record<TrackType, PendingSegment[]>;
+    private _pendingRemoveRanges: Record<TrackType, TimeRange[]>;
+    private e: MSEEventHandlers;
 
-    constructor(config) {
+    constructor(config: PlayerConfig) {
         this.TAG = 'MSEController';
 
         this._config = config;
@@ -93,9 +148,7 @@ class MSEController {
         if (this._mediaSourceObjectURL) {
             this.revokeObjectURL();
         }
-        this.e = null;
         this._emitter.removeAllListeners();
-        this._emitter = null;
     }
 
     on(event, listener) {
@@ -136,8 +189,7 @@ class MSEController {
                 // pending segments should be discard
                 const ps = this._pendingSegments[type];
                 ps.splice(0, ps.length);
-                this._pendingSegments[type] = null;
-                this._pendingRemoveRanges[type] = null;
+                this._pendingRemoveRanges[type].splice(0);
                 this._lastInitSegments[type] = null;
 
                 // remove all sourcebuffers

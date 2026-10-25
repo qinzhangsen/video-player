@@ -32,32 +32,36 @@ export type WorkerCommandOp =
     | 'pause_transmuxer'
     | 'resume_transmuxer';
 
-export type WorkerCommandPacket = {
-    cmd: WorkerCommandOp,
+type WorkerCommandPacketBase<TCommand extends WorkerCommandOp> = {
+    cmd: TCommand,
 };
 
-export type WorkerCommandPacketInit = WorkerCommandPacket & {
-    cmd: 'init',
+export type WorkerCommandPacketInit = WorkerCommandPacketBase<'init'> & {
     media_data_source: MediaDataSource,
     config: PlayerConfig,
 };
 
-export type WorkerCommandPacketLoggingConfig = WorkerCommandPacket & {
-    cmd: 'logging_config',
+export type WorkerCommandPacketLoggingConfig = WorkerCommandPacketBase<'logging_config'> & {
     logging_config: LoggingConfig,
 };
 
-export type WorkerCommandPacketUnbufferedSeek = WorkerCommandPacket & {
-    cmd: 'unbuffered_seek',
+export type WorkerCommandPacketUnbufferedSeek = WorkerCommandPacketBase<'unbuffered_seek'> & {
     milliseconds: number,
 };
 
-export type WorkerCommandPacketTimeUpdate = WorkerCommandPacket & {
-    cmd: 'timeupdate',
+export type WorkerCommandPacketTimeUpdate = WorkerCommandPacketBase<'timeupdate'> & {
     current_time: number,
 };
 
-export type WorkerCommandPacketReadyStateChange = WorkerCommandPacket & {
-    cmd: 'readystatechange',
+export type WorkerCommandPacketReadyStateChange = WorkerCommandPacketBase<'readystatechange'> & {
     ready_state: number,
 };
+
+export type WorkerCommandPacket =
+    | WorkerCommandPacketInit
+    | WorkerCommandPacketLoggingConfig
+    | WorkerCommandPacketUnbufferedSeek
+    | WorkerCommandPacketTimeUpdate
+    | WorkerCommandPacketReadyStateChange
+    | WorkerCommandPacketBase<'destroy' | 'initialize_mse' | 'shutdown_mse' | 'load' | 'unload'
+        | 'pause_transmuxer' | 'resume_transmuxer'>;

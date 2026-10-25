@@ -18,12 +18,16 @@
 
 import Log from '../utils/logger.js';
 import {BaseLoader, LoaderStatus, LoaderErrors} from './loader.js';
+import type {MediaSegmentSource} from '../types';
 import {RuntimeException} from '../utils/exception.js';
 
 // FLV over WebSocket live stream
 class WebSocketLoader extends BaseLoader {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private _ws: WebSocket | null;
+    private _requestAbort: boolean;
+    private _receivedLength: number;
+    private _dataSource: MediaSegmentSource;
 
     static isSupported() {
         try {

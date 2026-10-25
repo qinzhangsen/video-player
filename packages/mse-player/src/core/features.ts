@@ -20,38 +20,37 @@ import IOController from '../io/io-controller.js';
 import {createDefaultConfig} from '../config.js';
 
 class Features {
-    [key: string]: any;
-    static [key: string]: any;
+    private static videoElement: HTMLVideoElement | undefined;
 
-    static supportMSEH264Playback() {
+    static supportMSEH264Playback(): boolean {
         const avc_aac_mime_type = 'video/mp4; codecs="avc1.42E01E,mp4a.40.2"';
         const support_w3c_mse = self.MediaSource && self.MediaSource.isTypeSupported(avc_aac_mime_type);
         const support_apple_mme = self.ManagedMediaSource && self.ManagedMediaSource.isTypeSupported(avc_aac_mime_type);
         return support_w3c_mse || support_apple_mme;
     }
 
-    static supportMSEH265Playback() {
+    static supportMSEH265Playback(): boolean {
         const hevc_mime_type = 'video/mp4; codecs="hvc1.1.6.L93.B0"';
         const support_w3c_mse = self.MediaSource && self.MediaSource.isTypeSupported(hevc_mime_type);
         const support_apple_mme = self.ManagedMediaSource && self.ManagedMediaSource.isTypeSupported(hevc_mime_type);
         return support_w3c_mse || support_apple_mme;
     }
 
-    static supportNetworkStreamIO() {
+    static supportNetworkStreamIO(): boolean {
         const ioctl = new IOController({}, createDefaultConfig());
         const loaderType = ioctl.loaderType;
         ioctl.destroy();
         return loaderType == 'fetch-stream-loader' || loaderType == 'xhr-moz-chunked-loader';
     }
 
-    static getNetworkLoaderTypeName() {
+    static getNetworkLoaderTypeName(): string {
         const ioctl = new IOController({}, createDefaultConfig());
         const loaderType = ioctl.loaderType;
         ioctl.destroy();
         return loaderType;
     }
 
-    static supportNativeMediaPlayback(mimeType) {
+    static supportNativeMediaPlayback(mimeType: string): boolean {
         if (Features.videoElement == undefined) {
             Features.videoElement = window.document.createElement('video');
         }
@@ -59,7 +58,17 @@ class Features {
         return canPlay === 'probably' || canPlay == 'maybe';
     }
 
-    static getFeatureList() {
+    static getFeatureList(): {
+        msePlayback: boolean;
+        mseLivePlayback: boolean;
+        mseH265Playback: boolean;
+        networkStreamIO: boolean;
+        networkLoaderName: string;
+        nativeMP4H264Playback: boolean;
+        nativeMP4H265Playback: boolean;
+        nativeWebmVP8Playback: boolean;
+        nativeWebmVP9Playback: boolean;
+    } {
         const features = {
             msePlayback: false,
             mseLivePlayback: false,

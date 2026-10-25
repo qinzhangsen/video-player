@@ -16,16 +16,17 @@
  * limitations under the License.
  */
 
-class RangeSeekHandler {
-    [key: string]: any;
-    static [key: string]: any;
+import type {LoaderRange} from './loader.js';
 
-    constructor(zeroStart) {
-        this._zeroStart = zeroStart || false;
+class RangeSeekHandler {
+    private _zeroStart: boolean;
+
+    constructor(zeroStart = false) {
+        this._zeroStart = zeroStart;
     }
 
-    getConfig(url, range) {
-        const headers = {};
+    getConfig(url: string, range: LoaderRange): {url: string; headers: Record<string, string>} {
+        const headers: Record<string, string> = {};
 
         if (range.from !== 0 || range.to !== -1) {
             let param;
@@ -45,7 +46,7 @@ class RangeSeekHandler {
         };
     }
 
-    removeURLParameters(seekedURL) {
+    removeURLParameters(seekedURL: string): string {
         return seekedURL;
     }
 

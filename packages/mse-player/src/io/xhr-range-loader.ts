@@ -19,12 +19,33 @@
 import Log from '../utils/logger.js';
 import SpeedSampler from './speed-sampler.js';
 import {BaseLoader, LoaderStatus, LoaderErrors} from './loader.js';
+import type {LoaderErrorType, LoaderRange, LoaderSeekHandler} from './loader.js';
+import type {MediaSegmentSource, PlayerConfig} from '../types';
 import {RuntimeException} from '../utils/exception.js';
 
 // Universal IO Loader, implemented by adding Range header in xhr's request header
 class RangeLoader extends BaseLoader {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private readonly _seekHandler: LoaderSeekHandler;
+    private readonly _config: PlayerConfig;
+    private readonly _chunkSizeKBList: number[];
+    private _currentChunkSizeKB: number;
+    private _currentSpeedNormalized: number;
+    private _zeroSpeedChunkCount: number;
+    private _xhr: XMLHttpRequest | null;
+    private readonly _speedSampler: SpeedSampler;
+    private _requestAbort: boolean;
+    private _waitForTotalLength: boolean;
+    private _totalLengthReceived: boolean;
+    private _currentRequestURL: string | null;
+    private _currentRedirectedURL: string | null;
+    private _currentRequestRange: LoaderRange | null;
+    private _totalLength: number | null;
+    private _contentLength: number | null;
+    private _receivedLength: number;
+    private _lastTimeLoaded: number;
+    private _dataSource: MediaSegmentSource;
+    private _range: LoaderRange;
 
     static isSupported() {
         try {
@@ -344,7 +365,7 @@ class RangeLoader extends BaseLoader {
 
     _onXhrError(e) {
         this._status = LoaderStatus.kError;
-        let type: any = 0;
+        let type: LoaderErrorType = LoaderErrors.EXCEPTION;
         let info = null;
 
         if (this._contentLength && this._receivedLength > 0

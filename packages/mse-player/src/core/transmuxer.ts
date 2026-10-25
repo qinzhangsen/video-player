@@ -25,8 +25,12 @@ import TransmuxingEvents from './transmuxing-events';
 import MediaInfo from './media-info.js';
 
 class Transmuxer {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private _emitter: EventEmitter;
+    private _worker: Worker | null = null;
+    private _workerDestroying: boolean = false;
+    private _controller: TransmuxingController | null = null;
+    private e: { onLoggingConfigChanged: (config: unknown) => void } | null = null;
 
     constructor(mediaDataSource, config) {
         this.TAG = 'Transmuxer';

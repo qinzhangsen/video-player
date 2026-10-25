@@ -1,6 +1,7 @@
 {
     "compilerOptions": {
         "module": "commonjs",
+        "target": "es2022",
         "lib": [
             "es6",
             "dom"
@@ -19,6 +20,7 @@
     },
     "files": [
         "index.d.ts",
-        "../d.ts/mse-player.d.ts"
+        "../d.ts/mse-player.d.ts",
+        "test-flv.ts"
     ]
 }

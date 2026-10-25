@@ -25,6 +25,7 @@ import PlayerEvents from './player/player-events';
 import {ErrorTypes, ErrorDetails} from './player/player-errors.js';
 import LoggingControl from './utils/logging-control.js';
 import {InvalidArgumentException} from './utils/exception.js';
+import type {MediaDataSource, PlayerConfig} from './types';
 
 // here are all the interfaces
 
@@ -33,7 +34,7 @@ Polyfill.install();
 
 
 /** @returns {MSEPlayer | NativePlayer} */
-function createPlayer(mediaDataSource, optionalConfig) {
+function createPlayer(mediaDataSource: MediaDataSource, optionalConfig?: PlayerConfig): MSEPlayer | NativePlayer {
     const mds = mediaDataSource;
     if (mds == null || typeof mds !== 'object') {
         throw new InvalidArgumentException('MediaDataSource must be an javascript object!');
@@ -67,23 +68,21 @@ function getFeatureList() {
 
 
 // interfaces
-const msePlayer: Record<string, any> = {};
-
-msePlayer.createPlayer = createPlayer;
-msePlayer.isSupported = isSupported;
-msePlayer.getFeatureList = getFeatureList;
-
-msePlayer.BaseLoader = BaseLoader;
-msePlayer.LoaderStatus = LoaderStatus;
-msePlayer.LoaderErrors = LoaderErrors;
-
-msePlayer.Events = PlayerEvents;
-msePlayer.ErrorTypes = ErrorTypes;
-msePlayer.ErrorDetails = ErrorDetails;
-
-msePlayer.MSEPlayer = MSEPlayer;
-msePlayer.NativePlayer = NativePlayer;
-msePlayer.LoggingControl = LoggingControl;
+const msePlayer = {
+    createPlayer,
+    isSupported,
+    getFeatureList,
+    BaseLoader,
+    LoaderStatus,
+    LoaderErrors,
+    Events: PlayerEvents,
+    ErrorTypes,
+    ErrorDetails,
+    MSEPlayer,
+    NativePlayer,
+    LoggingControl,
+    version: ''
+};
 
 Object.defineProperty(msePlayer, 'version', {
     enumerable: true,

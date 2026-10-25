@@ -17,10 +17,9 @@
  */
 
 export class RuntimeException {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly _message: string;
 
-    constructor(message) {
+    constructor(message: string) {
         this._message = message;
     }
 
@@ -40,7 +39,7 @@ export class RuntimeException {
 
 export class IllegalStateException extends RuntimeException {
 
-    constructor(message) {
+    constructor(message: string) {
         super(message);
     }
 
@@ -52,7 +51,7 @@ export class IllegalStateException extends RuntimeException {
 
 export class InvalidArgumentException extends RuntimeException {
 
-    constructor(message) {
+    constructor(message: string) {
         super(message);
     }
 
@@ -64,7 +63,7 @@ export class InvalidArgumentException extends RuntimeException {
 
 export class NotImplementedException extends RuntimeException {
 
-    constructor(message) {
+    constructor(message: string) {
         super(message);
     }
 

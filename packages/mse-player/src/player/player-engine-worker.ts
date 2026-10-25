@@ -28,11 +28,6 @@ import PlayerEvents from './player-events';
 import { ErrorTypes } from './player-errors';
 import type {
     WorkerCommandPacket,
-    WorkerCommandPacketInit,
-    WorkerCommandPacketLoggingConfig,
-    WorkerCommandPacketUnbufferedSeek,
-    WorkerCommandPacketTimeUpdate,
-    WorkerCommandPacketReadyStateChange,
 } from './player-engine-worker-cmd-def.js';
 import type {
     WorkerMessagePacket,
@@ -55,7 +50,7 @@ import type {
 } from '../types';
 
 export type WorkerScope = {
-    addEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
+    addEventListener(type: 'message', listener: (event: MessageEvent<WorkerCommandPacket>) => void): void;
     postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 
@@ -88,20 +83,18 @@ const PlayerEngineWorker = (self: WorkerScope) => {
 
     let destroyed = false;
 
-    self.addEventListener('message', (e: MessageEvent) => {
+    self.addEventListener('message', (e) => {
         if (destroyed) {
             return;
         }
 
-        const command_packet = e.data as WorkerCommandPacket;
-        const cmd = command_packet.cmd;
+        const command_packet = e.data;
 
-        switch (cmd) {
+        switch (command_packet.cmd) {
             case 'logging_config': {
-                const packet = command_packet as WorkerCommandPacketLoggingConfig;
-                LoggingControl.applyConfig(packet.logging_config);
+                LoggingControl.applyConfig(command_packet.logging_config);
 
-                if (packet.logging_config.enableCallback === true) {
+                if (command_packet.logging_config.enableCallback === true) {
                     LoggingControl.addLogListener(logcat_callback);
                 } else {
                     LoggingControl.removeLogListener(logcat_callback);
@@ -109,9 +102,8 @@ const PlayerEngineWorker = (self: WorkerScope) => {
                 break;
             }
             case 'init': {
-                const packet = command_packet as WorkerCommandPacketInit;
-                media_data_source = packet.media_data_source;
-                config = packet.config;
+                media_data_source = command_packet.media_data_source;
+                config = command_packet.config;
                 break;
             }
             case 'destroy':
@@ -130,19 +122,16 @@ const PlayerEngineWorker = (self: WorkerScope) => {
                 unload();
                 break;
             case 'unbuffered_seek': {
-                const packet = command_packet as WorkerCommandPacketUnbufferedSeek;
                 mse_controller.flush();
-                transmuxer.seek(packet.milliseconds);
+                transmuxer.seek(command_packet.milliseconds);
                 break;
             }
             case 'timeupdate': {
-                const packet = command_packet as WorkerCommandPacketTimeUpdate;
-                media_element_current_time = packet.current_time;
+                media_element_current_time = command_packet.current_time;
                 break;
             }
             case 'readystatechange': {
-                const packet = command_packet as WorkerCommandPacketReadyStateChange;
-                media_element_ready_state = packet.ready_state;
+                media_element_ready_state = command_packet.ready_state;
                 break;
             }
             case 'pause_transmuxer':

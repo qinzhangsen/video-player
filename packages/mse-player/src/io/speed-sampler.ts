@@ -18,8 +18,12 @@
 
 // Utility class to calculate realtime network I/O speed
 class SpeedSampler {
-    [key: string]: any;
-    static [key: string]: any;
+    private _firstCheckpoint: number;
+    private _lastCheckpoint: number;
+    private _intervalBytes: number;
+    private _totalBytes: number;
+    private _lastSecondBytes: number;
+    private _now: () => number;
 
     constructor() {
         // milliseconds
@@ -43,7 +47,7 @@ class SpeedSampler {
         this._lastSecondBytes = 0;
     }
 
-    addBytes(bytes) {
+    addBytes(bytes: number): void {
         if (this._firstCheckpoint === 0) {
             this._firstCheckpoint = this._now();
             this._lastCheckpoint = this._firstCheckpoint;

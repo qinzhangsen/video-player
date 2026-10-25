@@ -26,11 +26,23 @@ import DemuxErrors from '../demux/demux-errors.js';
 import IOController from '../io/io-controller.js';
 import TransmuxingEvents from './transmuxing-events';
 import {LoaderStatus, LoaderErrors} from '../io/loader.js';
+import type { MediaDataSource, PlayerConfig, ExternalAudioPacket } from '../types';
 
 // Transmuxing (IO, Demuxing, Remuxing) controller, with multipart support
 class TransmuxingController {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private _emitter: EventEmitter;
+    private _config: PlayerConfig;
+    private _mediaDataSource: MediaDataSource;
+    private _currentSegmentIndex: number;
+    private _mediaInfo: MediaInfo | null;
+    private _demuxer: MpegtsFlvDemuxerAdapter | null;
+    private _remuxer: MP4Remuxer | MpegtsRemuxerAdapter | null;
+    private _ioctl: IOController | null;
+    private _pendingSeekTime: number | null;
+    private _pendingResolveSeekPoint: number | null;
+    private _pendingExternalAudioPackets: ExternalAudioPacket[];
+    private _statisticsReporter: number | ReturnType<typeof self.setInterval> | null;
 
     constructor(mediaDataSource, config) {
         this.TAG = 'TransmuxingController';
@@ -432,7 +444,12 @@ class TransmuxingController {
 
     _onIORedirect(redirectedURL) {
         const segmentIndex = this._ioctl.extraData;
-        this._mediaDataSource.segments[segmentIndex].redirectedURL = redirectedURL;
+        if (typeof segmentIndex === 'number') {
+            const segment = this._mediaDataSource.segments[segmentIndex];
+            if (segment) {
+                segment.redirectedURL = redirectedURL;
+            }
+        }
     }
 
     _onIORecoveredEarlyEof() {
@@ -451,11 +468,11 @@ class TransmuxingController {
         this._emitter.emit(TransmuxingEvents.DEMUX_ERROR, type, info);
     }
 
-    _onRemuxerInitSegmentArrival(type, initSegment) {
+    _onRemuxerInitSegmentArrival(type: 'audio' | 'video', initSegment) {
         this._emitter.emit(TransmuxingEvents.INIT_SEGMENT, type, initSegment);
     }
 
-    _onRemuxerMediaSegmentArrival(type, mediaSegment) {
+    _onRemuxerMediaSegmentArrival(type: 'audio' | 'video', mediaSegment) {
         if (this._pendingSeekTime != null) {
             // Media segments after new-segment cross-seeking should be dropped.
             return;
@@ -507,7 +524,7 @@ class TransmuxingController {
     }
 
     _reportStatisticsInfo() {
-        const info: Record<string, any> = {};
+        const info: Record<string, unknown> = {};
 
         info.url = this._ioctl.currentURL;
         info.hasRedirect = this._ioctl.hasRedirect;

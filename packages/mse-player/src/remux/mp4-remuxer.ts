@@ -22,12 +22,63 @@ import AAC from './aac-silent.js';
 import Browser from '../utils/browser.js';
 import { SampleInfo, MediaSegmentInfo, MediaSegmentInfoList } from '../core/media-segment-info.js';
 import { IllegalStateException } from '../utils/exception.js';
+import type { PlayerConfig } from '../types';
+
+type RemuxMetadata = {
+    codec: string;
+    originalCodec: string;
+    refSampleDuration: number;
+    channelCount: number;
+};
+type RemuxSample = {
+    dts: number;
+    pts: number;
+    cts: number;
+    duration: number;
+    length: number;
+    originalDts: number;
+    isKeyframe?: boolean;
+    unit?: Uint8Array;
+    units?: Array<{ data: Uint8Array }>;
+};
+type RemuxInitSegment = {
+    type: 'audio' | 'video';
+    data: ArrayBuffer;
+    codec: string;
+    container: string;
+    mediaDuration: number;
+};
+type RemuxMediaSegment = {
+    type: 'audio' | 'video';
+    data: ArrayBuffer;
+    sampleCount: number;
+    info: MediaSegmentInfo;
+};
 
 
 // Fragmented mp4 remuxer
 class MP4Remuxer {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private _config: PlayerConfig;
+    private _isLive: boolean;
+    private _dtsBase: number;
+    private _dtsBaseInited: boolean;
+    private _audioDtsBase: number;
+    private _videoDtsBase: number;
+    private _audioNextDts: number | undefined;
+    private _videoNextDts: number | undefined;
+    private _audioStashedLastSample: RemuxSample | null;
+    private _videoStashedLastSample: RemuxSample | null;
+    private _audioMeta: RemuxMetadata | null;
+    private _videoMeta: RemuxMetadata | null;
+    private _audioSegmentInfoList: MediaSegmentInfoList;
+    private _videoSegmentInfoList: MediaSegmentInfoList;
+    private _onInitSegment: ((type: string, segment: RemuxInitSegment) => void) | null;
+    private _onMediaSegment: ((type: string, segment: RemuxMediaSegment) => void) | null;
+    private _forceFirstIDR: boolean;
+    private _fillSilentAfterSeek: boolean;
+    private _mp3UseMpegAudio: boolean;
+    private _fillAudioTimestampGap: boolean | undefined;
 
     constructor(config) {
         this.TAG = 'MP4Remuxer';
@@ -61,7 +112,7 @@ class MP4Remuxer {
 
         // Workaround for IE11/Edge: Fill silent aac frame after keyframe-seeking
         // Make audio beginDts equals with video beginDts, in order to fix seek freeze
-        this._fillSilentAfterSeek = (Browser.msedge || Browser.msie);
+        this._fillSilentAfterSeek = Browser.msedge === true || Browser.msie === true;
 
         // While only FireFox supports 'audio/mp4, codecs="mp3"', use 'audio/mpeg' for chrome, safari, ...
         this._mp3UseMpegAudio = !Browser.firefox;
@@ -124,7 +175,7 @@ class MP4Remuxer {
         this._audioNextDts = this._videoNextDts = undefined;
     }
 
-    seek(originalDts) {
+    seek(originalDts = undefined) {
         this._audioStashedLastSample = null;
         this._videoStashedLastSample = null;
         this._videoSegmentInfoList.clear();
@@ -556,7 +607,13 @@ class MP4Remuxer {
         track.samples = [];
         track.length = 0;
 
-        const segment: Record<string, any> = {
+        const segment: {
+            type: 'audio';
+            data: ArrayBuffer;
+            sampleCount: number;
+            info: MediaSegmentInfo;
+            timestampOffset?: number;
+        } = {
             type: 'audio',
             data: this._mergeBoxes(moofbox, mdatbox).buffer,
             sampleCount: mp4Samples.length,

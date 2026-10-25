@@ -1,6 +1,5 @@
 # hq-video-player（中文）
 
-> 面向浏览器、可承载 32/64 通道的监控墙级视频播放器。
 > 单路实例化 `Player`（jessibuca 风格）+ 结构化错误码 + 确定性重连抖动 +
 > ZLMediaKit WebRTC + WS-FLV/MSE + WebCodecs / WASM 后备渲染 —— 全部封装在极简的 API 之下。
 
@@ -92,7 +91,7 @@ import { Player } from 'hq-video-player';
 const player = new Player({
   container: '#app',
   isLive: true,
-  useMSE: true,           // jessibuca 兼容字段
+  : true,           // jessibuca 兼容字段
   useWCS: true,
   decoderMode: 'auto',
   heartbeat: 2000,

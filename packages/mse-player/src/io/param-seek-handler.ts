@@ -16,16 +16,18 @@
  * limitations under the License.
  */
 
-class ParamSeekHandler {
-    [key: string]: any;
-    static [key: string]: any;
+import type {LoaderRange} from './loader.js';
 
-    constructor(paramStart, paramEnd) {
+class ParamSeekHandler {
+    private _startName: string;
+    private _endName: string;
+
+    constructor(paramStart: string, paramEnd: string) {
         this._startName = paramStart;
         this._endName = paramEnd;
     }
 
-    getConfig(baseUrl, range) {
+    getConfig(baseUrl: string, range: LoaderRange): {url: string; headers: Record<string, string>} {
         let url = baseUrl;
 
         if (range.from !== 0 || range.to !== -1) {
@@ -52,7 +54,7 @@ class ParamSeekHandler {
         };
     }
 
-    removeURLParameters(seekedURL) {
+    removeURLParameters(seekedURL: string): string {
         const baseURL = seekedURL.split('?')[0];
         let params = undefined;
 

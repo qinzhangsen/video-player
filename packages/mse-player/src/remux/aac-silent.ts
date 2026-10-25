@@ -18,10 +18,7 @@
  */
 
 class AAC {
-    [key: string]: any;
-    static [key: string]: any;
-
-    static getSilentFrame(codec, channelCount) {
+    static getSilentFrame(codec: string, channelCount: number): Uint8Array | null {
         if (codec === 'mp4a.40.2') {
             // handle LC-AAC
             if (channelCount === 1) {

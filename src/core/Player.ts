@@ -3,7 +3,7 @@
  *
  * 用法:
  * ```ts
- * const player = new Player({ container: '#app', isLive: true, useMSE: true });
+ * const player = new Player({ container: '#app', isLive: true, decoderBackend: 'mse' });
  * player.play('wss://.../cam01.flv');
  * player.on('play', () => ...);
  * player.on('error', (err, code) => ...);
@@ -30,7 +30,8 @@
  */
 
 import { PlaybackEngine } from './PlaybackEngine';
-import { isMseProtocol, type SourceOptions } from '../shared/protocol';
+import type { SourceOptions } from '../shared/protocol';
+import { resolvePlaybackPlan, supportsMsePlayback } from './PlaybackPlan';
 import {
   resolveContainer,
   resolveDecoderBackend,
@@ -115,11 +116,26 @@ export class Player {
     this.container.setRotate(opts.rotate ?? 0);
     this.container.setScale(opts.scale ?? 1);
 
-    // 解析目标元素类型
-    const useVideoRender = decoderBackend.startsWith('webcodecs') && Boolean(opts.wcsUseVideoRender);
+    const initialSource = normalizeSource(typeof opts.source === 'string'
+      ? detectSource(opts.source)
+      : opts.source ?? {
+        protocol: decoderBackend === 'webrtc' ? 'webrtc' : 'ws-flv',
+        url: '',
+      });
+    const initialPlan = resolvePlaybackPlan({
+      source: initialSource,
+      backend: decoderBackend,
+      decoderMode: opts.decoderMode ?? 'auto',
+      useVideoRender: Boolean(opts.wcsUseVideoRender),
+      supportsMse: supportsMsePlayback(),
+      supportsWebCodecs: typeof VideoDecoder !== 'undefined',
+    });
+
+    // 目标元素由播放计划决定，和 RendererPipelineFactory 共用相同规则。
+    const useVideoRender = Boolean(opts.wcsUseVideoRender);
     let videoEl: HTMLVideoElement | null = null;
     let canvasEl: HTMLCanvasElement | null = null;
-    if (useVideoRender || decoderBackend === 'mse' || decoderBackend === 'webrtc' || (decoderBackend === 'auto')) {
+    if (initialPlan.targetKind === 'video') {
       videoEl = document.createElement('video');
       videoEl.muted = muted;
       videoEl.playsInline = true;
@@ -145,12 +161,10 @@ export class Player {
       audioMode: opts.audioMode ?? 'auto',
       debug: Boolean(opts.debug),
       decoder: opts.decoder,
-      source: typeof opts.source === 'string' ? { protocol: 'ws-flv', url: opts.source } : opts.source,
+      source: initialSource,
     };
 
-    const source: SourceOptions = this.options?.source
-      ? this.options.source
-      : { protocol: 'ws-flv', url: '' };
+    const source: SourceOptions = initialSource;
     this.state.source = source;
 
     const engineOpts = {
@@ -219,11 +233,20 @@ export class Player {
     } else {
       source = url;
     }
-    if (!source.protocol) source.protocol = 'ws-flv';
-    source.autoReconnect ??= true;
-    if (source.maxReconnectAttempts === undefined) source.maxReconnectAttempts = 5;
-    if (source.reconnectDelayMs === undefined) source.reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS;
-    if (source.receiveAudio === undefined) source.receiveAudio = false;
+    source = normalizeSource(source);
+    try {
+      resolvePlaybackPlan({
+        source,
+        backend: this.options.decoderBackend,
+        decoderMode: this.options.decoderMode,
+        useVideoRender: this.options.useVideoRender,
+        supportsMse: supportsMsePlayback(),
+        supportsWebCodecs: typeof VideoDecoder !== 'undefined',
+      });
+    } catch (err) {
+      this.emitError(ErrorCode.PROTOCOL_UNSUPPORTED, err instanceof Error ? err.message : String(err));
+      return;
+    }
     this.state.source = source;
     this.playbackClock = new PlaybackClock(source.playback);
     this.rawFlvPtsMs = null;
@@ -524,7 +547,15 @@ export class Player {
   private rebuildEngineForProtocol(source: SourceOptions): void {
     this.engine.destroy();
 
-    const useVideo = this.requiresVideoTarget(source);
+    const plan = resolvePlaybackPlan({
+      source,
+      backend: this.options.decoderBackend,
+      decoderMode: this.options.decoderMode,
+      useVideoRender: this.options.useVideoRender,
+      supportsMse: supportsMsePlayback(),
+      supportsWebCodecs: typeof VideoDecoder !== 'undefined',
+    });
+    const useVideo = plan.targetKind === 'video';
     let video = this.container.getVideoElement();
     let canvas = this.container.getCanvasElement();
     if (useVideo && !video) {
@@ -566,18 +597,6 @@ export class Player {
     this.mountListeners();
   }
 
-  private requiresVideoTarget(source: SourceOptions): boolean {
-    if (source.protocol === 'webrtc') return true;
-    if (this.options.decoderBackend === 'mse' || this.options.decoderBackend === 'webrtc') return true;
-    if (this.options.decoderBackend === 'webcodecs-hw' || this.options.decoderBackend === 'webcodecs-sw') {
-      return this.options.useVideoRender;
-    }
-    if (this.options.decoderBackend === 'auto') {
-      return isMseProtocol(source.protocol);
-    }
-    return false;
-  }
-
   private emitVolume(): void {
     this.emit('volume', { volume: this.state.volume, muted: this.state.muted });
   }
@@ -603,7 +622,6 @@ export class Player {
     }
   }
 }
-
 // ----------------------------------------------------------------------
 // 工具函数
 // ----------------------------------------------------------------------
@@ -620,4 +638,19 @@ function detectSource(url: string): SourceOptions {
   // webrtc:// 也支持
   if (lower.startsWith('webrtc://')) return { protocol: 'webrtc', url };
   return { protocol: 'ws-flv', url };
+}
+
+function normalizeSource(source: SourceOptions): SourceOptions {
+  const normalized: SourceOptions = {
+    ...source,
+    autoReconnect: source.autoReconnect ?? true,
+    maxReconnectAttempts: source.maxReconnectAttempts ?? 5,
+    reconnectDelayMs: source.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS,
+    receiveAudio: source.receiveAudio ?? false,
+    playback: source.playback ? { ...source.playback } : undefined,
+    iceServers: source.iceServers?.map((server) => ({ ...server })),
+    headers: source.headers ? { ...source.headers } : undefined,
+  };
+  if (source.fallback) normalized.fallback = normalizeSource(source.fallback);
+  return normalized;
 }

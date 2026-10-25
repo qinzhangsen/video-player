@@ -35,7 +35,9 @@ export class MpegtsRemuxerAdapter {
   }
 
   bindDataSource(producer: DemuxProducer): this {
-    producer.onDataAvailable = this.remux.bind(this);
+    producer.onDataAvailable = (audioTrack, videoTrack) => {
+      this.remux(audioTrack ?? undefined, videoTrack ?? undefined);
+    };
     producer.onTrackMetadata = this.onTrackMetadata.bind(this);
     return this;
   }

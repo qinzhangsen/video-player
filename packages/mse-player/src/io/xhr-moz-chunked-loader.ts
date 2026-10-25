@@ -18,12 +18,22 @@
 
 import Log from '../utils/logger.js';
 import {BaseLoader, LoaderStatus, LoaderErrors} from './loader.js';
+import type {LoaderErrorType, LoaderRange, LoaderSeekHandler} from './loader.js';
+import type {MediaSegmentSource, PlayerConfig} from '../types';
 import {RuntimeException} from '../utils/exception.js';
 
 // For FireFox browser which supports `xhr.responseType = 'moz-chunked-arraybuffer'`
 class MozChunkedLoader extends BaseLoader {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private readonly _seekHandler: LoaderSeekHandler;
+    private readonly _config: PlayerConfig;
+    private _xhr: XMLHttpRequest | null;
+    private _requestAbort: boolean;
+    private _contentLength: number | null;
+    private _receivedLength: number;
+    private _dataSource: MediaSegmentSource;
+    private _range: LoaderRange;
+    private _requestURL: string;
 
     static isSupported() {
         try {
@@ -190,7 +200,7 @@ class MozChunkedLoader extends BaseLoader {
 
     _onXhrError(e) {
         this._status = LoaderStatus.kError;
-        let type: any = 0;
+        let type: LoaderErrorType = LoaderErrors.EXCEPTION;
         let info = null;
 
         if (this._contentLength && e.loaded < this._contentLength) {

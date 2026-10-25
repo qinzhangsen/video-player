@@ -60,8 +60,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:lib": "vite build -c vite.lib.config.ts && pnpm run build:types",
+    "build": "tsc -b && node scripts/build-vite.mjs",
+    "build:lib": "node scripts/build-vite.mjs -c vite.lib.config.ts && pnpm run build:types",
     "build:types": "tsc -p tsconfig.lib.json",
     "build:package": "pnpm run build:lib",
     "clean": "rimraf dist",

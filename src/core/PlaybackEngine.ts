@@ -9,7 +9,8 @@
  * - 订阅 pipeline 的 `state` 事件作为权威状态机;不再从 buffering/playing 手写推断。
  */
 
-import { TransportWorkerClient } from './TransportWorkerClient';
+import { TransportWorkerClient, type TransportWorkerHandlers } from './TransportWorkerClient';
+import { PipelinePlaybackSession, TransportPlaybackSession, type PlaybackSession } from './PlaybackSession';
 import { AudioEngine } from '../audio/AudioEngine';
 import type { AudioMode } from '../audio/types';
 import { createRenderPipeline } from '../renderer/RendererPipelineFactory';
@@ -72,11 +73,7 @@ export class PlaybackEngine {
   readonly pipeline: RenderPipeline;
   readonly audio: AudioEngine;
 
-  /**
-   * ownsTransport=true 的管线(例如 MSE Player)自己管理 WebSocket / FLV 字节 / 解复用,
-   * 此时 transport 为 null,start/pause/destroy 都直接走 pipeline.load/unload。
-   */
-  private transport: TransportWorkerClient | null;
+  private readonly session: PlaybackSession;
 
   private source: SourceOptions;
   private decoderBackend: RenderBackend | 'auto';
@@ -160,7 +157,7 @@ export class PlaybackEngine {
     // 也不监听 videoConfig/videoPacket;一切由 pipeline.load(source) 内部启动。
     const selfManaged = this.pipeline.ownsTransport === true;
     if (!selfManaged) {
-      this.transport = new TransportWorkerClient(this.playerId, {
+      const transport = new TransportWorkerClient(this.playerId, {
         onOpen: () => this.setStatus('connecting'),
         onClose: (event) => {
           if (this.started) {
@@ -184,10 +181,10 @@ export class PlaybackEngine {
           this.stats.transport = s;
         },
         onError: (err) => this.emit('error', err),
-      });
+      } satisfies TransportWorkerHandlers);
+      this.session = new TransportPlaybackSession(transport);
     } else {
-      // 用一个 stub 占位,start/pause/destroy 时跳过即可。
-      this.transport = null;
+      this.session = new PipelinePlaybackSession(this.pipeline);
     }
 
     // 监听管线内部事件,转换成 PlaybackEngine 的 stats
@@ -215,7 +212,7 @@ export class PlaybackEngine {
     this.pipeline.on('error', (err) => {
       if (err.fatal) {
         // fatal 后停止上游，避免继续向失效的 MSE/解码器实例传输数据。
-        this.transport?.close();
+        this.session.stop();
         this.started = false;
       }
       const code = err.code;
@@ -247,28 +244,22 @@ export class PlaybackEngine {
   }
 
   private startCurrentSource(): void {
-    if (this.transport) {
-      this.transport.start(this.source);
-    } else if (this.pipeline.load) {
-      this.pipeline.load(this.source);
-    } else {
+    try {
+      this.session.start(this.source);
+    } catch (error) {
+      this.started = false;
       this.emit('error', {
         code: ErrorCode.PIPELINE_DISPOSED,
         severity: classifyError(ErrorCode.PIPELINE_DISPOSED),
         fatal: true,
-        message: `[${this.playerId}] no transport and no pipeline.load()`,
+        message: `[${this.playerId}] failed to start playback session: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
   }
 
   pause(): void {
-    if (this.transport) {
-      this.transport.close();
-      this.started = false;
-    } else if (this.pipeline.pause) {
-      this.pipeline.pause();
-    } else if (this.pipeline.unload) {
-      this.pipeline.unload();
+    const resumable = this.session.pause();
+    if (!resumable) {
       this.started = false;
     }
     this.setStatus('paused');
@@ -279,9 +270,7 @@ export class PlaybackEngine {
       this.start();
       return;
     }
-    if (this.pipeline.resume) {
-      void this.pipeline.resume();
-    }
+    void this.session.resume();
   }
 
   destroy(): void {
@@ -289,9 +278,7 @@ export class PlaybackEngine {
     this.destroyed = true;
     if (this.statsTimer !== null) clearInterval(this.statsTimer);
     this.statsTimer = null;
-    if (this.transport) {
-      this.transport.terminate();
-    }
+    this.session.destroy();
     this.pipeline.dispose();
     this.audio.close();
     this.listeners.clear();

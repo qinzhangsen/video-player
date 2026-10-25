@@ -20,13 +20,21 @@ import EventEmitter from 'events';
 import PlayerEvents from './player-events';
 import {createDefaultConfig} from '../config.js';
 import {InvalidArgumentException, IllegalStateException} from '../utils/exception.js';
+import type {MediaDataSource, PlayerConfig} from '../types';
 
 // Player wrapper for browser's native player (HTMLVideoElement) without MediaSource src.
 class NativePlayer {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private readonly _type: string;
+    private _emitter: EventEmitter;
+    private readonly _config: PlayerConfig;
+    private _mediaDataSource: MediaDataSource | null;
+    private _mediaElement: HTMLMediaElement | null;
+    private _pendingSeekTime: number | null;
+    private _statisticsReporter: number | null;
+    private e: {onvLoadedMetadata: (event: Event) => void} | null;
 
-    constructor(mediaDataSource, config) {
+    constructor(mediaDataSource: MediaDataSource, config?: PlayerConfig) {
         this.TAG = 'NativePlayer';
         this._type = 'NativePlayer';
         this._emitter = new EventEmitter();
@@ -59,7 +67,7 @@ class NativePlayer {
         this._mediaElement = null;
     }
 
-    destroy() {
+    destroy(): void {
         this._emitter.emit(PlayerEvents.DESTROYING);
         if (this._mediaElement) {
             this.unload();
@@ -71,7 +79,7 @@ class NativePlayer {
         this._emitter = null;
     }
 
-    on(event, listener) {
+    on(event: string, listener: (...args: unknown[]) => void): void {
         if (event === PlayerEvents.MEDIA_INFO) {
             if (this._mediaElement != null && this._mediaElement.readyState !== 0) {  // HAVE_NOTHING
                 Promise.resolve().then(() => {
@@ -88,11 +96,11 @@ class NativePlayer {
         this._emitter.addListener(event, listener);
     }
 
-    off(event, listener) {
+    off(event: string, listener: (...args: unknown[]) => void): void {
         this._emitter.removeListener(event, listener);
     }
 
-    attachMediaElement(mediaElement) {
+    attachMediaElement(mediaElement: HTMLMediaElement): void {
         this._mediaElement = mediaElement;
         mediaElement.addEventListener('loadedmetadata', this.e.onvLoadedMetadata);
 
@@ -100,14 +108,14 @@ class NativePlayer {
             try {
                 mediaElement.currentTime = this._pendingSeekTime;
                 this._pendingSeekTime = null;
-            } catch (e) {
+            } catch (_error) {
                 // IE11 may throw InvalidStateError if readyState === 0
                 // Defer set currentTime operation after loadedmetadata
             }
         }
     }
 
-    detachMediaElement() {
+    detachMediaElement(): void {
         if (this._mediaElement) {
             this._mediaElement.src = '';
             this._mediaElement.removeAttribute('src');
@@ -120,7 +128,7 @@ class NativePlayer {
         }
     }
 
-    load() {
+    load(): void {
         if (!this._mediaElement) {
             throw new IllegalStateException('HTMLMediaElement must be attached before load()!');
         }
@@ -137,7 +145,7 @@ class NativePlayer {
         this._config.statisticsInfoReportInterval);
     }
 
-    unload() {
+    unload(): void {
         if (this._mediaElement) {
             this._mediaElement.src = '';
             this._mediaElement.removeAttribute('src');
@@ -148,11 +156,11 @@ class NativePlayer {
         }
     }
 
-    play() {
+    play(): Promise<void> {
         return this._mediaElement.play();
     }
 
-    pause() {
+    pause(): void {
         this._mediaElement.pause();
     }
 
@@ -172,7 +180,7 @@ class NativePlayer {
         return this._mediaElement.volume;
     }
 
-    set volume(value) {
+    set volume(value: number) {
         this._mediaElement.volume = value;
     }
 
@@ -180,7 +188,7 @@ class NativePlayer {
         return this._mediaElement.muted;
     }
 
-    set muted(muted) {
+    set muted(muted: boolean) {
         this._mediaElement.muted = muted;
     }
 
@@ -191,7 +199,7 @@ class NativePlayer {
         return 0;
     }
 
-    set currentTime(seconds) {
+    set currentTime(seconds: number) {
         if (this._mediaElement) {
             this._mediaElement.currentTime = seconds;
         } else {
@@ -201,7 +209,12 @@ class NativePlayer {
 
     get mediaInfo() {
         const mediaPrefix = (this._mediaElement instanceof HTMLAudioElement) ? 'audio/' : 'video/';
-        const info: Record<string, any> = {
+        const info: {
+            mimeType: string;
+            duration?: number;
+            width?: number;
+            height?: number;
+        } = {
             mimeType: mediaPrefix + this._mediaDataSource.type
         };
         if (this._mediaElement) {
@@ -215,7 +228,12 @@ class NativePlayer {
     }
 
     get statisticsInfo() {
-        const info: Record<string, any> = {
+        const info: {
+            playerType: string;
+            url?: string;
+            decodedFrames?: number;
+            droppedFrames?: number;
+        } = {
             playerType: this._type,
             url: this._mediaDataSource.url
         };
@@ -247,7 +265,7 @@ class NativePlayer {
         return info;
     }
 
-    _onvLoadedMetadata(e) {
+    _onvLoadedMetadata(_event: Event): void {
         if (this._pendingSeekTime != null) {
             this._mediaElement.currentTime = this._pendingSeekTime;
             this._pendingSeekTime = null;
@@ -255,7 +273,7 @@ class NativePlayer {
         this._emitter.emit(PlayerEvents.MEDIA_INFO, this.mediaInfo);
     }
 
-    _reportStatisticsInfo() {
+    _reportStatisticsInfo(): void {
         this._emitter.emit(PlayerEvents.STATISTICS_INFO, this.statisticsInfo);
     }
 

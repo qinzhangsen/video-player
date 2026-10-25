@@ -19,8 +19,8 @@
 
 //  MP4 boxes generator for ISO BMFF (ISO Base Media File Format, defined in ISO/IEC 14496-12)
 class MP4 {
-    [key: string]: any;
-    static [key: string]: any;
+    static types: Record<string, number[]>;
+    static constants: Record<string, Uint8Array>;
 
     static init() {
         MP4.types = {
@@ -126,7 +126,7 @@ class MP4 {
     }
 
     // Generate a box
-    static box(type, ..._datas: any[]) {
+    static box(type: number[], ..._datas: Uint8Array[]): Uint8Array {
         let size = 8;
         let result = null;
         const datas = Array.prototype.slice.call(arguments, 1);

@@ -17,6 +17,41 @@
  */
 
 import {NotImplementedException} from '../utils/exception.js';
+import type {MediaSegmentSource, PlayerConfig} from '../types';
+
+export interface LoaderRange {
+    from: number;
+    to: number;
+}
+
+export interface LoaderSeekConfig {
+    url: string;
+    headers: Record<string, string>;
+}
+
+export interface LoaderSeekHandler {
+    getConfig(url: string, range: LoaderRange): LoaderSeekConfig;
+    removeURLParameters(url: string): string;
+}
+
+export type LoaderSeekHandlerConstructor = new () => LoaderSeekHandler;
+export type BaseLoaderConstructor = new (seekHandler: LoaderSeekHandler, config: PlayerConfig) => BaseLoader;
+
+export interface LoaderSeekHandlerConfig extends LoaderSeekHandlerConstructor {
+    prototype: LoaderSeekHandler;
+}
+
+export interface LoaderErrorInfo {
+    code: number;
+    msg: string;
+}
+
+export type LoaderErrorType = typeof LoaderErrors[keyof typeof LoaderErrors];
+export type LoaderContentLengthCallback = (contentLength: number) => void;
+export type LoaderRedirectCallback = (url: string) => void;
+export type LoaderDataCallback = (chunk: ArrayBuffer, byteStart: number, receivedLength?: number) => void;
+export type LoaderErrorCallback = (errorType: LoaderErrorType, errorInfo: LoaderErrorInfo) => void;
+export type LoaderCompleteCallback = (rangeFrom: number, rangeTo: number) => void;
 
 export const LoaderStatus = {
     kIdle: 0,
@@ -24,7 +59,9 @@ export const LoaderStatus = {
     kBuffering: 2,
     kError: 3,
     kComplete: 4
-};
+} as const;
+
+export type LoaderStatusValue = typeof LoaderStatus[keyof typeof LoaderStatus];
 
 export const LoaderErrors = {
     OK: 'OK',
@@ -33,7 +70,7 @@ export const LoaderErrors = {
     CONNECTING_TIMEOUT: 'ConnectingTimeout',
     EARLY_EOF: 'EarlyEof',
     UNRECOVERABLE_EARLY_EOF: 'UnrecoverableEarlyEof'
-};
+} as const;
 
 /* Loader has callbacks which have following prototypes:
  *     function onContentLengthKnown(contentLength: number): void
@@ -43,10 +80,7 @@ export const LoaderErrors = {
  *     function onComplete(rangeFrom: number, rangeTo: number): void
  */
 export class BaseLoader {
-    [key: string]: any;
-    static [key: string]: any;
-
-    constructor(typeName) {
+    constructor(typeName: string) {
         this._type = typeName || 'undefined';
         this._status = LoaderStatus.kIdle;
         this._needStash = false;
@@ -56,6 +90,18 @@ export class BaseLoader {
         this._onDataArrival = null;
         this._onError = null;
         this._onComplete = null;
+    }
+
+    _type: string;
+    _status: LoaderStatusValue;
+    _needStash: boolean;
+    _onContentLengthKnown: LoaderContentLengthCallback | null;
+    _onURLRedirect: LoaderRedirectCallback | null;
+    _onDataArrival: LoaderDataCallback | null;
+    _onError: LoaderErrorCallback | null;
+    _onComplete: LoaderCompleteCallback | null;
+    get currentSpeed(): number | undefined {
+        return undefined;
     }
 
     destroy() {
@@ -124,11 +170,11 @@ export class BaseLoader {
     }
 
     // pure virtual
-    open(dataSource, range) {
+    open(_dataSource: MediaSegmentSource, _range: LoaderRange): void {
         throw new NotImplementedException('Unimplemented abstract function!');
     }
 
-    abort() {
+    abort(): void {
         throw new NotImplementedException('Unimplemented abstract function!');
     }
 

@@ -9,6 +9,11 @@ export interface MediaSegmentSource {
     duration: number;
     filesize?: number;
     url: string;
+    timestampBase?: number;
+    cors?: boolean;
+    withCredentials?: boolean;
+    referrerPolicy?: ReferrerPolicy;
+    redirectedURL?: string;
 }
 
 export interface MediaDataSource {
@@ -55,11 +60,29 @@ export interface PlayerConfig {
     seekParamStart?: string;
     seekParamEnd?: string;
     rangeLoadZeroStart?: boolean;
-    customSeekHandler?: unknown;
+    customSeekHandler?: new () => {
+        getConfig(url: string, range: {from: number; to: number}): {url: string; headers: Record<string, string>};
+        removeURLParameters(url: string): string;
+    };
     reuseRedirectedURL?: boolean;
     referrerPolicy?: ReferrerPolicy;
     headers?: Record<string, string>;
-    customLoader?: unknown;
+    customLoader?: new (seekHandler: {
+        getConfig(url: string, range: {from: number; to: number}): {url: string; headers: Record<string, string>};
+        removeURLParameters(url: string): string;
+    }, config: PlayerConfig) => {
+        destroy(): void;
+        isWorking(): boolean;
+        readonly type: string;
+        readonly needStashBuffer: boolean;
+        onContentLengthKnown: ((contentLength: number) => void) | null;
+        onURLRedirect: ((url: string) => void) | null;
+        onDataArrival: ((chunk: ArrayBuffer, byteStart: number, receivedLength?: number) => void) | null;
+        onError: ((errorType: string, errorInfo: {code: number; msg: string}) => void) | null;
+        onComplete: ((rangeFrom: number, rangeTo: number) => void) | null;
+        open(dataSource: MediaSegmentSource, range: {from: number; to: number}): void;
+        abort(): void;
+    };
 }
 
 export interface StatisticsInfo {

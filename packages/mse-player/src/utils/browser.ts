@@ -16,7 +16,20 @@
  * limitations under the License.
  */
 
-const Browser: Record<string, any> = {};
+interface BrowserVersion {
+    major: number;
+    minor?: number;
+    build?: number;
+    string: string;
+}
+
+type BrowserValue = boolean | string | BrowserVersion | undefined;
+interface BrowserInfo {
+    [key: string]: BrowserValue;
+    version?: BrowserVersion;
+}
+
+const Browser: BrowserInfo = {};
 
 function detect() {
     // modified from jquery-browser-plugin
@@ -55,21 +68,22 @@ function detect() {
         platform: platform_match[0] || ''
     };
 
-    const browser: Record<string, any> = {};
+    const browser: BrowserInfo = {};
     if (matched.browser) {
         browser[matched.browser] = true;
 
         const versionArray = matched.majorVersion.split('.');
-        browser.version = {
+        const version: BrowserVersion = {
             major: parseInt(matched.majorVersion, 10),
             string: matched.version
         };
         if (versionArray.length > 1) {
-            browser.version.minor = parseInt(versionArray[1], 10);
+            version.minor = parseInt(versionArray[1], 10);
         }
         if (versionArray.length > 2) {
-            browser.version.build = parseInt(versionArray[2], 10);
+            version.build = parseInt(versionArray[2], 10);
         }
+        browser.version = version;
     }
 
     if (matched.platform) {

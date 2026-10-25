@@ -1,17 +1,15 @@
 /**
  * PlayerOptions:实例化 Player 的全部可配置字段。
  *
- * 设计目标:与 jessibuca 兼容的主字段(useMSE / useWCS / wcsUseVideoRender / isLive /
+ * 设计目标:提供当前实际支持的播放器字段(wcsUseVideoRender / isLive /
  * videoBuffer / heartbeat / timeout / rotate / debug)加上本包扩展字段
- * (decoderMode、muted、volume、audioMode、watermark 等)。
+ * (decoderMode、muted、volume、audioMode 等)。
  *
  * 字段说明:
  * - container:必填,接受 CSS selector 字符串或 HTMLElement(jessibuca 也强制要求)。
- * - useMSE/useWCS:用于协议选择,均映射到 RenderBackend(auto 探测链路)。
  * - wcsUseVideoRender:true 时 WebCodecs 后端输出走 <video> 元素,代替 canvas。
  * - decoder:wasm-ffmpeg 后端的 decoderUrl/wasmUrl。
  * - source:可选,初始播放源;也可用 `player.play(url)` 后续切换。
- * - watermark:启动时显示的水印(可后续 setWatermark 改写)。
  *
  * 共享的 Transport/Decoder Worker 由 Player 内部经 TransportWorkerHub.instance() /
  * DecoderWorkerHub.instance() 获取,N 个 Player 实例共享 1 个 Worker 资源开销。
@@ -24,8 +22,7 @@ import type { AudioMode } from '../audio/types';
 export type PlayerContainer = string | HTMLElement;
 
 /**
- *  兼容字段 + 本包扩展字段的并集。
- * 兼容本包的原生命名(decoderBackend)。
+ * 公共配置只包含当前实际实现的字段；内部归一化类型为 ResolvedPlayerCoreOptions。
  */
 export interface PlayerOptions {
   // ---------- 容器 / 形态 ----------
@@ -92,8 +89,7 @@ export type VideoFitMode = 'contain' | 'stretch';
 
 /**
  * Player 与 PlaybackEngine 之间的"内部规范化"形态:
- * - PlayerOptions 各种 jessibuca 命名(useMSE/useWCS)被翻译为 decoderBackend。
- * - decoderMode 也整理。
+ * - 填充默认值并统一内部字段。
  * 这个对象可以直接喂给 PlaybackEngine。
  */
 export interface ResolvedPlayerCoreOptions {

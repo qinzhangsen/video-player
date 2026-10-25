@@ -40,7 +40,7 @@ export class MpegtsFlvDemuxerAdapter {
   }
 
   onTrackMetadata: ((type: 'audio' | 'video', metadata: TrackMetadata) => void) | null = null;
-  onDataAvailable: ((audioTrack?: DemuxAudioTrack, videoTrack?: DemuxVideoTrack) => void) | null = null;
+  onDataAvailable: ((audioTrack: DemuxAudioTrack | null | undefined, videoTrack: DemuxVideoTrack | null | undefined) => void) | null = null;
   onMediaInfo: ((mediaInfo: Record<string, unknown>) => void) | null = null;
   onMetaDataArrived: ((metadata: Record<string, unknown>) => void) | null = null;
   onScriptDataArrived: ((data: Record<string, unknown>) => void) | null = null;

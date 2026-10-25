@@ -19,6 +19,8 @@
 import Log from '../utils/logger.js';
 import SpeedSampler from './speed-sampler.js';
 import {LoaderStatus, LoaderErrors} from './loader.js';
+import type {LoaderErrorInfo, LoaderErrorType, LoaderRange, LoaderSeekHandler} from './loader.js';
+import type {PlayerConfig} from '../types';
 import FetchStreamLoader from './fetch-stream-loader.js';
 import MozChunkedLoader from './xhr-moz-chunked-loader.js';
 import RangeLoader from './xhr-range-loader.js';
@@ -39,10 +41,40 @@ import {RuntimeException, IllegalStateException, InvalidArgumentException} from 
 
 // Manage IO Loaders
 class IOController {
-    [key: string]: any;
-    static [key: string]: any;
+    private readonly TAG: string;
+    private readonly _config: PlayerConfig;
+    private _extraData: unknown;
+    private _stashInitialSize: number;
+    private _stashUsed: number;
+    private _stashSize: number;
+    private _bufferSize: number;
+    private _stashBuffer: ArrayBuffer | null;
+    private _stashByteStart: number;
+    private _enableStash: boolean;
+    private _loader: LoaderInstance | null;
+    private _loaderClass: LoaderConstructor | null;
+    private _seekHandler: LoaderSeekHandler | null;
+    private _dataSource: IODataSource | null;
+    private readonly _isWebSocketURL: boolean;
+    private _refTotalLength: number | null;
+    private _totalLength: number | null;
+    private _fullRequestFlag: boolean;
+    private _currentRange: LoaderRange | null;
+    private _redirectedURL: string | null;
+    private _speedNormalized: number;
+    private _speedSampler: SpeedSampler | null;
+    private readonly _speedNormalizeList: number[];
+    private _isEarlyEofReconnecting: boolean;
+    private _paused: boolean;
+    private _resumeFrom: number;
+    private _onDataArrival: ((chunks: ArrayBuffer, byteStart: number) => number) | null;
+    private _onSeeked: (() => void) | null;
+    private _onError: ((type: LoaderErrorType, info: LoaderErrorInfo) => void) | null;
+    private _onComplete: ((extraData: unknown) => void) | null;
+    private _onRedirect: ((url: string) => void) | null;
+    private _onRecoveredEarlyEof: (() => void) | null;
 
-    constructor(dataSource, config, extraData?) {
+    constructor(dataSource: IODataSource, config: PlayerConfig, extraData?: unknown) {
         this.TAG = 'IOController';
 
         this._config = config;
@@ -644,5 +676,32 @@ class IOController {
     }
 
 }
+
+interface IODataSource {
+    url?: string;
+    duration?: number;
+    filesize?: number;
+    redirectedURL?: string;
+    cors?: boolean;
+    withCredentials?: boolean;
+}
+
+type LoaderInstance = {
+    destroy(): void;
+    isWorking(): boolean;
+    readonly type: string;
+    readonly status?: number;
+    readonly needStashBuffer: boolean;
+    readonly currentSpeed?: number;
+    onContentLengthKnown: ((contentLength: number) => void) | null;
+    onURLRedirect: ((url: string) => void) | null;
+    onDataArrival: ((chunk: ArrayBuffer, byteStart: number, receivedLength?: number) => void) | null;
+    onError: ((errorType: LoaderErrorType, errorInfo: LoaderErrorInfo) => void) | null;
+    onComplete: ((rangeFrom: number, rangeTo: number) => void) | null;
+    open(dataSource: IODataSource, range: LoaderRange): void;
+    abort(): void;
+};
+
+type LoaderConstructor = new (seekHandler: LoaderSeekHandler | null, config: PlayerConfig) => LoaderInstance;
 
 export default IOController;
