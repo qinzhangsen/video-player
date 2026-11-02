@@ -2,6 +2,11 @@
 import type { VideoConfig } from '../shared/media';
 import type { DecoderBackend } from './IDecoder';
 
+/** WebCodecs 渲染同时需要解码器和 VideoFrame，避免只暴露部分 API 的浏览器误选管线。 */
+export function supportsWebCodecs(): boolean {
+  return typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
+}
+
 /**
  * 针对软硬件后端和不同 codec 字符串探测 VideoDecoder.isConfigSupported。
  * 供 DecoderManager 选择合适的后端。

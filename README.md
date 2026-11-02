@@ -92,6 +92,35 @@ const { Player } = require('hq-video-player');
 The player does not export a separate stylesheet. Video/canvas sizing and any
 application controls remain the host application's responsibility.
 
+## Chrome 86+ compatibility
+
+Both the application and published library builds target `chrome86` and keep
+source maps enabled:
+
+```ts
+build: {
+  target: 'chrome86',
+  sourcemap: true,
+}
+```
+
+TypeScript checks against ES2020 as well. Higher-version syntax such as
+`Array.prototype.at` has been removed from runtime code, and stats snapshots
+fall back to JSON cloning when Chrome 86 does not provide `structuredClone`.
+
+Runtime features remain capability-driven:
+
+- H.264/AAC playback on Chrome 86 uses MSE first; HEVC depends on the OS/browser decoder.
+- WebCodecs is enabled only when `VideoDecoder` exists, otherwise the player falls back to MSE/WASM.
+- WebRTC, recording and WebCodecs rendering require their corresponding browser APIs; an explicitly
+  unsupported backend reports a structured error.
+- Deployments using cross-thread MSE or WASM must send
+  `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
+  Vite dev/preview already set these headers.
+
+`chrome86` defines the minimum JavaScript syntax and bundle target; codec and advanced rendering support
+still follows runtime capability detection.
+
 ---
 
 ## Player quick start
@@ -326,6 +355,7 @@ Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
 | `autoplay` | `boolean` | `false` | Most browsers block autoplay with audio; use `muted: true` too. |
 | `isLive` | `boolean` | `true` | Configures the MSE backend for live playback. |
 | `videoBuffer` | `number` | `0.2` | MSE live latency target (seconds). |
+| `liveBufferLatencyChasing` | `boolean` | `false` | Actively chases MSE live latency; may seek to a non-keyframe, so enable only when the stream's keyframe interval is suitable. |
 | `muted` | `boolean` | `true` | jessibuca default; sidesteps browser autoplay policies. |
 | `volume` | `number` | `1` | 0..1. |
 

@@ -45,6 +45,8 @@ interface PlaybackEngineOptions {
   videoBuffer?: number;
   /** 是否为直播流。 */
   isLive?: boolean;
+  /** 是否主动追赶 MSE 直播延迟。 */
+  liveBufferLatencyChasing?: boolean;
   decoderAssets?: DecoderAssetOptions;
   /** 播放器初始音频状态；MSE/WebRTC 原生音轨与 WASM PCM 共用此出口。 */
   muted?: boolean;
@@ -139,6 +141,7 @@ export class PlaybackEngine {
       source: opts.source,
       videoBuffer: opts.videoBuffer,
       isLive: opts.isLive,
+      liveBufferLatencyChasing: opts.liveBufferLatencyChasing,
       audio: this.audio,
     });
     void this.pipeline.attach(target);

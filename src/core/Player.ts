@@ -32,6 +32,7 @@
 import { PlaybackEngine } from './PlaybackEngine';
 import type { SourceOptions } from '../shared/protocol';
 import { resolvePlaybackPlan, supportsMsePlayback } from './PlaybackPlan';
+import { supportsWebCodecs } from '../decoder/DecoderProbe';
 import {
   resolveContainer,
   resolveDecoderBackend,
@@ -128,7 +129,7 @@ export class Player {
       decoderMode: opts.decoderMode ?? 'auto',
       useVideoRender: Boolean(opts.wcsUseVideoRender),
       supportsMse: supportsMsePlayback(),
-      supportsWebCodecs: typeof VideoDecoder !== 'undefined',
+      supportsWebCodecs: supportsWebCodecs(),
     });
 
     // 目标元素由播放计划决定，和 RendererPipelineFactory 共用相同规则。
@@ -158,6 +159,7 @@ export class Player {
       useVideoRender,
       isLive: opts.isLive ?? true,
       videoBuffer: opts.videoBuffer ?? DEFAULT_VIDEO_BUFFER_SECONDS,
+      liveBufferLatencyChasing: opts.liveBufferLatencyChasing ?? false,
       audioMode: opts.audioMode ?? 'auto',
       debug: Boolean(opts.debug),
       decoder: opts.decoder,
@@ -180,6 +182,7 @@ export class Player {
       decoderAssets: opts.decoder,
       videoBuffer: this.options.videoBuffer,
       isLive: this.options.isLive,
+      liveBufferLatencyChasing: this.options.liveBufferLatencyChasing,
       muted,
       volume,
       audioMode: this.options.audioMode,
@@ -241,7 +244,7 @@ export class Player {
         decoderMode: this.options.decoderMode,
         useVideoRender: this.options.useVideoRender,
         supportsMse: supportsMsePlayback(),
-        supportsWebCodecs: typeof VideoDecoder !== 'undefined',
+        supportsWebCodecs: supportsWebCodecs(),
       });
     } catch (err) {
       this.emitError(ErrorCode.PROTOCOL_UNSUPPORTED, err instanceof Error ? err.message : String(err));
@@ -553,7 +556,7 @@ export class Player {
       decoderMode: this.options.decoderMode,
       useVideoRender: this.options.useVideoRender,
       supportsMse: supportsMsePlayback(),
-      supportsWebCodecs: typeof VideoDecoder !== 'undefined',
+      supportsWebCodecs: supportsWebCodecs(),
     });
     const useVideo = plan.targetKind === 'video';
     let video = this.container.getVideoElement();
@@ -590,6 +593,7 @@ export class Player {
       decoderAssets: this.options.decoder,
       videoBuffer: this.options.videoBuffer,
       isLive: this.options.isLive,
+      liveBufferLatencyChasing: this.options.liveBufferLatencyChasing,
       muted: this.state.muted,
       volume: this.state.volume,
       audioMode: this.options.audioMode ?? 'auto',

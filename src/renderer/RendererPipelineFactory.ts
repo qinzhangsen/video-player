@@ -17,6 +17,7 @@ import {
   type DecoderAssetOptions,
 } from '../shared/protocol';
 import type { DecoderMode } from '../decoder/IDecoder';
+import { supportsWebCodecs } from '../decoder/DecoderProbe';
 import { MseRendererPipeline } from './MseRendererPipeline';
 import { WasmRendererPipeline } from './WasmRendererPipeline';
 import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
@@ -40,6 +41,8 @@ export interface CreatePipelineOptions {
   videoBuffer?: number;
   /** 是否为直播流。 */
   isLive?: boolean;
+  /** 是否主动追赶 MSE 直播延迟。 */
+  liveBufferLatencyChasing?: boolean;
   source?: SourceOptions;
   /** 所有后端共用的音频输出与控制层。 */
   audio?: AudioEngine;
@@ -51,7 +54,7 @@ export function createRenderPipeline(opts: CreatePipelineOptions): RenderPipelin
     decoderMode: opts.decoderMode,
     useVideoRender: opts.useVideoRender,
     supportsMse: supportsMsePlayback(),
-    supportsWebCodecs: typeof VideoDecoder !== 'undefined',
+    supportsWebCodecs: supportsWebCodecs(),
   });
   if (opts.target.kind !== plan.targetKind) {
     throw new Error(`Playback plan requires a ${plan.targetKind} target, got ${opts.target.kind}`);
@@ -72,6 +75,7 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
         playerId,
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
+        liveBufferLatencyChasing: opts.liveBufferLatencyChasing,
         audio,
         assets,
       });

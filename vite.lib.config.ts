@@ -31,6 +31,7 @@ export default defineConfig({
       fileName: (format) => `index.${format === 'es' ? 'js' : 'cjs'}`,
     },
     sourcemap: true,
-    target: 'es2022',
+    // Keep the published library compatible with the application bundle.
+    target: 'chrome86',
   },
 });

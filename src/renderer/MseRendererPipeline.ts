@@ -69,6 +69,8 @@ export interface MseRendererPipelineOptions {
   /** 直播延迟目标（秒）。 */
   videoBuffer?: number;
   isLive?: boolean;
+  /** 是否主动追赶直播延迟；关闭可避免 currentTime 跳转造成花屏。 */
+  liveBufferLatencyChasing?: boolean;
   audio?: AudioEngine;
   /** G.711 使用的  decoder.js / decoder.wasm 地址。 */
   assets?: DecoderAssetOptions;
@@ -89,6 +91,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
   private readonly playerId: string;
   private readonly videoBuffer: number;
   private readonly isLive: boolean;
+  private readonly liveBufferLatencyChasing: boolean;
   private readonly audio: AudioEngine;
   private readonly assets?: DecoderAssetOptions;
   private externalAudioDecoder: DecoderWorkerClient | null = null;
@@ -133,6 +136,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
     this.playerId = opts.playerId ?? 'mse-unknown';
     this.videoBuffer = Math.min(Math.max(opts.videoBuffer ?? DEFAULT_VIDEO_BUFFER_SECONDS, 0.05), 30);
     this.isLive = opts.isLive ?? true;
+    this.liveBufferLatencyChasing = opts.liveBufferLatencyChasing ?? false;
     this.audio = opts.audio ?? new AudioEngine();
     this.assets = opts.assets;
   }
@@ -254,7 +258,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
       enableStashBuffer: true,
       stashInitialSize: 512,        // KB
       isLive: this.isLive,
-      liveBufferLatencyChasing: this.isLive,
+      liveBufferLatencyChasing: this.liveBufferLatencyChasing,
       liveBufferLatencyMinRemain: this.videoBuffer / 2,
       liveBufferLatencyMaxLatency: this.videoBuffer,
       // H.265 + MSE 在某些浏览器上 MSE 不收,先试一次;不行再走 WebCodecs/WASM。

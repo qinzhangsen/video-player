@@ -80,6 +80,30 @@ const { Player } = require('hq-video-player');
 
 播放器不再导出单独的样式文件。video/canvas 尺寸和业务控制区样式由宿主应用负责。
 
+## Chrome 86+ 兼容方案
+
+项目的应用构建和发布库构建都以 `chrome86` 为 Vite 目标，并保留 source map：
+
+```ts
+build: {
+  target: 'chrome86',
+  sourcemap: true,
+}
+```
+
+TypeScript 的检查目标同步为 ES2020，源码中的 `Array.prototype.at` 等高版本语法已移除；
+Chrome 86 没有 `structuredClone` 时，统计快照会自动使用 JSON 降级复制。
+
+运行时能力仍按浏览器实际实现探测：
+
+- Chrome 86 的 H.264/AAC 播放优先走 MSE；HEVC 是否可用取决于系统解码器和浏览器能力。
+- WebCodecs 只在 `VideoDecoder` 可用时启用，不可用时自动回退到 MSE/WASM 路径。
+- `webrtc`、录制和 WebCodecs 渲染需要对应的浏览器 API；显式指定不支持的后端会返回结构化错误。
+- 生产环境若使用跨线程 MSE 或 WASM，需要由静态服务器发送 `Cross-Origin-Opener-Policy: same-origin`
+  和 `Cross-Origin-Embedder-Policy: require-corp`。Vite dev/preview 已内置这两个响应头。
+
+因此，`chrome86` 表示 JavaScript 语法和打包产物的最低版本；具体编码格式和高级渲染能力仍以运行时能力检测结果为准。
+
 ---
 
 ## 单路 Player 快速上手
@@ -321,6 +345,7 @@ next();
 | `autoplay` | `boolean` | `false` | 部分浏览器会拦截带声音的自动播放。 |
 | `isLive` | `boolean` | `true` | 是否按直播模式配置 MSE 后端。 |
 | `videoBuffer` | `number` | `0.2` | MSE 直播延迟目标（秒）。 |
+| `liveBufferLatencyChasing` | `boolean` | `false` | 是否主动追赶 MSE 直播延迟；开启后可能跳到非关键帧，建议确认码流关键帧间隔后使用。 |
 | `muted` | `boolean` | `true` | jessibuca 默认静音；中国境内浏览器均不会拦截。 |
 | `volume` | `number` | `1` | 初始音量 0..1。 |
 

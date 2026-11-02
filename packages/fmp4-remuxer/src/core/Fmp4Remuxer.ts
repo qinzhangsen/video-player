@@ -231,7 +231,8 @@ export class Fmp4Remuxer {
       const pts = dts + cts;
       const next = samples[index + 1] ?? (index === samples.length - 1 ? pendingNext : undefined);
       const inferred = next ? next.dts - this.dtsBase - correction - dts : Number.NaN;
-      const fallback = mp4Samples.at(-1)?.duration ?? metadata.refSampleDuration;
+      const lastSample = mp4Samples[mp4Samples.length - 1];
+      const fallback = lastSample?.duration ?? metadata.refSampleDuration;
       const duration = positiveDuration(inferred, fallback);
       const mp4Sample: Mp4Sample = {
         dts, pts, cts, duration,
@@ -254,7 +255,7 @@ export class Fmp4Remuxer {
     });
 
     const first = mp4Samples[0]!;
-    const last = mp4Samples.at(-1)!;
+    const last = mp4Samples[mp4Samples.length - 1]!;
     this.videoNextDts = last.dts + last.duration;
     const info: MediaSegmentInfo = {
       beginDts: first.dts,
@@ -343,7 +344,7 @@ export class Fmp4Remuxer {
       return;
     }
     const first = mp4Samples[0]!;
-    const last = mp4Samples.at(-1)!;
+    const last = mp4Samples[mp4Samples.length - 1]!;
     const info: MediaSegmentInfo = {
       beginDts: first.dts,
       endDts: last.dts + last.duration,

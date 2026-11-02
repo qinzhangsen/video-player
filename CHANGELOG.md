@@ -8,12 +8,22 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **(Breaking)** Removed the “slot” concept from the public API.
+  `Player.slotId` is now `Player.playerId`; the exported types `SlotStats` /
+  `SlotStatus` are now `PlayerStats` / `PlayerStatus`; and `slotIdJitterMs()`
+  is now `jitterMs()`.
+- **(Breaking)** Renamed the internal `MonitorSlot` class to `PlaybackEngine`
+  and changed the worker message routing field from `slotId` to `playerId`.
+
 - Renamed the workspace `mpegts.js` fork to `@hq-video/mse-player`, moved it to
   `packages/mse-player`, and renamed `MpegtsRendererPipeline` to
   `MseRendererPipeline` to reflect its MSE playback responsibilities.
 
 ### Removed
 
+- Removed the fixed concurrency caps (`TransportWorkerHub.MAX_SLOTS = 64` and
+  `DecoderWorkerHub.MAX_SLOTS = 36`); `Player` instances are now created on
+  demand without a hard limit.
 - Removed the deprecated `hqVideoPlayer` static compatibility API and its
   global player registry. Instantiate and manage `Player` objects directly.
 - Removed unused wall-layout types, no-op options, duplicate events, stale

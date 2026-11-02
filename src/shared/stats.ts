@@ -75,10 +75,21 @@ export function snapshotPlayerStats(stats: PlayerStats): PlayerStats {
 
 function cloneDetail(detail: unknown): unknown {
   if (detail === undefined || detail === null || typeof detail !== 'object') return detail;
+  const structuredCloneFn = (globalThis as typeof globalThis & {
+    structuredClone?: (value: unknown) => unknown;
+  }).structuredClone;
+  if (structuredCloneFn) {
+    try {
+      return structuredCloneFn(detail);
+    } catch {
+      // Fall through to the JSON-compatible fallback for diagnostic values.
+    }
+  }
   try {
-    return structuredClone(detail);
+    // Chrome 86 does not expose structuredClone; diagnostics are JSON-shaped.
+    return JSON.parse(JSON.stringify(detail)) as unknown;
   } catch {
-    // Error、DOM 对象等不可克隆值只用于诊断，不允许其破坏 stats 获取。
+    // Error、DOM 对象和循环引用只用于诊断，不允许其破坏 stats 获取。
     return String(detail);
   }
 }

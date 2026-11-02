@@ -5,7 +5,7 @@
         "sourceMap": true,
         "module": "ESNext",
         "moduleResolution": "Bundler",
-        "target": "ES2022",
+        "target": "ES2020",
         "experimentalDecorators": true,
         "declaration": true,
         "allowSyntheticDefaultImports": true,
@@ -18,7 +18,7 @@
         "declarationDir": "./d.ts/src/",
         "rootDir": "./src",
         "types": ["node", "vite/client"],
-        "lib": ["DOM", "DOM.Iterable", "ES2022"]
+        "lib": ["DOM", "DOM.Iterable", "ES2020"]
     },
     "include": [
         "./src/**/*",

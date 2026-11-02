@@ -25,6 +25,9 @@ export default defineConfig({
     ],
   },
   optimizeDeps: {
+    esbuildOptions: {
+      target: 'chrome86',
+    },
     // fork 由当前 Vite 构建，避免被依赖预构建成另一份副本。
     exclude: [
       '@hq-video/mse-player',
@@ -41,7 +44,7 @@ export default defineConfig({
     format: 'es',
   },
   build: {
-    target: 'es2022',
+    target: 'chrome86',
     sourcemap: true,
   },
   server: {

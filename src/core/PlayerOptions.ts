@@ -50,6 +50,8 @@ export interface PlayerOptions {
   source?: SourceOptions | string;
   /** 自动播放(很多浏览器会拦截自动播放有声音的视频)。默认 false(用户须手动 play)。 */
   autoplay?: boolean;
+  /** 是否主动追赶 MSE 直播延迟；默认 false，避免跳到非关键帧造成花屏。 */
+  liveBufferLatencyChasing?: boolean;
   /** 初始静音;默认 true(jessibuca 默认静音)。 */
   muted?: boolean;
   /** 初始音量 0..1;默认 1。 */
@@ -101,6 +103,7 @@ export interface ResolvedPlayerCoreOptions {
   useVideoRender: boolean;
   isLive: boolean;
   videoBuffer: number;
+  liveBufferLatencyChasing: boolean;
   audioMode: AudioMode;
   debug: boolean;
   decoder?: NonNullable<PlayerOptions['decoder']>;
