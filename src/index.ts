@@ -38,6 +38,22 @@ export type { StreamEndPayload, StreamEndReason } from './shared/stream-end';
 export type { PlaybackTimeInput, PlaybackTimeSnapshot, PlaybackClockOptions } from './shared/playback-time';
 export type { AudioMode, AudioPath } from './audio/types';
 
+// ---------- 浏览器资源和播放准入 ----------
+export { ResourceGovernor, getResourceGovernor } from './resource/ResourceGovernor';
+export { BrowserResourceMonitor } from './resource/BrowserResourceMonitor';
+export type {
+  BrowserResourceSnapshot,
+  PlayerResourceSnapshot,
+  ResourceStateSnapshot,
+  ResourceLevel,
+  StreamVariant,
+  ResourceAdmissionRequest,
+  ResourceAdmissionDecision,
+  ResourceGovernorEvents,
+  ResourceGovernorOptions,
+  ResourcePlayerRegistration,
+} from './resource/resource-types';
+
 // ---------- 统计信息 ----------
 export type {
   PlayerStatus,

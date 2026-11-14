@@ -31,6 +31,7 @@
     "src/renderer/**/*",
     "src/codec/**/*",
     "src/audio/**/*",
+    "src/resource/**/*",
     "src/shared/**/*",
     "src/main.ts",
     "src/env.d.ts"

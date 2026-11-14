@@ -18,6 +18,8 @@
 
 import type { SourceOptions, SourceProtocol } from './shared/protocol';
 import { Player } from './core/Player';
+import { getResourceGovernor } from './resource/ResourceGovernor';
+import type { StreamVariant } from './resource/resource-types';
 
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
@@ -29,7 +31,7 @@ const DEFAULT_ZLM_WEBRTC_URL = 'http://172.168.80.238:80/index/api/webrtc?app=rt
 type LayoutSpec = { cols: number; rows: number; count: number; label: string };
 const LAYOUTS: LayoutSpec[] = [
   { cols: 1, rows: 1, count: 1, label: '1×1 = 1' },
-  { cols: 8, rows: 4, count: 32, label: '8×4 = 32' },
+  { cols: 6, rows: 6, count: 36, label: '6×6 = 36' },
   { cols: 8, rows: 8, count: 64, label: '8×8 = 64' },
 ];
 let currentLayout: LayoutSpec = LAYOUTS[1]!;
@@ -70,6 +72,10 @@ app.innerHTML = `
         <div class="row">
           <label for="url">WS-FLV URL</label>
           <input id="url" type="text" value="${DEFAULT_URL}" />
+        </div>
+        <div class="row">
+          <label for="sub-url">子码流 URL</label>
+          <input id="sub-url" type="text" placeholder="资源紧张时使用；留空复用主码流 URL" />
         </div>
       </div>
 
@@ -218,6 +224,18 @@ app.innerHTML = `
         <div class="kv">
           <span>Heap</span>
           <b id="m-heap">— MB</b>
+        </div>
+        <div class="kv">
+          <span>资源状态</span>
+          <b id="m-resource-level">normal</b>
+        </div>
+        <div class="kv">
+          <span>主 / 子码流</span>
+          <b id="m-resource-variants">0 / 0</b>
+        </div>
+        <div class="kv">
+          <span>准入建议</span>
+          <b id="m-resource-admission">主码流</b>
         </div>
       </div>
 
@@ -924,6 +942,7 @@ document.head.appendChild(style);
 // ---------- DOM 引用 ----------
 
 const urlInput = document.getElementById('url') as HTMLInputElement;
+const subUrlInput = document.getElementById('sub-url') as HTMLInputElement;
 const protocolSelect = document.getElementById('protocol') as HTMLSelectElement;
 const rawHeaderBytesInput = document.getElementById('raw-header-bytes') as HTMLInputElement;
 const rawHeaderOptions = document.getElementById('raw-header-options') as HTMLDivElement;
@@ -953,6 +972,9 @@ const mAggregateFps = document.getElementById('m-aggregate-fps') as HTMLElement;
 const mLongTasks = document.getElementById('m-longtasks') as HTMLElement;
 const mLongTaskWorst = document.getElementById('m-longtask-worst') as HTMLElement;
 const mHeap = document.getElementById('m-heap') as HTMLElement;
+const mResourceLevel = document.getElementById('m-resource-level') as HTMLElement;
+const mResourceVariants = document.getElementById('m-resource-variants') as HTMLElement;
+const mResourceAdmission = document.getElementById('m-resource-admission') as HTMLElement;
 const mWsCount = document.getElementById('m-ws-count') as HTMLElement;
 const mConnectionLabel = document.getElementById('m-connection-label') as HTMLElement;
 const modeSubtitle = document.getElementById('mode-subtitle') as HTMLElement;
@@ -973,6 +995,8 @@ interface PlayerMeter {
   frames: number;
   lastSnapshotFrames: number;
   lastSnapshotAt: number;
+  variant: StreamVariant;
+  pendingVariant: StreamVariant | null;
 }
 
 let meters: PlayerMeter[] = [];
@@ -986,6 +1010,49 @@ let aggregateFps = 0;
 let fpsHistory: { t: number; fps: number }[] = [];
 let connectionInProgress = false;
 let stopped = false;
+const resourceGovernor = getResourceGovernor({
+  sampleIntervalMs: 1_000,
+  warningHeapRatio: 0.75,
+  constrainedHeapRatio: 0.85,
+  criticalHeapRatio: 0.9,
+});
+
+resourceGovernor.on('stateChanged', (state) => {
+  const variant = state.recommendedVariant === 'main' ? '主码流'
+    : state.recommendedVariant === 'sub' ? '子码流' : '拒绝新播放';
+  mResourceLevel.textContent = state.level;
+  mResourceVariants.textContent = `${state.mainPlayers} / ${state.subPlayers}`;
+  mResourceAdmission.textContent = variant;
+  mResourceLevel.dataset['level'] = state.level;
+  log(state.level === 'critical' ? 'error' : 'info',
+    `资源状态 ${state.level}；${variant}${state.reason ? `：${state.reason}` : ''}`);
+});
+resourceGovernor.on('snapshot', (state) => {
+  mResourceVariants.textContent = `${state.mainPlayers} / ${state.subPlayers}`;
+  mResourceLevel.textContent = state.level;
+  mResourceLevel.dataset['level'] = state.level;
+  mResourceAdmission.textContent = state.recommendedVariant === 'main' ? '主码流'
+    : state.recommendedVariant === 'sub' ? '子码流' : '拒绝新播放';
+});
+resourceGovernor.on('qualityRecommended', ({ playerId, reason }) => {
+  const meter = meters.find((candidate) => candidate.player?.playerId === playerId);
+  const subUrl = subUrlInput.value.trim();
+  if (!meter?.player || !subUrl) {
+    log('info', `建议通道 ${playerId} 切换子码流：${reason}；请由业务请求子码流地址后切换`);
+    return;
+  }
+  const source = buildSource();
+  source.url = subUrl;
+  if (source.protocol === 'webrtc' && source.fallback) {
+    source.fallback = { ...source.fallback, url: subUrl };
+  }
+  meter.pendingVariant = 'sub';
+  meter.player.play(source);
+  log('info', `通道 ${playerId} 正在切换子码流：${reason}`);
+});
+resourceGovernor.on('admissionDenied', ({ request, reason }) => {
+  log('error', `拒绝新增通道 ${request.cameraId ?? ''}：${reason}`);
+});
 
 function isWebRtcMode(): boolean {
   return protocolSelect.value === 'webrtc';
@@ -1062,6 +1129,8 @@ function rebuildGrid(): void {
       frames: 0,
       lastSnapshotFrames: 0,
       lastSnapshotAt: performance.now(),
+      variant: 'main',
+      pendingVariant: null,
     });
   }
   mCount.textContent = String(currentLayout.count);
@@ -1112,7 +1181,7 @@ function buildSource(): SourceOptions {
   };
 }
 
-function connectOne(meter: PlayerMeter, source: SourceOptions): void {
+function connectOne(meter: PlayerMeter, source: SourceOptions, token: string, variant: StreamVariant): void {
   meter.cancelRvfc = false;
   const protocol = source.protocol;
   // 压测页可能同时创建 64 个实例。示例只让第 1 路解码音频，避免多路同源声音叠加，
@@ -1120,14 +1189,20 @@ function connectOne(meter: PlayerMeter, source: SourceOptions): void {
   const playerSource = protocol !== 'webrtc' && meter.index > 0
     ? { ...source, receiveAudio: false }
     : source;
+  meter.variant = variant;
+  if (variant === 'sub' && subUrlInput.value.trim()) {
+    playerSource.url = subUrlInput.value.trim();
+    if (protocol === 'webrtc' && 'fallback' in playerSource && playerSource.fallback) {
+      playerSource.fallback = { ...playerSource.fallback, url: subUrlInput.value.trim() };
+    }
+  }
   const player = new Player({
     container: meter.container,
-    source: playerSource,
     decoderBackend: protocol === 'webrtc' ? 'webrtc' : 'mse',
     decoderMode: 'auto',
     fitMode: 'contain',
     isLive: false,
-    autoplay: true,
+    autoplay: false,
     muted: true,
     rotate: Number(rotateSelect.value) as 0 | 90 | 180 | 270,
     scale: Number(scaleSelect.value),
@@ -1135,6 +1210,14 @@ function connectOne(meter: PlayerMeter, source: SourceOptions): void {
     timeout: 20 * 1000,
   });
   meter.player = player;
+  resourceGovernor.commit(token, {
+    player,
+    variant,
+    priority: meter.index === 0 ? 100 : 50,
+    visible: true,
+    cameraId: `demo-camera-${meter.index + 1}`,
+  });
+  player.play(playerSource);
   meter.video = player.container.getVideoElement();
   meter.lastSnapshotAt = performance.now();
   meter.lastSnapshotFrames = 0;
@@ -1150,6 +1233,12 @@ function connectOne(meter: PlayerMeter, source: SourceOptions): void {
     }
     meter.statusLabel.textContent = String(status);
     meter.statusLabel.className = `status ${statusColorClass(status)}`;
+    if (status === 'playing' && meter.pendingVariant) {
+      meter.variant = meter.pendingVariant;
+      meter.pendingVariant = null;
+      resourceGovernor.updateVariant(player.playerId, meter.variant);
+      log('info', `通道 ${player.playerId} 已切换子码流`);
+    }
     if (status === 'playing' && cellEl) cellEl.removeAttribute('data-code');
   });
   player.on('stats', (stats) => {
@@ -1159,7 +1248,8 @@ function connectOne(meter: PlayerMeter, source: SourceOptions): void {
       cellEl.removeAttribute('data-code');
     }
     if (stats.decoder) {
-      meter.tag.textContent = `#${meter.index.toString().padStart(2, '0')} ${stats.decoder.backend}`;
+      const variantLabel = meter.variant === 'sub' ? ' sub' : '';
+      meter.tag.textContent = `#${meter.index.toString().padStart(2, '0')} ${stats.decoder.backend}${variantLabel}`;
     }
   });
   player.on('error', (err) => {
@@ -1213,7 +1303,28 @@ function connectAll(): void {
       return;
     }
     const meter = meters[i] as PlayerMeter;
-    connectOne(meter, source);
+    const cameraId = `demo-camera-${meter.index + 1}`;
+    const admission = resourceGovernor.reserve({
+      cameraId,
+      priority: meter.index === 0 ? 100 : 50,
+    });
+    if (!admission.allowed || !admission.token || !admission.recommendedVariant) {
+      meter.statusLabel.textContent = 'resource limit';
+      meter.statusLabel.className = 'status err';
+      i += 1;
+      requestAnimationFrame(next);
+      return;
+    }
+    if (admission.recommendedVariant === 'sub' && !subUrlInput.value.trim()) {
+      resourceGovernor.release(admission.token);
+      meter.statusLabel.textContent = 'sub-stream URL required';
+      meter.statusLabel.className = 'status warn';
+      log('info', `通道 ${cameraId} 需要子码流地址；本次未启动`);
+      i += 1;
+      requestAnimationFrame(next);
+      return;
+    }
+    connectOne(meter, source, admission.token, admission.recommendedVariant);
     i += 1;
     if (step === 0) {
       requestAnimationFrame(next);

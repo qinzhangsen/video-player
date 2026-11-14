@@ -411,6 +411,38 @@ Jessibuca 的 1024 采样块 ScriptProcessor 队列播放。默认 `muted=true`�
 | `'wasm-ffmpeg'` | 否 | `<canvas>` | 兜底软解；需要 `decoderUrl` / `wasmUrl`。 |
 | `'auto'` | — | — | MSE → WebCodecs HW → WebCodecs SW → WASM。 |
 
+### 浏览器资源准入与主 / 子码流
+
+多路视频墙可以使用全局 `ResourceGovernor` 判断是否允许继续创建播放器。浏览器级内存、长任务只监控一次；每个已提交的播放器会采集自身的 MSE 缓冲、掉帧和播放状态。资源调度器只返回建议的码流档位，主 / 子码流地址仍由业务接口请求。
+
+```ts
+import { getResourceGovernor, Player } from 'hq-video-player';
+
+const resources = getResourceGovernor();
+resources.on('stateChanged', (state) => {
+  console.log(state.level, state.reason, state.activePlayers);
+});
+resources.on('qualityRecommended', async ({ playerId }) => {
+  // 业务请求子码流 URL 后调用对应 player.play(subUrl)
+  console.log('downgrade recommended:', playerId);
+});
+
+const admission = resources.reserve({ cameraId, priority: 50 });
+if (!admission.allowed) return; // 当前资源不允许新增播放
+
+try {
+  const url = await requestStreamUrl(cameraId, admission.recommendedVariant);
+  const player = new Player({ container, decoderBackend: 'mse', isLive: true });
+  resources.commit(admission.token!, { player, variant: admission.recommendedVariant! });
+  player.play(url);
+} catch (error) {
+  resources.release(admission.token!);
+  throw error;
+}
+```
+
+`reserve()` 在资源正常时建议 `main`，预警或受限时建议 `sub`，严重受限时拒绝新播放。`commit()` 只登记实际播放器，不会替业务请求地址；播放器销毁时会自动注销。业务应在收到 `qualityRecommended` 后请求子码流并切换 URL。掉帧率仍按通道分别统计，但只有超过对应阈值连续 3 个采样窗口（默认每秒最多统计一次）才会提升资源等级，单次跳帧不会触发降级。运行中降级按通道逐步建议：每次只建议一路，默认等待 3 秒冷却后再根据最新资源状态决定是否继续；资源恢复正常时停止降级。当所有通道已经是子码流且仍然紧张时，新的 `reserve()` 会被拒绝。
+
 ---
 
 ## Player API & 事件
