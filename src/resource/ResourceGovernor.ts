@@ -48,9 +48,11 @@ const DEFAULT_OPTIONS: Required<ResourceGovernorOptions> = {
   warningLongTaskMs: 100,
   constrainedLongTaskMs: 150,
   criticalLongTaskMs: 200,
+  // 每个完整掉帧窗口独立比较这些阈值，再由 droppedSustainedSamples 确认是否持续。
   warningDroppedRatio: 0.05,
   constrainedDroppedRatio: 0.1,
   criticalDroppedRatio: 0.2,
+  // 同时处于 frozen/no-signal/无新帧的通道数达到此值时进入 critical。
   criticalStallCount: 3,
 };
 
@@ -299,7 +301,7 @@ export class ResourceGovernor {
   }
 
   private getReason(browser: ResourceStateSnapshot['browser'], players: PlayerResourceSnapshot[]): string | undefined {
-    // 按严重程度优先检查原因，便于 UI 解释当前等级；若多个信号同时触发，只返回首个原因。
+    // 按固定顺序选择首个命中项，便于 UI 给出简洁原因；多个信号同时触发时其余原因不展示。
     if (browser.jsHeap && browser.jsHeap.usedRatio >= this.options.criticalHeapRatio) return 'JavaScript heap is near its limit';
     if (browser.eventLoop.worstLongTaskMs >= this.options.criticalLongTaskMs) return 'main thread long tasks are blocking playback';
     if (browser.eventLoop.lagMs >= this.options.criticalLongTaskMs) return 'main thread event loop is delayed';

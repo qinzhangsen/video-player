@@ -86,16 +86,21 @@ export interface ResourceGovernorOptions {
   downgradeCooldownMs?: number;
   /** 提升掉帧资源等级所需连续超标的完整采样窗口数。 */
   droppedSustainedSamples?: number;
+  /** 准入令牌的有效期；获取流地址或初始化播放器超时后应 release()。 */
   reservationTtlMs?: number;
+  /** JS Heap 使用比例的三个资源等级阈值，范围为 0 到 1。 */
   warningHeapRatio?: number;
   constrainedHeapRatio?: number;
   criticalHeapRatio?: number;
+  /** 单次长任务或事件循环延迟的三个等级阈值，单位为毫秒。 */
   warningLongTaskMs?: number;
   constrainedLongTaskMs?: number;
   criticalLongTaskMs?: number;
+  /** 每个掉帧窗口的三个等级阈值，范围为 0 到 1。 */
   warningDroppedRatio?: number;
   constrainedDroppedRatio?: number;
   criticalDroppedRatio?: number;
+  /** 同一时刻被判定卡顿的通道数量达到此值时进入 critical。 */
   criticalStallCount?: number;
 }
 

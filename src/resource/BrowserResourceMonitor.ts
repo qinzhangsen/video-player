@@ -9,6 +9,7 @@ interface PerformanceWithMemory extends Performance {
   measureUserAgentSpecificMemory?: () => Promise<{ bytes: number }>;
 }
 
+/** 采集一次浏览器级别的 JS Heap、长任务和主线程事件循环延迟。 */
 export class BrowserResourceMonitor {
   private readonly performance = globalThis.performance as PerformanceWithMemory;
   private readonly longTasks: { count: number; worstMs: number } = { count: 0, worstMs: 0 };
@@ -19,6 +20,7 @@ export class BrowserResourceMonitor {
 
   start(): void {
     if (this.observer || typeof PerformanceObserver === 'undefined') {
+      // 长任务 API 不可用时仍启动事件循环探针，保留主线程延迟这一项观测。
       this.startEventLoopProbe();
       return;
     }
@@ -59,6 +61,7 @@ export class BrowserResourceMonitor {
         : undefined,
       userAgentMemoryBytes: this.userAgentMemoryBytes,
       eventLoop: {
+        // count/worstMs 是从上次 sample() 后观察到的值；lagMs 是最近一次定时探针结果。
         lagMs: this.eventLoopLagMs,
         longTaskCount: this.longTasks.count,
         worstLongTaskMs: this.longTasks.worstMs,
