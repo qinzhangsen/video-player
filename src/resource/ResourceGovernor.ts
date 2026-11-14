@@ -33,13 +33,18 @@ interface Reservation {
 type Listener<E extends keyof ResourceGovernorEvents> = (event: ResourceGovernorEvents[E]) => void;
 
 const DEFAULT_OPTIONS: Required<ResourceGovernorOptions> = {
+  // 浏览器监控按秒采样；掉帧持续等级另外要求连续三个完整窗口。
   sampleIntervalMs: 1_000,
+  // 每次只建议切换一路，留出换流和观察效果的时间。
   downgradeCooldownMs: 3_000,
   droppedSustainedSamples: 3,
+  // 防止业务拿到准入结果后长时间未创建播放器，导致容量统计遗漏。
   reservationTtlMs: 15_000,
+  // JS Heap 使用量占浏览器报告上限的比例，不等同于整机内存或 GPU 显存比例。
   warningHeapRatio: 0.75,
   constrainedHeapRatio: 0.85,
   criticalHeapRatio: 0.9,
+  // Long Task 与事件循环延迟分别描述单次主线程阻塞和定时回调的额外延迟。
   warningLongTaskMs: 100,
   constrainedLongTaskMs: 150,
   criticalLongTaskMs: 200,
@@ -49,6 +54,7 @@ const DEFAULT_OPTIONS: Required<ResourceGovernorOptions> = {
   criticalStallCount: 3,
 };
 
+/** 汇总浏览器整体压力和各播放器状态，用于生成准入与降级建议。 */
 export class ResourceGovernor {
   private readonly monitor: BrowserResourceMonitor;
   private readonly options: Required<ResourceGovernorOptions>;
@@ -92,6 +98,7 @@ export class ResourceGovernor {
   }
 
   reserve(request: ResourceAdmissionRequest = {}): ResourceAdmissionDecision {
+    // 同步刷新状态，避免调用方依据过期的准入结果启动码流。
     this.sampleNow();
     const state = this.latest;
     const level = state?.level ?? 'normal';
@@ -101,6 +108,7 @@ export class ResourceGovernor {
       return { allowed: false, recommendedVariant: null, reason };
     }
 
+    // 资源等级未到 normal 时优先建议子码流；preferredVariant=sub 可由业务主动指定。
     const variant: StreamVariant = request.preferredVariant === 'sub' || level !== 'normal'
       ? 'sub'
       : 'main';
@@ -116,6 +124,7 @@ export class ResourceGovernor {
     if (!reservation || reservation.expiresAt < Date.now()) {
       throw new Error('ResourceGovernor: admission token is missing or expired');
     }
+    // registration.variant 表示业务实际使用的档位；未提供时沿用 reserve() 的建议。
     this.register({
       ...registration,
       variant: registration.variant ?? reservation.variant,
@@ -123,6 +132,7 @@ export class ResourceGovernor {
   }
 
   release(token: string): void {
+    // 地址请求失败或业务取消播放时应释放预留，避免后续误用该令牌提交播放器。
     this.reservations.delete(token);
   }
 
@@ -141,6 +151,7 @@ export class ResourceGovernor {
       constrainedDropStreak: 0,
       criticalDropStreak: 0,
     });
+    // 即使播放器由调度器之外的代码销毁，也要及时更新通道统计。
     registration.player.on('destroy', () => this.unregister(playerId));
     this.start();
   }
@@ -154,6 +165,7 @@ export class ResourceGovernor {
     const registration = this.registrations.get(playerId);
     if (!registration) return;
     registration.variant = variant;
+    // 切换成功后更新实际档位；再次降级前仍由全局冷却时间控制节奏。
     registration.downgradeNotified = variant === 'sub';
     this.sampleNow();
   }
@@ -162,6 +174,7 @@ export class ResourceGovernor {
     this.expireReservations();
     const browser = this.monitor.sample();
     const players = [...this.registrations.values()].map((registration) => this.samplePlayer(registration));
+    // 此状态快照同时供 UI 订阅和 reserve() 准入判断使用，播放器档位按已登记的实际值统计。
     const next: ResourceStateSnapshot = {
       level: this.classify(browser, players),
       canStart: this.canStartLevel(this.classify(browser, players), players),
@@ -193,6 +206,7 @@ export class ResourceGovernor {
     const droppedFrames = quality?.droppedVideoFrames;
     const now = Date.now();
     if (registration.lastQualitySampleAt === undefined) {
+      // 首次只建立基线；累计计数无法直接反映最近一个窗口的掉帧率。
       registration.lastQualitySampleAt = now;
       registration.lastTotalFrames = totalFrames;
       registration.lastDroppedFrames = droppedFrames;
@@ -206,6 +220,9 @@ export class ResourceGovernor {
       const measuredDropRatio = deltaPresented + deltaDropped > 0
         ? deltaDropped / (deltaPresented + deltaDropped)
         : 0;
+      // 比例以本窗口呈现帧与丢弃帧总数为分母；没有新帧时按 0 处理，不用旧值抬高等级。
+      // 分批启动期间 reserve() 可能被频繁调用；只有间隔达到配置值才计算新窗口，
+      // 避免这些即时采样被误认为持续掉帧。
       registration.lastQualitySampleAt = now;
       registration.lastTotalFrames = totalFrames;
       registration.lastDroppedFrames = droppedFrames;
@@ -216,6 +233,7 @@ export class ResourceGovernor {
         ? registration.constrainedDropStreak + 1 : 0;
       registration.criticalDropStreak = measuredDropRatio >= this.options.criticalDroppedRatio
         ? registration.criticalDropStreak + 1 : 0;
+      // 各等级分别累计；短暂的严重掉帧不能沿用较低等级的连续计数。
       registration.sustainedDropLevel = registration.criticalDropStreak >= this.options.droppedSustainedSamples
         ? 'critical'
         : registration.constrainedDropStreak >= this.options.droppedSustainedSamples
@@ -247,9 +265,11 @@ export class ResourceGovernor {
 
   private classify(browser: ResourceStateSnapshot['browser'], players: PlayerResourceSnapshot[]): ResourceLevel {
     const heapRatio = browser.jsHeap?.usedRatio ?? 0;
+    // 单路持续异常即可提升整墙资源等级；瞬时掉帧只用于诊断，不参与准入或降级判断。
     const worstDrop = players.reduce<ResourceLevel>((worst, player) =>
       resourceLevelRank(player.sustainedDropLevel) > resourceLevelRank(worst) ? player.sustainedDropLevel : worst, 'normal');
     const stalled = players.filter((player) => player.playbackStalled).length;
+    // 取最严重的全局信号作为当前等级；critical 优先于 constrained，再优先于 warning。
     if (heapRatio >= this.options.criticalHeapRatio
       || browser.eventLoop.worstLongTaskMs >= this.options.criticalLongTaskMs
       || browser.eventLoop.lagMs >= this.options.criticalLongTaskMs
@@ -269,6 +289,7 @@ export class ResourceGovernor {
 
   private canStartLevel(level: ResourceLevel, players: PlayerResourceSnapshot[]): boolean {
     const allExistingChannelsAreSub = players.length > 0 && players.every((player) => player.variant === 'sub');
+    // critical 时暂停新增；所有已播通道均为子码流且仍 constrained 时也停止扩容。
     return level !== 'critical' && !(level === 'constrained' && allExistingChannelsAreSub);
   }
 
@@ -278,6 +299,7 @@ export class ResourceGovernor {
   }
 
   private getReason(browser: ResourceStateSnapshot['browser'], players: PlayerResourceSnapshot[]): string | undefined {
+    // 按严重程度优先检查原因，便于 UI 解释当前等级；若多个信号同时触发，只返回首个原因。
     if (browser.jsHeap && browser.jsHeap.usedRatio >= this.options.criticalHeapRatio) return 'JavaScript heap is near its limit';
     if (browser.eventLoop.worstLongTaskMs >= this.options.criticalLongTaskMs) return 'main thread long tasks are blocking playback';
     if (browser.eventLoop.lagMs >= this.options.criticalLongTaskMs) return 'main thread event loop is delayed';
@@ -293,11 +315,13 @@ export class ResourceGovernor {
 
   private emitDowngradeRecommendations(state: ResourceStateSnapshot): void {
     if (state.level === 'normal') {
+      // 状态恢复后允许后续新一轮压力再次推荐之前尚未切换的主码流。
       for (const registration of this.registrations.values()) registration.downgradeNotified = false;
       this.nextDowngradeAt = 0;
       return;
     }
     if (Date.now() < this.nextDowngradeAt) return;
+    // 每次只建议切换一路优先级较低的通道，等待换流和资源状态稳定后再评估下一路。
     const candidates = [...this.registrations.values()]
       .filter((registration) => registration.variant === 'main' && !registration.downgradeNotified)
       .sort((a, b) => (a.priority ?? 50) - (b.priority ?? 50));
@@ -314,6 +338,7 @@ export class ResourceGovernor {
   }
 
   private emitEmergencyRecommendation(state: ResourceStateSnapshot): void {
+    // 已无主码流可降时，向业务指出一条子码流通道作为紧急暂停候选；调度器不会擅自暂停。
     const candidate = state.players
       .filter((player) => player.variant === 'sub')
       .sort((a, b) => a.priority - b.priority)[0];
@@ -338,6 +363,7 @@ export class ResourceGovernor {
 let defaultGovernor: ResourceGovernor | null = null;
 
 export function getResourceGovernor(options?: ResourceGovernorOptions): ResourceGovernor {
+  // 单页应用共享同一个实例，避免每个播放器都重复启动浏览器级监控。
   if (!defaultGovernor) defaultGovernor = new ResourceGovernor(options);
   return defaultGovernor;
 }

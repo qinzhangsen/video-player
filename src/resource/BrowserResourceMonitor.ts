@@ -25,6 +25,7 @@ export class BrowserResourceMonitor {
     try {
       this.observer = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
+          // longtask 只在浏览器支持该 PerformanceObserver 类型时可用。
           this.longTasks.count += 1;
           this.longTasks.worstMs = Math.max(this.longTasks.worstMs, entry.duration);
         }
@@ -47,6 +48,7 @@ export class BrowserResourceMonitor {
     const memory = this.performance.memory;
     const snapshot: BrowserResourceSnapshot = {
       sampledAt: this.performance.now(),
+      // Chrome 的 performance.memory 是 V8 JS Heap 指标，不包含视频解码器或 GPU 进程显存。
       jsHeap: memory && memory.jsHeapSizeLimit > 0
         ? {
             usedBytes: memory.usedJSHeapSize,
@@ -62,6 +64,7 @@ export class BrowserResourceMonitor {
         worstLongTaskMs: this.longTasks.worstMs,
       },
     };
+    // 计数只覆盖上次采样以来的区间，避免历史长任务的累计值持续影响当前判断。
     this.longTasks.count = 0;
     this.longTasks.worstMs = 0;
     void this.sampleUserAgentMemory();
@@ -70,9 +73,11 @@ export class BrowserResourceMonitor {
 
   private startEventLoopProbe(): void {
     if (this.eventLoopTimer !== null) return;
+    // 用短周期定时器观察主线程是否能按时运行；浏览器节流也可能增加该延迟。
     const expectedAt = this.performance.now() + 250;
     this.eventLoopTimer = setTimeout(() => {
       this.eventLoopTimer = null;
+      // 超出预期的定时延迟可粗略反映主线程压力，但不是 CPU 使用率读数。
       this.eventLoopLagMs = Math.max(0, this.performance.now() - expectedAt);
       this.startEventLoopProbe();
     }, 250);
@@ -82,10 +87,11 @@ export class BrowserResourceMonitor {
     const sample = this.performance.measureUserAgentSpecificMemory;
     if (!sample) return;
     try {
+      // 这是异步、可选的浏览器内存估算值；权限或跨源隔离不满足时会不可用。
       const result = await sample.call(this.performance);
       if (Number.isFinite(result.bytes)) this.userAgentMemoryBytes = result.bytes;
     } catch {
-      // The API may require cross-origin isolation or be disabled by the browser.
+      // 此 API 可能要求跨源隔离；浏览器也没有可靠接口读取 GPU 进程的内存占用。
     }
   }
 }

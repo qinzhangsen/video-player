@@ -1011,6 +1011,7 @@ let fpsHistory: { t: number; fps: number }[] = [];
 let connectionInProgress = false;
 let stopped = false;
 const resourceGovernor = getResourceGovernor({
+  // 示例每秒检查一次全局压力；掉帧等级需连续三个完整窗口超标才会提升。
   sampleIntervalMs: 1_000,
   warningHeapRatio: 0.75,
   constrainedHeapRatio: 0.85,
@@ -1042,6 +1043,7 @@ resourceGovernor.on('qualityRecommended', ({ playerId, reason }) => {
     return;
   }
   const source = buildSource();
+  // 调度器只发出切换建议；子码流地址由业务侧提供。
   source.url = subUrl;
   if (source.protocol === 'webrtc' && source.fallback) {
     source.fallback = { ...source.fallback, url: subUrl };
@@ -1210,6 +1212,7 @@ function connectOne(meter: PlayerMeter, source: SourceOptions, token: string, va
     timeout: 20 * 1000,
   });
   meter.player = player;
+  // 播放器创建后再提交登记，然后按准入结果对应的码流档位启动播放。
   resourceGovernor.commit(token, {
     player,
     variant,
