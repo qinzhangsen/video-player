@@ -11,6 +11,7 @@ export { Player } from './core/Player';
 export type {
   PlayerOptions,
   PlayerContainer,
+  MsePlaybackOptions,
 } from './core/PlayerOptions';
 export type {
   PlayerEventsMap,

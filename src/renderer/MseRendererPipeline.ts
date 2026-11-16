@@ -21,6 +21,7 @@ import { AudioEngine } from '../audio/AudioEngine';
 import { DecoderWorkerClient } from '../core/DecoderWorkerClient';
 import { isMseFlvProtocol, type DecoderAssetOptions, type SourceOptions } from '../shared/protocol';
 import { DEFAULT_VIDEO_BUFFER_SECONDS, MAX_PENDING_AUDIO_PACKETS } from '../shared/defaults';
+import type { MsePlaybackOptions } from '../core/PlayerOptions';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import {
   type RenderPipeline,
@@ -71,6 +72,8 @@ export interface MseRendererPipelineOptions {
   isLive?: boolean;
   /** 是否主动追赶直播延迟；关闭可避免 currentTime 跳转造成花屏。 */
   liveBufferLatencyChasing?: boolean;
+  /** MSE 后端的直播缓冲/低延迟策略；不传时保持原有默认值。 */
+  mse?: MsePlaybackOptions;
   audio?: AudioEngine;
   /** G.711 使用的  decoder.js / decoder.wasm 地址。 */
   assets?: DecoderAssetOptions;
@@ -92,6 +95,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
   private readonly videoBuffer: number;
   private readonly isLive: boolean;
   private readonly liveBufferLatencyChasing: boolean;
+  private readonly mseOptions: MsePlaybackOptions;
   private readonly audio: AudioEngine;
   private readonly assets?: DecoderAssetOptions;
   private externalAudioDecoder: DecoderWorkerClient | null = null;
@@ -137,6 +141,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
     this.videoBuffer = Math.min(Math.max(opts.videoBuffer ?? DEFAULT_VIDEO_BUFFER_SECONDS, 0.05), 30);
     this.isLive = opts.isLive ?? true;
     this.liveBufferLatencyChasing = opts.liveBufferLatencyChasing ?? false;
+    this.mseOptions = { ...(opts.mse ?? {}) };
     this.audio = opts.audio ?? new AudioEngine();
     this.assets = opts.assets;
   }
@@ -256,13 +261,27 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
       // AAC 原生音轨可以跟随 MSE 追赶；fork 识别到外置 G.711 后会动态关闭直接 seek，
       // 避免连续 PCM 因视频 currentTime 跳变而被反复截断。
       enableStashBuffer: true,
-      stashInitialSize: 512,        // KB
+      // 公开配置用 KB，mse-player 的 stashInitialSize 实际按字节处理。
+      // 未配置时保留原有的 512 字节，避免默认行为变化。
+      stashInitialSize: this.mseOptions.stashInitialSize !== undefined
+        ? this.mseOptions.stashInitialSize * 1024
+        : 512,
       isLive: this.isLive,
-      liveBufferLatencyChasing: this.liveBufferLatencyChasing,
-      liveBufferLatencyMinRemain: this.videoBuffer / 2,
-      liveBufferLatencyMaxLatency: this.videoBuffer,
+      liveBufferLatencyChasing: this.mseOptions.liveBufferLatencyChasing
+        ?? this.liveBufferLatencyChasing,
+      liveBufferLatencyMinRemain: this.mseOptions.liveBufferLatencyMinRemain
+        ?? this.videoBuffer / 2,
+      liveBufferLatencyMaxLatency: this.mseOptions.liveBufferLatencyMaxLatency
+        ?? this.videoBuffer,
+      // 多路监控墙可通过 liveSync 用轻微加速追赶延迟，避免直接 seek 到非关键帧。
+      liveSync: this.mseOptions.liveSync ?? false,
+      liveSyncMaxLatency: this.mseOptions.liveSyncMaxLatency ?? 1.2,
+      liveSyncTargetLatency: this.mseOptions.liveSyncTargetLatency ?? 0.8,
+      liveSyncPlaybackRate: this.mseOptions.liveSyncPlaybackRate ?? 1.2,
       // H.265 + MSE 在某些浏览器上 MSE 不收,先试一次;不行再走 WebCodecs/WASM。
-      autoCleanupSourceBuffer: true,
+      autoCleanupSourceBuffer: this.mseOptions.autoCleanupSourceBuffer ?? true,
+      autoCleanupMaxBackwardDuration: this.mseOptions.autoCleanupMaxBackwardDuration ?? 180,
+      autoCleanupMinBackwardDuration: this.mseOptions.autoCleanupMinBackwardDuration ?? 120,
       // 音频开启后补齐不连续的时间戳间隙，避免 AAC 断续和音画同步抖动。
       fixAudioTimestampGap: true,
       // fMP4 remux 使用 workspace package；网络、MSE、背压和 seek 仍由 MSE Player 管理。

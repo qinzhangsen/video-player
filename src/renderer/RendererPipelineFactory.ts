@@ -24,6 +24,7 @@ import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
 import { WebRtcRendererPipeline } from './WebRtcRendererPipeline';
 import { JMuxerRawMseRendererPipeline } from './JMuxerRawMseRendererPipeline';
 import { AudioEngine } from '../audio/AudioEngine';
+import type { MsePlaybackOptions } from '../core/PlayerOptions';
 import type { SourceOptions } from '../shared/protocol';
 import { type RenderBackend, type RenderPipeline, type RenderTarget } from './types';
 import { resolvePlaybackPlan, supportsMsePlayback } from '../core/PlaybackPlan';
@@ -43,6 +44,8 @@ export interface CreatePipelineOptions {
   isLive?: boolean;
   /** 是否主动追赶 MSE 直播延迟。 */
   liveBufferLatencyChasing?: boolean;
+  /** MSE 后端的直播缓冲/低延迟策略。 */
+  mse?: MsePlaybackOptions;
   source?: SourceOptions;
   /** 所有后端共用的音频输出与控制层。 */
   audio?: AudioEngine;
@@ -76,6 +79,7 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
         videoBuffer: opts.videoBuffer,
         isLive: opts.isLive,
         liveBufferLatencyChasing: opts.liveBufferLatencyChasing,
+        mse: opts.mse,
         audio,
         assets,
       });

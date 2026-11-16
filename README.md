@@ -356,8 +356,32 @@ Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
 | `isLive` | `boolean` | `true` | Configures the MSE backend for live playback. |
 | `videoBuffer` | `number` | `0.2` | MSE live latency target (seconds). |
 | `liveBufferLatencyChasing` | `boolean` | `false` | Actively chases MSE live latency; may seek to a non-keyframe, so enable only when the stream's keyframe interval is suitable. |
+| `mse` | `MsePlaybackOptions` | — | MSE buffer/latency policy: `autoCleanupMaxBackwardDuration`, `autoCleanupMinBackwardDuration`, `liveSync`, etc. |
 | `muted` | `boolean` | `true` | jessibuca default; sidesteps browser autoplay policies. |
 | `volume` | `number` | `1` | 0..1. |
+
+For multi-channel walls, explicitly tighten the MSE back buffer and prefer
+`liveSync` over direct seeking:
+
+```ts
+new Player({
+  container,
+  isLive: true,
+  mse: {
+    autoCleanupSourceBuffer: true,
+    autoCleanupMaxBackwardDuration: 5,   // seconds
+    autoCleanupMinBackwardDuration: 2,   // seconds
+    liveSync: true,
+    liveSyncMaxLatency: 2,
+    liveSyncTargetLatency: 0.8,
+    liveSyncPlaybackRate: 1.15,
+    liveBufferLatencyChasing: false,
+    stashInitialSize: 128,               // KB
+  },
+});
+```
+
+`stashInitialSize` is in KB. Omitting `mse` keeps the previous defaults.
 
 For audio over MSE, enable audio in `SourceOptions`; the workspace MSE Player
 detects AAC, PCMA and PCMU from the FLV audio tag automatically:

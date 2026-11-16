@@ -53,6 +53,8 @@ export class Fmp4Remuxer {
   private videoDtsBase = Number.POSITIVE_INFINITY;
   private audioNextDts: number | undefined;
   private videoNextDts: number | undefined;
+  /** Live MSE segments must begin at an IDR so a reconnect cannot start on P/B frames. */
+  private videoStarted = false;
   private audioStashedLastSample: DemuxAudioSample | null = null;
   private videoStashedLastSample: DemuxVideoSample | null = null;
   private audioMetadata: AudioMetadata | null = null;
@@ -76,6 +78,10 @@ export class Fmp4Remuxer {
       this.audioMetadata = metadata;
     } else {
       this.videoMetadata = metadata;
+      if (this.isLive) {
+        this.videoStarted = false;
+        this.videoStashedLastSample = null;
+      }
     }
     if (!this.onInitSegment) {
       throw new Error('Fmp4Remuxer.onInitSegment must be assigned before metadata arrives');
@@ -112,11 +118,16 @@ export class Fmp4Remuxer {
   insertDiscontinuity(): void {
     this.audioNextDts = undefined;
     this.videoNextDts = undefined;
+    if (this.isLive) {
+      this.videoStarted = false;
+      this.videoStashedLastSample = null;
+    }
   }
 
   seek(_originalDts?: number): void {
     this.audioStashedLastSample = null;
     this.videoStashedLastSample = null;
+    this.videoStarted = false;
     this.audioSegments.clear();
     this.videoSegments.clear();
   }
@@ -202,7 +213,34 @@ export class Fmp4Remuxer {
 
   private remuxVideo(track: DemuxVideoTrack, force: boolean): void {
     const metadata = this.videoMetadata;
-    if (!metadata || !track.samples.length || (track.samples.length === 1 && !force)) {
+    if (!metadata || !track.samples.length) {
+      return;
+    }
+    let startedWithKeyframe = false;
+    if (this.isLive && !this.videoStarted) {
+      const firstKeyframe = track.samples.findIndex((sample) => sample.isKeyframe);
+      if (firstKeyframe < 0) {
+        // A live connection can begin between IDR frames. Do not append a
+        // fragment that the decoder cannot independently start from.
+        track.length = 0;
+        track.samples.length = 0;
+        return;
+      }
+      if (firstKeyframe > 0) {
+        const discarded = track.samples.splice(0, firstKeyframe);
+        track.length -= discarded.reduce((total, sample) => total + sample.length, 0);
+      }
+      this.videoStarted = true;
+      startedWithKeyframe = true;
+    }
+    if (track.samples.length === 1 && !force) {
+      if (this.isLive && startedWithKeyframe) {
+        // The demuxer resets its batch after this callback. Keep the first
+        // IDR so it is not lost when it is the final sample in the batch.
+        this.videoStashedLastSample = track.samples[0]!;
+        track.samples.length = 0;
+        track.length = 0;
+      }
       return;
     }
     const samples = track.samples.slice();

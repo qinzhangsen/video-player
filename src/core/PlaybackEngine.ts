@@ -19,7 +19,7 @@ import type { SourceOptions, DecoderAssetOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import { snapshotPlayerStats, type PlayerStats } from '../shared/stats';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
-import type { VideoFitMode } from './PlayerOptions';
+import type { MsePlaybackOptions, VideoFitMode } from './PlayerOptions';
 import type { StreamEndPayload } from '../shared/stream-end';
 
 type PlayerStatus = PlayerStats['status'];
@@ -47,6 +47,8 @@ interface PlaybackEngineOptions {
   isLive?: boolean;
   /** 是否主动追赶 MSE 直播延迟。 */
   liveBufferLatencyChasing?: boolean;
+  /** MSE 后端的直播缓冲/低延迟策略。 */
+  mse?: MsePlaybackOptions;
   decoderAssets?: DecoderAssetOptions;
   /** 播放器初始音频状态；MSE/WebRTC 原生音轨与 WASM PCM 共用此出口。 */
   muted?: boolean;
@@ -142,6 +144,7 @@ export class PlaybackEngine {
       videoBuffer: opts.videoBuffer,
       isLive: opts.isLive,
       liveBufferLatencyChasing: opts.liveBufferLatencyChasing,
+      mse: opts.mse,
       audio: this.audio,
     });
     void this.pipeline.attach(target);

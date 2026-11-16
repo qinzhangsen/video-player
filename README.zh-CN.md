@@ -346,8 +346,31 @@ next();
 | `isLive` | `boolean` | `true` | 是否按直播模式配置 MSE 后端。 |
 | `videoBuffer` | `number` | `0.2` | MSE 直播延迟目标（秒）。 |
 | `liveBufferLatencyChasing` | `boolean` | `false` | 是否主动追赶 MSE 直播延迟；开启后可能跳到非关键帧，建议确认码流关键帧间隔后使用。 |
+| `mse` | `MsePlaybackOptions` | — | MSE 缓冲/低延迟策略；可设置 `autoCleanupMaxBackwardDuration`、`autoCleanupMinBackwardDuration`、`liveSync` 等。 |
 | `muted` | `boolean` | `true` | jessibuca 默认静音；中国境内浏览器均不会拦截。 |
 | `volume` | `number` | `1` | 初始音量 0..1。 |
+
+多路监控墙建议显式收紧 MSE 历史缓冲，并用 `liveSync` 代替直接 seek：
+
+```ts
+new Player({
+  container,
+  isLive: true,
+  mse: {
+    autoCleanupSourceBuffer: true,
+    autoCleanupMaxBackwardDuration: 5,   // 秒
+    autoCleanupMinBackwardDuration: 2,   // 秒
+    liveSync: true,
+    liveSyncMaxLatency: 2,
+    liveSyncTargetLatency: 0.8,
+    liveSyncPlaybackRate: 1.15,
+    liveBufferLatencyChasing: false,
+    stashInitialSize: 128,               // KB
+  },
+});
+```
+
+`stashInitialSize` 以 KB 为单位；不传 `mse` 时保持原有默认行为。
 
 MSE 播放音频时，只需在 `SourceOptions` 开启音频；workspace 中的 MSE Player
 会根据 FLV 音频 Tag 自动识别 AAC、PCMA 和 PCMU：

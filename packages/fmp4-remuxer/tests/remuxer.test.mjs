@@ -114,6 +114,46 @@ test('normalizes DTS, stashes the final video sample and emits compatible info',
   assert.equal(mediaSegments[1].sampleCount, 1);
 });
 
+test('live remux waits for an IDR before emitting video media', () => {
+  const remuxer = new Fmp4Remuxer({ isLive: true });
+  const mediaSegments = [];
+  remuxer.onInitSegment = () => {};
+  remuxer.onMediaSegment = (_type, segment) => mediaSegments.push(segment);
+  remuxer.setMetadata('video', videoMetadata());
+
+  const beforeIdr = {
+    type: 'video', id: 1, sequenceNumber: 0, length: 10,
+    samples: [
+      videoSample(1000, 0, false, 0x41),
+      videoSample(1040, 0, false, 0x41),
+    ],
+  };
+  remuxer.remux(undefined, beforeIdr);
+  assert.equal(mediaSegments.length, 0);
+
+  const afterIdr = {
+    type: 'video', id: 1, sequenceNumber: 0, length: 5,
+    samples: [
+      videoSample(1080, 0, true, 0x65),
+    ],
+  };
+  remuxer.remux(undefined, afterIdr);
+  assert.equal(mediaSegments.length, 0);
+
+  const afterIdrInter = {
+    type: 'video', id: 1, sequenceNumber: 0, length: 10,
+    samples: [
+      videoSample(1120, 0, false, 0x41),
+      videoSample(1160, 0, false, 0x41),
+    ],
+  };
+  remuxer.remux(undefined, afterIdrInter);
+  assert.equal(mediaSegments.length, 1);
+  assert.equal(mediaSegments[0].info.firstSample.isSyncPoint, true);
+  assert.equal(mediaSegments[0].info.syncPoints.length, 1);
+  assert.equal(mediaSegments[0].info.syncPoints[0].originalDts, 1080);
+});
+
 test('fills a large AAC timestamp gap and retains a shared timestamp base', () => {
   const remuxer = new Fmp4Remuxer({ fixAudioTimestampGap: true });
   const mediaSegments = [];

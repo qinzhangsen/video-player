@@ -22,6 +22,39 @@ import type { AudioMode } from '../audio/types';
 export type PlayerContainer = string | HTMLElement;
 
 /**
+ * MSE 后端的直播缓冲/低延迟策略。
+ *
+ * 字段直接对应 `@hq-video/mse-player` 的 PlayerConfig；不传时保持
+ * MseRendererPipeline 原有行为，避免升级后行为突变。多路监控墙建议显式设置
+ * `autoCleanupMaxBackwardDuration` / `autoCleanupMinBackwardDuration`
+ * 与 `liveSync`，否则 SourceBuffer 会保留较长的历史缓冲。
+ */
+export interface MsePlaybackOptions {
+  /** 是否自动清理 SourceBuffer 的历史数据；默认 true。 */
+  autoCleanupSourceBuffer?: boolean;
+  /** 触发清理的历史缓冲上限（秒）；默认 180。 */
+  autoCleanupMaxBackwardDuration?: number;
+  /** 清理后保留的历史缓冲（秒）；默认 120。 */
+  autoCleanupMinBackwardDuration?: number;
+  /** 是否通过轻微提高 playbackRate 追赶直播延迟；默认 false。 */
+  liveSync?: boolean;
+  /** 超过该延迟（秒）开始追赶；默认 1.2。 */
+  liveSyncMaxLatency?: number;
+  /** 追赶目标延迟（秒）；默认 0.8。 */
+  liveSyncTargetLatency?: number;
+  /** 追赶时的播放倍率；默认 1.2。 */
+  liveSyncPlaybackRate?: number;
+  /** 是否通过直接 seek 追赶直播延迟；默认 false，可能跳到非关键帧。 */
+  liveBufferLatencyChasing?: boolean;
+  /** 直接 seek 时允许的最大延迟（秒）；默认取 videoBuffer。 */
+  liveBufferLatencyMaxLatency?: number;
+  /** 直接 seek 后距离直播边缘的保留时间（秒）；默认取 videoBuffer / 2。 */
+  liveBufferLatencyMinRemain?: number;
+  /** IO stash 初始大小（KB）；不传时保持原有默认值。 */
+  stashInitialSize?: number;
+}
+
+/**
  * 公共配置只包含当前实际实现的字段；内部归一化类型为 ResolvedPlayerCoreOptions。
  */
 export interface PlayerOptions {
@@ -52,6 +85,8 @@ export interface PlayerOptions {
   autoplay?: boolean;
   /** 是否主动追赶 MSE 直播延迟；默认 false，避免跳到非关键帧造成花屏。 */
   liveBufferLatencyChasing?: boolean;
+  /** MSE 后端的直播缓冲/低延迟策略；不传时保持原有默认值。 */
+  mse?: MsePlaybackOptions;
   /** 初始静音;默认 true(jessibuca 默认静音)。 */
   muted?: boolean;
   /** 初始音量 0..1;默认 1。 */
@@ -104,6 +139,7 @@ export interface ResolvedPlayerCoreOptions {
   isLive: boolean;
   videoBuffer: number;
   liveBufferLatencyChasing: boolean;
+  mse: MsePlaybackOptions;
   audioMode: AudioMode;
   debug: boolean;
   decoder?: NonNullable<PlayerOptions['decoder']>;
