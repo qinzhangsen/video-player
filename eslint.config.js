@@ -16,6 +16,14 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ['tests/**/*.{js,mjs,cjs}'],
+    languageOptions: {
+      // 测试由 Node.js 执行，需要识别 AbortController、setImmediate 等全局变量。
+      // 仅对测试目录生效，浏览器源码仍按原来的环境规则检查。
+      globals: globals.node,
+    },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     languageOptions: {
       globals: {
