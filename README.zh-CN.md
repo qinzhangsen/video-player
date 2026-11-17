@@ -254,6 +254,38 @@ player.on('error', ({ code }) => {
 });
 ```
 
+### 应用注入信令的 MSE → WebRTC 切换
+
+管理端可通过候选接口注入自己的信令交换过程。播放器负责创建 Offer、接收 Answer、建立 PeerConnection，并在两帧已呈现后允许切换；设备 API、MQTT 应答等待和多窗口启动调度由应用负责。Offer/Answer 使用完整 SDP，不使用 Trickle ICE。
+
+```ts
+// 主路应先使用 MSE 播放，并等待应用自己的稳定判定后再进入候选队列。
+player.play({ protocol: 'ws-flv', url: rtsp.wssFlv });
+
+const candidateId = await player.prepareCandidate({
+  iceServers: iceConfig.iceServers,
+  receiveAudio: false,
+  readyFrameCount: 2,
+  signaling: {
+    async negotiate({ offerSdp, signal }) {
+      // Offer 由播放器当前的 PeerConnection 生成，需原样提交给业务 API。
+      const result = await api.startP2p({ channelId, offer: offerSdp }, { signal });
+      return { answerSdp: result.answer, sessionId: result.sessionId };
+    },
+    // 仅当后端提供候选会话释放 API 时实现 release；示例接口列表未定义该接口。
+    // release 不替代管理端的共享 RTSP 引用计数和异常超时回收。
+  },
+});
+
+// prepareCandidate 只有在候选视频已连续呈现指定帧数后才会 resolve。
+player.commitCandidate(candidateId); // 默认关闭浏览器 MSE 连接，失败回退时重新起播。
+// player.commitCandidate(candidateId, { keepPrimaryPlaying: true }); // 快速回退，但持续占用双路资源。
+```
+
+`prepareCandidate()` 仅接受正在播放的、使用 `<video>` 目标的 MSE 主路。它默认最多等待 30 秒完成信令和出帧，候选首帧失败或活动后断流会触发回退；候选可通过 `signal` 由管理端队列取消。调用 `cancelCandidate()` 会释放候选并在需要时恢复主画面。`candidateState` 与 `handover` 事件独立于主路状态，适用于应用层显示队列和切换结果。
+
+25 路分屏应使用一个应用级共享调度器调用 `prepareCandidate()`，限制同时协商数量并负责优先级、错峰和取消；不要让每个 Player 自己启动候选。候选提交前若正在录像，需先结束录像，避免录制继续采集被隐藏的 MSE 画面。默认提交会停止浏览器 MSE 下载，但不调用平台设备停止接口；管理端仍须按观看者共享规则回收 RTSP 推流和 P2P 设备会话。
+
 ---
 
 ## 多路墙（多 Player 实例）

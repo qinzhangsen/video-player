@@ -66,6 +66,8 @@ import { snapshotPlayerStats, type PlayerStats, type PlayerStatus } from '../sha
 import type { PipelineError } from '../shared/error-code';
 import { PlaybackClock } from '../shared/playback-time';
 import { DEFAULT_RECONNECT_DELAY_MS, DEFAULT_VIDEO_BUFFER_SECONDS } from '../shared/defaults';
+import { PlayerCandidate, type PlayerCandidateCommitOptions, type PlayerCandidateOptions } from './PlayerCandidate';
+import type { WebRtcReleaseReason } from '../renderer/WebRtcSignalingAdapter';
 
 type AnyListener = (data?: unknown) => void;
 
@@ -85,6 +87,12 @@ export class Player {
   private destroyed = false;
   private playbackClock = new PlaybackClock();
   private rawFlvPtsMs: number | null = null;
+  private candidate: PlayerCandidate | null = null;
+  private candidateStateUnsubscribe: (() => void) | null = null;
+  private candidateFrameUnsubscribe: (() => void) | null = null;
+  private candidateStatsUnsubscribe: (() => void) | null = null;
+  private activeSurface: 'primary' | 'candidate' = 'primary';
+  private candidateCounter = 0;
 
   constructor(opts: PlayerOptions) {
     if (!opts || !opts.container) {
@@ -232,6 +240,7 @@ export class Player {
    */
   play(url: string | SourceOptions): void {
     if (this.destroyed) throw new Error('Player: destroyed');
+    if (this.candidate) this.cancelCandidate(this.candidate.id);
     let source: SourceOptions;
     if (typeof url === 'string') {
       source = detectSource(url);
@@ -274,13 +283,138 @@ export class Player {
 
   pause(): void {
     if (this.destroyed) return;
-    this.engine.pause();
+    if (this.activeSurface === 'candidate') {
+      // 候选已接管时只暂停当前 video，保留 PeerConnection，恢复后不必重新协商。
+      this.candidate?.pause();
+      this.handleStatus('paused');
+    } else {
+      // 预热阶段暂停主路时取消候选，防止用户暂停期间仍创建设备 P2P 会话。
+      if (this.candidate) this.cancelCandidate(this.candidate.id);
+      this.engine.pause();
+    }
     this.emit('pause', undefined);
   }
 
   resume(): void {
     if (this.destroyed) return;
-    this.engine.resume();
+    if (this.activeSurface === 'candidate') {
+      // 浏览器可能拒绝非用户手势触发的 play；候选对象会把该失败转成结构化状态事件。
+      void this.candidate?.resume();
+      this.handleStatus('playing');
+    } else {
+      this.engine.resume();
+    }
+  }
+
+  /**
+   * 在当前 MSE 主路上预热一条不可见的 WebRTC 候选路。
+   * 此方法只负责创建 PeerConnection 并等待连续视频帧，不会切换画面；
+   * 管理端可据此统一控制多分屏的并发协商和切换时机。
+   */
+  async prepareCandidate(options: PlayerCandidateOptions): Promise<string> {
+    if (this.destroyed) throw new Error('Player: destroyed');
+    if (!this.playStarted || this.engine.getPipeline().backend !== 'mse' || !this.engine.video) {
+      throw new Error('Player: candidates require an active video-based MSE primary');
+    }
+    if (this.state.lastStats.status !== 'playing') throw new Error('Player: MSE primary must be playing');
+    if (this.candidate) this.cancelCandidate(this.candidate.id);
+
+    const candidateId = `${this.playerId}-candidate-${(++this.candidateCounter).toString(36)}`;
+    const candidate = new PlayerCandidate(candidateId, options, {
+      playerId: this.playerId,
+      container: this.container,
+      fitMode: this.options.fitMode,
+      volume: this.state.volume,
+    });
+    this.candidate = candidate;
+    // 候选状态与主路状态分开处理，预热失败时绝不能把正常播放的 MSE 标记为失败。
+    this.candidateStateUnsubscribe = candidate.on('state', ({ status, error }) => {
+      if (this.candidate === candidate && status === 'error') {
+        this.failCandidate(candidate, error?.code ?? ErrorCode.WEBRTC_NEGOTIATION_FAILED,
+          error?.message ?? 'WebRTC candidate failed');
+      }
+    });
+    // 只有候选成为当前画面后，它的帧才更新播放器公开的时间轴和心跳。
+    this.candidateFrameUnsubscribe = candidate.on('frame', ({ pts }) => {
+      if (this.candidate !== candidate || this.activeSurface !== 'candidate') return;
+      markFrame(this.state);
+      this.playbackClock.update(pts);
+      this.emit('timeUpdate', this.getPlaybackTime());
+    });
+    // 回放自然结束由管理端按会话语义处理，播放器不擅自重播旧 RTSP 主路。
+    candidate.on('streamEnd', (event) => {
+      if (this.candidate === candidate) this.emit('streamEnd', event);
+    });
+    // 候选激活期间公开 WebRTC 解码统计，避免继续展示已暂停的 MSE 统计。
+    this.candidateStatsUnsubscribe = candidate.on('stats', (stats) => {
+      if (this.candidate !== candidate || this.activeSurface !== 'candidate') return;
+      this.state.lastStats = {
+        ...this.state.lastStats,
+        transport: undefined,
+        decoder: { backend: 'webrtc', hwAccelerated: false, fps: stats.fps, dropped: stats.dropped },
+      };
+      this.emit('stats', { ...snapshotPlayerStats(this.state.lastStats), currentSource: candidate.source });
+    });
+
+    // 先通知管理端进入连接态，再启动底层管线；应用可据此展示状态或更新队列占用数。
+    this.emit('candidateState', { candidateId, state: 'connecting' });
+    try {
+      candidate.start();
+      await candidate.waitUntilReady();
+      if (this.candidate !== candidate || this.destroyed) throw new Error('WebRTC candidate was cancelled');
+      this.emit('candidateState', { candidateId, state: 'ready' });
+      return candidateId;
+    } catch (error) {
+      if (this.candidate === candidate) {
+        const failure = candidate.failure ?? {
+          code: ErrorCode.WEBRTC_FIRST_FRAME_TIMEOUT,
+          message: errorMessage(error),
+        };
+        this.emit('candidateState', { candidateId, state: 'failed', error: failure });
+        this.cancelCandidateInternal('failed');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * 在候选仍有新帧且 MSE 主路仍播放时切换画面。
+   * 两个 video 会短暂重叠；隐藏主路后再按配置释放或保留本地 MSE 连接。
+   */
+  commitCandidate(candidateId: string, options: PlayerCandidateCommitOptions = {}): void {
+    const candidate = this.candidate;
+    if (!candidate || candidate.id !== candidateId) throw new Error('Player: candidate is not current');
+    if (this.state.lastStats.status !== 'playing') throw new Error('Player: MSE primary stopped before commit');
+    if (this.state.record.active) throw new Error('Player: stop recording before switching surfaces');
+    if (!candidate.canCommit()) throw new Error('Player: candidate frames are no longer fresh');
+    if (this.activeSurface === 'candidate') return;
+
+    // 只有 canCommit 已确认画面有效后才交换可见层；候选建连期间主画面始终保持可见。
+    this.activeSurface = 'candidate';
+    this.container.setActiveVideoElement(candidate.video);
+    this.state.source = candidate.source;
+    this.playbackClock = new PlaybackClock(candidate.source.playback);
+    this.engine.setMuted(true);
+    candidate.setAudioState(this.state.muted, this.state.volume);
+    // 默认停止浏览器侧 MSE 下载和解码，但保留 engine 中的地址供回退时重新起播；
+    // 快速回退可选择保留主路播放，不过会继续占用双路带宽和解码资源。
+    if (options.keepPrimaryPlaying) this.engine.pause();
+    else this.engine.suspend();
+    this.emit('candidateState', { candidateId, state: 'active' });
+    this.handleStatus('playing');
+    this.emit('handover', { active: 'candidate', candidateId });
+  }
+
+  /**
+   * 取消尚未提交的候选，或在候选已经接管画面时恢复到 MSE 主路。
+   * 可传 candidateId 防止过期的异步队列任务误取消更新后的候选。
+   */
+  cancelCandidate(candidateId?: string): void {
+    if (!this.candidate || (candidateId && this.candidate.id !== candidateId)) return;
+    const previousId = this.candidate.id;
+    if (this.activeSurface === 'candidate') this.restorePrimary(previousId);
+    this.cancelCandidateInternal('cancelled');
+    this.emit('candidateState', { candidateId: previousId, state: 'cancelled' });
   }
 
   /** 销毁 Player 并释放所有资源。调用后对象不可再用。 */
@@ -289,6 +423,7 @@ export class Player {
     this.destroyed = true;
     if (this.fullscreenUnsub) this.fullscreenUnsub();
     if (this.stopHeartbeat) this.stopHeartbeat();
+    this.cancelCandidateInternal('stopped');
     try {
       this.engine.destroy();
     } catch (err) {
@@ -399,6 +534,7 @@ export class Player {
     const v = Math.max(0, Math.min(1, volume));
     this.state.volume = v;
     this.engine.setVolume(v);
+    this.candidate?.setAudioState(this.activeSurface !== 'candidate' || this.state.muted, v);
     this.emitVolume();
   }
 
@@ -408,12 +544,14 @@ export class Player {
   mute(): void {
     this.state.muted = true;
     this.engine.setMuted(true);
+    this.candidate?.setAudioState(true, this.state.volume);
     this.emitVolume();
   }
 
   unmute(): void {
     this.state.muted = false;
-    this.engine.setMuted(false);
+    this.engine.setMuted(this.activeSurface === 'candidate');
+    this.candidate?.setAudioState(this.activeSurface !== 'candidate', this.state.volume);
     this.emitVolume();
   }
 
@@ -454,7 +592,19 @@ export class Player {
 
   // ---- 状态查询 ----
 
-  getStats(): PlayerStats { return snapshotPlayerStats(this.state.lastStats); }
+  getStats(): PlayerStats {
+    const stats = snapshotPlayerStats(this.state.lastStats);
+    if (this.activeSurface !== 'candidate' || !this.candidate) return stats;
+    const candidateStats = this.candidate.getStats();
+    stats.transport = undefined;
+    stats.decoder = {
+      backend: 'webrtc',
+      hwAccelerated: false,
+      fps: candidateStats.fps,
+      dropped: candidateStats.dropped,
+    };
+    return stats;
+  }
 
   /**
    * Returns the relative playback position in seconds. The first rendered
@@ -480,21 +630,25 @@ export class Player {
     this.engine.on('streamEnd', (event) => this.emit('streamEnd', event));
     // engine.on("status") 把生命周期作为 state 事件对外分发,与 jessibuca 'state' 一致。
     this.engine.on('status', (status: PlayerStatus) => {
+      if (this.activeSurface !== 'primary') return;
       this.handleStatus(status);
     });
     // engine.on("stats") 镜像 stats(加入 currentSource)
     this.engine.on('stats', (stats) => {
+      if (this.activeSurface !== 'primary') return;
       this.state.lastStats = snapshotPlayerStats(stats);
       this.emit('stats', this.toPlayerStats(stats));
     });
     // 将 engine.on("error") 转发为 emit("error")。
     this.engine.on('error', (err) => {
+      if (this.activeSurface !== 'primary') return;
       const severity = err.severity ?? classifyError(err.code);
       this.state.lastError = { code: err.code, severity, message: err.message, detail: err.detail };
       this.emitError(err.code, err.message, undefined, err.detail);
     });
     // pipeline 帧事件
     this.engine.getPipeline().on('frame', ({ pts }) => {
+      if (this.activeSurface !== 'primary') return;
       const recoveredFromTimeout = markFrame(this.state);
       if (recoveredFromTimeout) {
         if (this.state.lastError?.code === ErrorCode.WEBRTC_TRACK_TIMEOUT) {
@@ -507,6 +661,44 @@ export class Player {
       this.playbackClock.update(pts);
       this.emit('timeUpdate', this.getPlaybackTime());
     });
+  }
+
+  private failCandidate(candidate: PlayerCandidate, code: ErrorCode, message: string): void {
+    if (this.candidate !== candidate) return;
+    const candidateId = candidate.id;
+    // 预热失败时主路本来就在播放；只有候选已接管的运行期故障才执行画面回切。
+    if (this.activeSurface === 'candidate') this.restorePrimary(candidateId);
+    this.emit('candidateState', { candidateId, state: 'failed', error: { code, message } });
+    this.cancelCandidateInternal('failed');
+  }
+
+  private restorePrimary(candidateId: string): void {
+    // 先恢复主 video 的可见性和音轨，再按主路原地址继续播放，避免隐藏候选销毁后露出空舞台。
+    const wasPaused = this.state.lastStats.status === 'paused';
+    this.activeSurface = 'primary';
+    const primary = this.container.getPrimaryVideoElement();
+    if (primary) this.container.setActiveVideoElement(primary);
+    this.state.source = this.engine.getSource();
+    this.playbackClock = new PlaybackClock(this.state.source.playback);
+    this.candidate?.setAudioState(true, this.state.volume);
+    this.engine.setMuted(this.state.muted);
+    if (!wasPaused) this.engine.resume();
+    this.handleStatus(wasPaused ? 'paused' : 'buffering');
+    this.emit('handover', { active: 'primary', candidateId });
+  }
+
+  private cancelCandidateInternal(reason: WebRtcReleaseReason): void {
+    const candidate = this.candidate;
+    if (!candidate) return;
+    // 先清空当前引用并解绑回调，再销毁底层会话，避免同步清理事件重入当前候选状态机。
+    this.candidate = null;
+    this.candidateStateUnsubscribe?.();
+    this.candidateStateUnsubscribe = null;
+    this.candidateFrameUnsubscribe?.();
+    this.candidateFrameUnsubscribe = null;
+    this.candidateStatsUnsubscribe?.();
+    this.candidateStatsUnsubscribe = null;
+    candidate.dispose(reason);
   }
 
   private toPlayerStats(stats: PlayerStats): import('./PlayerEvents').PlayerStatsPayload {
@@ -660,4 +852,8 @@ function normalizeSource(source: SourceOptions): SourceOptions {
   };
   if (source.fallback) normalized.fallback = normalizeSource(source.fallback);
   return normalized;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -38,6 +38,7 @@ import {
 import { reconnectDelayMs, reconnectExhausted } from '../shared/reconnect-policy';
 import { VideoElementView } from './utils/VideoElementView';
 import { VideoFrameClock } from './utils/VideoFrameClock';
+import { negotiateWebRtc, releaseWebRtcSession, type WebRtcReleaseReason, type WebRtcSignalingAdapter } from './WebRtcSignalingAdapter';
 
 type ActivePipeline = 'webrtc' | 'mse' | null;
 
@@ -84,6 +85,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private reconnectAttempts = 0;
   private connectionGeneration = 0;
   private signalingController: AbortController | null = null;
+  private signalingAdapter: WebRtcSignalingAdapter | null = null;
+  private signalingSessionId: string | null = null;
   private iceRestartAttempts = 0;
   private iceRestartInProgress = false;
   private firstFrameSeen = false;
@@ -159,10 +162,22 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     void this.startWebRtc(id);
   }
 
-  unload(): void {
+  /**
+   * 在 load() 前注入应用负责的信令交换过程。
+   * 未注入时仍走原有 ZLM/WHEP 请求，保证播放器原有 WebRTC 用法不变。
+   */
+  setSignalingAdapter(adapter: WebRtcSignalingAdapter): void {
+    if (this.source || this.pc) throw new Error('Signaling adapter must be set before load()');
+    this.signalingAdapter = adapter;
+  }
+
+  unload(releaseReason: WebRtcReleaseReason = 'stopped'): void {
     ++this.runId;
     this.clearTimers();
     this.abortSignaling();
+    // 业务会话释放是尽力通知；本地 PeerConnection 和计时器不依赖远端接口成功才销毁。
+    // 销毁时保留明确原因，供管理端按取消、故障或主动停止区分会话清理策略。
+    this.releaseSignalingSession(releaseReason);
     this.clearVideoListeners();
     this.firstFrameSeen = false;
     this.reconnectAttempts = 0;
@@ -179,10 +194,14 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.stats = { backend: 'webrtc', fps: 0, dropped: 0 };
   }
 
-  dispose(): void {
+  dispose(releaseReason: WebRtcReleaseReason = 'stopped'): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.detach();
+    this.unload(releaseReason);
+    this.video = null;
+    this.videoView.detach();
+    this.audio.detachNativeMedia();
+    this.target = null;
     this.removeAllListeners();
   }
 
@@ -317,6 +336,12 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       await pc.setLocalDescription(offer);
       await waitForIceGatheringComplete(pc, DEFAULT_ICE_GATHERING_TIMEOUT_MS);
       if (!this.isCurrentConnection(id, generation, pc)) return;
+      // 当前设备协议一次提交完整 SDP，不支持 Trickle ICE；候选未收集完不能提交半成品 Offer。
+      if (this.signalingAdapter && pc.iceGatheringState !== 'complete') {
+        throw Object.assign(new Error('ICE gathering timed out before non-trickle signaling'), {
+          code: ErrorCode.WEBRTC_NEGOTIATION_FAILED,
+        });
+      }
       const answer = await this.requestAnswer(source, pc.localDescription?.sdp ?? offer.sdp ?? '');
       if (!this.isCurrentConnection(id, generation, pc)) return;
       this.installTrackWatch(id);
@@ -455,6 +480,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
     this.stopVideoClock();
     this.closePeerConnection();
     this.clearVideoStream();
+    this.releaseSignalingSession('failed');
 
     if (this.source?.preferredCodec === 'h265') {
       await this.fallbackOrFail(id, code, message);
@@ -656,6 +682,15 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       source.signalingTimeoutMs ?? DEFAULT_SIGNALING_TIMEOUT_MS,
     );
     try {
+      if (this.signalingAdapter) {
+        // 自定义适配器负责业务 API/MQTT 往返；本管线只等待 Answer 并设置到 PeerConnection。
+        const result = await negotiateWebRtc(this.signalingAdapter, offerSdp, controller.signal);
+        if (this.signalingSessionId && this.signalingSessionId !== result.sessionId) {
+          this.releaseSignalingSession('replaced');
+        }
+        this.signalingSessionId = result.sessionId ?? null;
+        return { type: 'answer', sdp: result.answerSdp };
+      }
       return await requestZlmAnswer(this.playerId, source, offerSdp, controller.signal);
     } finally {
       window.clearTimeout(timeout);
@@ -666,6 +701,13 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private abortSignaling(): void {
     this.signalingController?.abort();
     this.signalingController = null;
+  }
+
+  private releaseSignalingSession(reason: WebRtcReleaseReason): void {
+    const sessionId = this.signalingSessionId;
+    this.signalingSessionId = null;
+    // 先清空本地 ID，保证重复 unload/dispose 不会重复发送同一会话的释放通知。
+    releaseWebRtcSession(this.signalingAdapter, sessionId ?? undefined, reason);
   }
 
   private isCurrent(id: number): boolean {

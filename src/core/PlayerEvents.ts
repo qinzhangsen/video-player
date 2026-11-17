@@ -107,6 +107,14 @@ export interface PlayerEventsMap {
   scale: PlayerScalePayload;
   /** 状态字符串切换(对齐 PlaybackEngine 的 status 事件;字段名沿用 jessibuca 的 'state')*/
   state: import('../shared/stats').PlayerStatus;
+  /** 候选 WebRTC 路状态，不覆盖当前主路状态。 */
+  candidateState: {
+    candidateId: string;
+    state: 'connecting' | 'ready' | 'active' | 'failed' | 'cancelled';
+    error?: { code: ErrorCode; message: string };
+  };
+  /** 主画面在 MSE 与候选 WebRTC 之间切换完成。 */
+  handover: { active: 'primary' | 'candidate'; candidateId: string };
   /** 心跳超时:屏幕冻结或无信号 */
   timeout: { code: ErrorCode; message: string };
   /** 销毁(不可恢复) */

@@ -18,6 +18,8 @@ export class PlayerContainer {
   private fullscreenListeners: Set<() => void> = new Set();
   private fullscreenChangeHandler: (() => void) | null = null;
   private videoElement: HTMLVideoElement | null = null;
+  private candidateVideoElement: HTMLVideoElement | null = null;
+  private activeVideoElement: HTMLVideoElement | null = null;
   private canvasElement: HTMLCanvasElement | null = null;
   private rotate = 0;
   private scale = 1;
@@ -29,6 +31,10 @@ export class PlayerContainer {
 
     this.stage = document.createElement('div');
     this.stage.className = 'hq-player__stage';
+    this.stage.style.position = 'absolute';
+    this.stage.style.inset = '0';
+    this.stage.style.overflow = 'hidden';
+    this.stage.style.background = '#000';
     this.root.appendChild(this.stage);
 
     this.installFullscreenListeners();
@@ -38,13 +44,54 @@ export class PlayerContainer {
   setVideoElement(v: HTMLVideoElement | null): HTMLVideoElement | null {
     const prev = this.videoElement;
     if (v && v !== this.videoElement) {
+      v.style.position = 'absolute';
+      v.style.inset = '0';
+      v.style.width = '100%';
+      v.style.height = '100%';
+      v.style.zIndex = '1';
       this.stage.appendChild(v);
     } else if (!v && this.videoElement) {
       this.videoElement.remove();
     }
     this.videoElement = v;
+    if (!this.activeVideoElement || !v) this.activeVideoElement = v;
     this.applyTransform();
     return prev;
+  }
+
+  setCandidateVideoElement(video: HTMLVideoElement | null): HTMLVideoElement | null {
+    const previous = this.candidateVideoElement;
+    if (video && video !== previous) {
+      video.style.position = 'absolute';
+      video.style.inset = '0';
+      video.style.width = '100%';
+      video.style.height = '100%';
+      video.style.zIndex = '0';
+      video.style.visibility = 'hidden';
+      video.style.pointerEvents = 'none';
+      // 候选始终覆盖在舞台同一位置但保持不可见，预热完成后只需交换可见层级。
+      this.stage.appendChild(video);
+    } else if (!video && previous) {
+      previous.remove();
+    }
+    this.candidateVideoElement = video;
+    this.applyTransform();
+    return previous;
+  }
+
+  setActiveVideoElement(video: HTMLVideoElement): void {
+    if (video !== this.videoElement && video !== this.candidateVideoElement) {
+      throw new Error('PlayerContainer: video is not attached to this container');
+    }
+    // 通过 visibility 和 z-index 同步切层，避免重设 srcObject 带来的解码/缓冲重置黑屏。
+    this.activeVideoElement = video;
+    for (const element of [this.videoElement, this.candidateVideoElement]) {
+      if (!element) continue;
+      const active = element === video;
+      element.style.zIndex = active ? '1' : '0';
+      element.style.visibility = active ? 'visible' : 'hidden';
+    }
+    this.applyTransform();
   }
 
   setCanvasElement(c: HTMLCanvasElement | null): HTMLCanvasElement | null {
@@ -59,7 +106,8 @@ export class PlayerContainer {
     return prev;
   }
 
-  getVideoElement(): HTMLVideoElement | null { return this.videoElement; }
+  getVideoElement(): HTMLVideoElement | null { return this.activeVideoElement ?? this.videoElement; }
+  getPrimaryVideoElement(): HTMLVideoElement | null { return this.videoElement; }
   getCanvasElement(): HTMLCanvasElement | null { return this.canvasElement; }
 
   setRotate(deg: number): void {
@@ -124,6 +172,7 @@ export class PlayerContainer {
       this.fullscreenChangeHandler = null;
     }
     if (this.videoElement) this.videoElement.remove();
+    if (this.candidateVideoElement) this.candidateVideoElement.remove();
     if (this.canvasElement) this.canvasElement.remove();
     // 保留 root(classList .hq-player)以便上层复用时不报错;但清空所有 hq-player__ 子节点。
     while (this.root.firstChild) this.root.removeChild(this.root.firstChild);
@@ -146,7 +195,9 @@ export class PlayerContainer {
   }
 
   private applyTransform(): void {
-    const target = this.videoElement ?? this.canvasElement;
-    if (target) target.style.transform = `rotate(${this.rotate}deg) scale(${this.scale})`;
+    const transform = `rotate(${this.rotate}deg) scale(${this.scale})`;
+    if (this.videoElement) this.videoElement.style.transform = transform;
+    if (this.candidateVideoElement) this.candidateVideoElement.style.transform = transform;
+    if (this.canvasElement) this.canvasElement.style.transform = transform;
   }
 }

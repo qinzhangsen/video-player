@@ -13,6 +13,8 @@ export type {
   PlayerContainer,
   MsePlaybackOptions,
 } from './core/PlayerOptions';
+export type { PlayerCandidateOptions, PlayerCandidateCommitOptions } from './core/PlayerCandidate';
+export type { WebRtcReleaseReason, WebRtcSignalingAdapter, WebRtcSignalingResult } from './renderer/WebRtcSignalingAdapter';
 export type {
   PlayerEventsMap,
   PlayerEventName,

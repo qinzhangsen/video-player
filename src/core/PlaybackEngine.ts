@@ -271,6 +271,16 @@ export class PlaybackEngine {
     this.setStatus('paused');
   }
 
+  /**
+   * 候选路接管后的本地休眠：停止当前传输和解码，但保留播放源与引擎实例。
+   * 后续 resume() 会用原播放源重新启动，因此只影响浏览器本地连接，不会通知平台停止共享设备流。
+   */
+  suspend(): void {
+    this.session.stop();
+    this.started = false;
+    this.setStatus('paused');
+  }
+
   resume(): void {
     if (!this.started) {
       this.start();
