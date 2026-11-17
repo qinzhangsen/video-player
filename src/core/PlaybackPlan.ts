@@ -37,6 +37,13 @@ export function resolvePlaybackPlan(input: PlaybackPlanInput): PlaybackPlan {
   const source = input.source;
   const requested = input.backend;
 
+  if (source?.protocol === 'mp4') {
+    if (requested !== 'auto') {
+      throw new Error(`Backend "${requested}" is incompatible with protocol "mp4"`);
+    }
+    return { backend: 'native-mp4', targetKind: 'video', ownsTransport: true };
+  }
+
   if (source?.protocol === 'webrtc') {
     if (requested !== 'auto' && requested !== 'webrtc') {
       throw new Error(`Backend "${requested}" is incompatible with protocol "webrtc"`);

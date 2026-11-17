@@ -23,6 +23,7 @@ import { WasmRendererPipeline } from './WasmRendererPipeline';
 import { WebCodecsRendererPipeline } from './WebCodecsRendererPipeline';
 import { WebRtcRendererPipeline } from './WebRtcRendererPipeline';
 import { JMuxerRawMseRendererPipeline } from './JMuxerRawMseRendererPipeline';
+import { NativeMp4RendererPipeline } from './NativeMp4RendererPipeline';
 import { AudioEngine } from '../audio/AudioEngine';
 import type { MsePlaybackOptions } from '../core/PlayerOptions';
 import type { SourceOptions } from '../shared/protocol';
@@ -70,6 +71,8 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
   const assets = opts.assets ?? {};
   const audio = opts.audio ?? new AudioEngine();
   switch (backend) {
+    case 'native-mp4':
+      return new NativeMp4RendererPipeline();
     case 'mse':
       if (opts.source && isRawAnnexBProtocol(opts.source.protocol)) {
         return new JMuxerRawMseRendererPipeline(opts.source);

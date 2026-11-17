@@ -13,7 +13,8 @@
 
 - **单路实例化 Player** —— `new Player({ container })` 即可获得独立生命周期和状态的
   播放器实例，截图、录像、水印、全屏和键盘快捷键开箱即用。
-- **多协议播放** —— 通过同一套 API 支持 `ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`。
+- **多协议播放** —— 通过同一套 API 支持 `mp4 / ws-flv / http-flv / ws-h264 / ws-h265 / webrtc`。
+- **MP4 文件播放** —— 普通 MP4 URL 通过浏览器原生 `<video>` 播放，可直接调用 `player.play(mp4Url)`；支持的编码取决于浏览器和设备。
 - **WebSocket 裸流路由** —— `ws-h264`、`ws-h265` 表示 WebSocket 直接承载
   H.264/H.265 Annex-B 裸码流，不包含 FLV 容器。在 `mse` / `auto` 模式下，
   共享传输 Worker 将原始字节交给 JMuxer，由 JMuxer 完成 Annex-B Access Unit 解析、
@@ -46,6 +47,8 @@
    - [静音 / 音量](#静音--音量)
    - [全屏 / 键盘快捷键](#全屏--键盘快捷键)
    - [WebRTC + 自动回退](#webrtc--自动回退)
+   - [应用注入信令的 MSE → WebRTC 切换](#应用注入信令的-mse--webrtc-切换)
+   - [候选切换演示与管理端接入指南](docs/webrtc-candidate.md)
 4. [多路墙（多 Player 实例）](#多路墙多-player-实例)
 5. [Player 配置项](#player-配置项)
 6. [Player API & 事件](#player-api--事件)
@@ -124,6 +127,10 @@ const player = new Player({
 
 // 2. 启动播放(自动跟随 URL 协议推断)
 player.play('wss://demo.zlm.example/live/cam01.flv');
+
+// 普通 MP4 文件 URL 会按扩展名自动识别，也可显式指定协议
+player.play('https://cdn.example.com/videos/demo.mp4');
+// player.play({ protocol: 'mp4', url: 'https://cdn.example.com/videos/demo.mp4' });
 
 // 3. 听事件
 player.on('play', () => console.log('playing'));
@@ -258,14 +265,17 @@ player.on('error', ({ code }) => {
 
 管理端可通过候选接口注入自己的信令交换过程。播放器负责创建 Offer、接收 Answer、建立 PeerConnection，并在两帧已呈现后允许切换；设备 API、MQTT 应答等待和多窗口启动调度由应用负责。Offer/Answer 使用完整 SDP，不使用 Trickle ICE。
 
-```ts
-// 主路应先使用 MSE 播放，并等待应用自己的稳定判定后再进入候选队列。
-player.play({ protocol: 'ws-flv', url: rtsp.wssFlv });
+运行 `pnpm dev` 后进入“单路演示”，先连接可播放的 FLV 地址，再使用“MSE → WebRTC 候选切换”面板。可选择本地测试画面验证切换流程，或填写业务 API 前缀、通道 ID 和令牌接入真实设备。入口在 `src/main.ts`，交互和信令示例在 `src/demo/`；完整操作、接口契约、参数和 25 路错峰队列见[接入指南](docs/webrtc-candidate.md)。
 
+```ts
+// 前提：MSE 主路已经 playing，且通过管理端自己的稳定判定。
+// 此段在管理端队列任务内执行，不要紧接 play() 调用。
 const candidateId = await player.prepareCandidate({
   iceServers: iceConfig.iceServers,
+  signal: attempt.signal, // 管理端为每次候选尝试创建的 AbortController
   receiveAudio: false,
   readyFrameCount: 2,
+  signalingTimeoutMs: 20_000,
   signaling: {
     async negotiate({ offerSdp, signal }) {
       // Offer 由播放器当前的 PeerConnection 生成，需原样提交给业务 API。
@@ -278,11 +288,17 @@ const candidateId = await player.prepareCandidate({
 });
 
 // prepareCandidate 只有在候选视频已连续呈现指定帧数后才会 resolve。
-player.commitCandidate(candidateId); // 默认关闭浏览器 MSE 连接，失败回退时重新起播。
-// player.commitCandidate(candidateId, { keepPrimaryPlaying: true }); // 快速回退，但持续占用双路资源。
+try {
+  player.commitCandidate(candidateId); // 默认关闭浏览器 MSE 连接，回退时重新连接和缓冲。
+} catch (error) {
+  player.cancelCandidate(candidateId); // 主路已暂停或录制未结束时不可提交。
+  throw error;
+}
 ```
 
 `prepareCandidate()` 仅接受正在播放的、使用 `<video>` 目标的 MSE 主路。它默认最多等待 30 秒完成信令和出帧，候选首帧失败或活动后断流会触发回退；候选可通过 `signal` 由管理端队列取消。调用 `cancelCandidate()` 会释放候选并在需要时恢复主画面。`candidateState` 与 `handover` 事件独立于主路状态，适用于应用层显示队列和切换结果。
+
+`commitCandidate(id, { keepPrimaryPlaying: true })` 当前保留 MSE 会话并软暂停主视频，不保证回退到最新实时帧。双 video 预热可避免未出帧就切换，但不能检测设备黑帧或花屏，也不能保证回退无等待。
 
 25 路分屏应使用一个应用级共享调度器调用 `prepareCandidate()`，限制同时协商数量并负责优先级、错峰和取消；不要让每个 Player 自己启动候选。候选提交前若正在录像，需先结束录像，避免录制继续采集被隐藏的 MSE 画面。默认提交会停止浏览器 MSE 下载，但不调用平台设备停止接口；管理端仍须按观看者共享规则回收 RTSP 推流和 P2P 设备会话。
 
@@ -510,6 +526,11 @@ resume(): void
 destroy(): void
 isDestroyed(): boolean
 
+// MSE 主路上的 WebRTC 候选（信令由管理端注入）
+prepareCandidate(options: PlayerCandidateOptions): Promise<string>
+commitCandidate(candidateId: string, options?: PlayerCandidateCommitOptions): void
+cancelCandidate(candidateId?: string): void
+
 // 视频控制
 fullscreen(): Promise<void>
 quitFullscreen(): Promise<void>
@@ -560,6 +581,8 @@ off<E>(event: E, listener: PlayerEventListener<E>): void
 | `timeUpdate` | 显示视频帧时 | `{ rawFlvPtsMs, displayTimeMs, currentTime, ... }` |
 | `rawFlvPts` | 每收到一个 FLV 视频包时 | `{ rawFlvPtsMs }`（毫秒） |
 | `state` | 状态字符串变化（jessibuca 风格） | `PlayerStatus` |
+| `candidateState` | 候选连接、就绪、激活、失败或取消 | `{ candidateId, state: 'connecting' / 'ready' / 'active' / 'failed' / 'cancelled', error? }` |
+| `handover` | 当前可见视频切换；回退时不代表 MSE 已重新出帧 | `{ candidateId, active: 'candidate' / 'primary' }` |
 | `fullscreen` | 进入 / 退出全屏 | `{ fullscreen }` |
 | `volume` | 音量 / 静音变化 | `{ volume, muted }` |
 | `screenshot` | 截图完成 | `{ blob, url, width, height, capturedAt }` |

@@ -397,7 +397,7 @@ export class Player {
     this.engine.setMuted(true);
     candidate.setAudioState(this.state.muted, this.state.volume);
     // 默认停止浏览器侧 MSE 下载和解码，但保留 engine 中的地址供回退时重新起播；
-    // 快速回退可选择保留主路播放，不过会继续占用双路带宽和解码资源。
+    // 保留连接模式会软暂停主视频，不代表两路持续同步播放或回退时已有最新帧。
     if (options.keepPrimaryPlaying) this.engine.pause();
     else this.engine.suspend();
     this.emit('candidateState', { candidateId, state: 'active' });
@@ -827,6 +827,7 @@ export class Player {
 
 function detectSource(url: string): SourceOptions {
   const lower = url.toLowerCase();
+  if (/\.mp4(?:$|[?#])/.test(lower)) return { protocol: 'mp4', url };
   if (lower.startsWith('ws://') || lower.startsWith('wss://')) {
     return { protocol: 'ws-flv', url };
   }

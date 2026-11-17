@@ -10,7 +10,8 @@ export type DecoderBackendTag =
   | 'webrtc'
   | 'wasm-ffmpeg'
   | 'webcodecs-hw'
-  | 'webcodecs-sw';
+  | 'webcodecs-sw'
+  | 'native-mp4';
 
 /**
  * 标准的播放实例生命周期状态。

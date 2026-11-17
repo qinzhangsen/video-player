@@ -57,6 +57,7 @@
    - [Mute / volume](#mute--volume)
    - [Fullscreen / keyboard shortcuts](#fullscreen--keyboard-shortcuts)
    - [WebRTC + auto-fallback](#webrtc--auto-fallback)
+   - [Custom signaling and MSE → WebRTC handover](#custom-signaling-and-mse--webrtc-handover)
 4. [Multi-channel wall (many Players)](#multi-channel-wall-many-players)
 5. [Player configuration](#player-configuration)
 6. [Player API & events](#player-api--events)
@@ -265,6 +266,16 @@ player.on('error', ({ code }) => {
 
 ---
 
+### Custom signaling and MSE → WebRTC handover
+
+Run `pnpm dev` and select the single-player demo. Start a playable FLV source, then use the **MSE → WebRTC** panel to prepare, commit or cancel a candidate. The panel supports a local canvas-based WebRTC peer and the management API (`/admin-api/video/p2p/ice` and `/video/p2p/start`). The entry is `src/main.ts`; interaction and signaling helpers live in `src/demo/`.
+
+The application supplies ICE servers and an asynchronous `WebRtcSignalingAdapter.negotiate()` callback. The player generates the full SDP Offer, applies the Answer and confirms presented frames before `prepareCandidate()` resolves. Call `commitCandidate(id)` to display it or `cancelCandidate(id)` to release it. Business MQTT, RTSP session ownership and scheduling across 25 windows remain application responsibilities.
+
+The default commit closes the local MSE connection; fallback reconnects and buffers the original source. `keepPrimaryPlaying: true` currently retains the MSE session and soft-pauses its video, so it does not guarantee an immediate return to the latest live frame. Frame readiness cannot detect black or corrupt image content. See the [Chinese integration guide](docs/webrtc-candidate.md) for complete code, API defaults, cancellation, metaRTC requirements and a bounded multi-window queue. The monitor wall includes a 5×5 layout; its windows do not automatically prepare candidates.
+
+---
+
 ## Multi-channel wall (many Players)
 
 N monitor channels = N independent `Player` instances. **All instances share
@@ -459,6 +470,11 @@ resume(): void
 destroy(): void
 isDestroyed(): boolean
 
+// WebRTC candidate on a playing MSE primary
+prepareCandidate(options: PlayerCandidateOptions): Promise<string>
+commitCandidate(candidateId: string, options?: PlayerCandidateCommitOptions): void
+cancelCandidate(candidateId?: string): void
+
 // Video
 fullscreen(): Promise<void>
 quitFullscreen(): Promise<void>
@@ -509,6 +525,8 @@ off<E>(event: E, listener: PlayerEventListener<E>): void
 | `timeUpdate` | A video frame is displayed | `{ rawFlvPtsMs, displayTimeMs, currentTime, ... }` |
 | `rawFlvPts` | Each FLV video packet arrives | `{ rawFlvPtsMs }` (milliseconds) |
 | `state` | State changes (jessibuca-style) | `PlayerStatus` |
+| `candidateState` | Candidate lifecycle changes | `{ candidateId, state: 'connecting' / 'ready' / 'active' / 'failed' / 'cancelled', error? }` |
+| `handover` | Visible video changes; MSE may still be reconnecting on fallback | `{ candidateId, active: 'candidate' / 'primary' }` |
 | `fullscreen` | Enter/exit fullscreen | `{ fullscreen }` |
 | `volume` | volume/muted change | `{ volume, muted }` |
 | `screenshot` | Capture complete | `{ blob, url, width, height, capturedAt }` |

@@ -9,6 +9,7 @@ export type SourceProtocol =
   | 'ws-h264'
   | 'ws-h265'
   | 'http-flv'
+  | 'mp4'
   | 'webrtc';
 
 /** 输入内容为 FLV 字节流，可交给 MSE Player 的 FLV demuxer。 */

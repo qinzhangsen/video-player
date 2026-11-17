@@ -53,6 +53,7 @@
     "dist",
     "README.md",
     "README.zh-CN.md",
+    "docs/webrtc-candidate.md",
     "PUBLISHING.md",
     "CHANGELOG.md",
     "LICENSE"

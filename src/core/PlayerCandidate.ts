@@ -33,7 +33,7 @@ export interface PlayerCandidateOptions {
 export interface PlayerCandidateCommitOptions {
   /**
    * 默认 false：提交后关闭浏览器 MSE 连接，回退需重新缓冲。
-   * true：保留 MSE 播放，回退更快，但持续占用双路带宽/解码资源。
+   * true：保留 MSE 会话并软暂停主视频；资源占用由管线控制，不保证实时无等待回切。
    * 两种模式均不负责停止平台/设备的共享 RTSP 流。
    */
   keepPrimaryPlaying?: boolean;

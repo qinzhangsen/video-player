@@ -9,7 +9,8 @@
  *   + 1 个 decoder.worker,资源开销不会爆炸)。
  *
  * 控制:
- *   - 网格规模:4×4 (16) / 8×4 (32) / 8×8 (64)
+ *   - 网格规模:1×1 (1) / 6×6 (36) / 8×8 (64) / 5×5 (25)
+ *   - 单路演示:先播放 MSE，再通过本地对端或管理端信令准备、提交和取消 WebRTC 候选。
  *   - 协议:ws-flv / http-flv / webrtc
  *   - URL:同一来源默认给所有通道复用
  *   - 启动:步进模式(每 250 ms 启动 step 路)
@@ -20,6 +21,7 @@ import type { SourceOptions, SourceProtocol } from './shared/protocol';
 import { Player } from './core/Player';
 import { getResourceGovernor } from './resource/ResourceGovernor';
 import type { StreamVariant } from './resource/resource-types';
+import { candidateDemoMarkup, wireCandidateDemo } from './demo/CandidateDemo';
 
 const app = document.getElementById('app');
 if (!app) throw new Error('#app missing');
@@ -33,6 +35,7 @@ const LAYOUTS: LayoutSpec[] = [
   { cols: 1, rows: 1, count: 1, label: '1×1 = 1' },
   { cols: 6, rows: 6, count: 36, label: '6×6 = 36' },
   { cols: 8, rows: 8, count: 64, label: '8×8 = 64' },
+  { cols: 5, rows: 5, count: 25, label: '5×5 = 25' },
 ];
 let currentLayout: LayoutSpec = LAYOUTS[1]!;
 
@@ -1621,6 +1624,8 @@ function buildSinglePanel() {
       </div>
     </div>
 
+    ${candidateDemoMarkup}
+
     <!-- ② 截图 / 录像 -->
     <div class="single-card">
       <div class="single-title">截图 / 录像</div>
@@ -1779,6 +1784,8 @@ function wireSinglePlayer() {
   const sErr = document.getElementById('s-err') as HTMLElement;
   const sPlaceholder = document.getElementById('single-placeholder') as HTMLElement;
   const sBackendBadge = document.getElementById('backend-badge') as HTMLElement;
+  // 演示模块负责编排业务信令和候选按钮，播放器只负责媒体生命周期。
+  const candidateDemo = wireCandidateDemo(() => sIsRecording);
 
   function enableSingleControls(enabled: boolean) {
     sScreenshot.disabled = !enabled;
@@ -1855,6 +1862,7 @@ function wireSinglePlayer() {
       sBackendBadge.textContent = sProtocol.value === 'webrtc' ? 'WebRTC' : 'MSE';
     });
     singlePlayer.on('state', (status) => {
+      sIsPlaying = status === 'playing';
       sStatStatus.textContent = status;
       sStatStatus.className = status === 'playing' ? 'ok' : status === 'buffering' ? '' : status === 'error' || status === 'no-signal' ? 'err' : '';
       sPause.disabled = !(status === 'playing');
@@ -1869,6 +1877,9 @@ function wireSinglePlayer() {
       if (stats.transport?.bitrateBps) {
         const bps = stats.transport.bitrateBps;
         sBr.textContent = bps >= 1_000_000 ? `${(bps / 1_000_000).toFixed(2)} Mbps` : `${(bps / 1_000).toFixed(0)} Kbps`;
+      } else {
+        // 候选 WebRTC 没有 FLV 传输统计，不能沿用切换前的 MSE 码率。
+        sBr.textContent = '—';
       }
       sErr.textContent = stats.lastError?.code ?? '—';
     });
@@ -1930,6 +1941,11 @@ function wireSinglePlayer() {
       }
       singlePlayer = null;
     });
+    singlePlayer.on('handover', ({ active }) => {
+      sBackendBadge.textContent = active === 'candidate' ? 'WebRTC 候选' : 'MSE';
+    });
+    // 每次连接都重新绑定，旧任务在断开/重连时会被取消，迟到应答不能操作新播放器。
+    candidateDemo.bind(singlePlayer);
   }
 
   function sDisconnectPlayer() {

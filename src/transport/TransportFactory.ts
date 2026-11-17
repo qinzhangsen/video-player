@@ -30,6 +30,8 @@ export class TransportFactory {
         return new WebSocketFlvTransport(opts.url, playerId, opts);
       case 'webrtc':
         throw new Error('WebRTC must use WebRtcRendererPipeline instead of TransportFactory');
+      case 'mp4':
+        throw new Error('MP4 must use NativeMp4RendererPipeline instead of TransportFactory');
       case 'http-flv':
         throw new Error(`Transport not yet implemented: ${opts.protocol}`);
       default: {

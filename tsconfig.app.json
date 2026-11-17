@@ -33,6 +33,7 @@
     "src/audio/**/*",
     "src/resource/**/*",
     "src/shared/**/*",
+    "src/demo/**/*",
     "src/main.ts",
     "src/env.d.ts"
   ],

@@ -23,7 +23,8 @@ export type RenderBackend =
   | 'webrtc'
   | 'wasm-ffmpeg'
   | 'webcodecs-hw'
-  | 'webcodecs-sw';
+  | 'webcodecs-sw'
+  | 'native-mp4';
 
 export type RenderTarget =
   | { kind: 'canvas'; canvas: HTMLCanvasElement }
