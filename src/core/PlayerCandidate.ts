@@ -6,6 +6,7 @@ import { ErrorCode } from '../shared/error-code';
 import type { SourceOptions } from '../shared/protocol';
 import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 import type { PlayerContainer } from '../ui/PlayerContainer';
+import type { WebRtcControl, WebRtcDataChannelControlOptions } from '../renderer/WebRtcControlChannel';
 
 export interface PlayerCandidateOptions {
   /** 管理端提前通过业务接口取得的 STUN/TURN 配置。 */
@@ -28,6 +29,8 @@ export interface PlayerCandidateOptions {
   frameTimeoutMs?: number;
   /** 至少呈现多少个不同时间戳的视频帧才允许切换，默认 2。 */
   readyFrameCount?: number;
+  /** 通用 DataChannel 配置；管理平台通过控制句柄自行发送业务命令。 */
+  dataChannelControl?: WebRtcDataChannelControlOptions;
 }
 
 export interface PlayerCandidateCommitOptions {
@@ -46,7 +49,7 @@ interface PlayerCandidateDependencies {
   volume: number;
 }
 
-type CandidateEvents = Pick<RenderPipelineEvents, 'state' | 'frame' | 'streamEnd'> & {
+type CandidateEvents = Pick<RenderPipelineEvents, 'state' | 'frame' | 'streamEnd' | 'controlChange'> & {
   stats: RenderPipelineStats;
 };
 
@@ -106,6 +109,7 @@ export class PlayerCandidate extends TypedEventEmitter<CandidateEvents> {
       // 重试由管理端重新排队，避免 25 个窗口在同一时间各自重连形成协商风暴。
       autoReconnect: false,
       maxIceRestartAttempts: 0,
+      dataChannelControl: options.dataChannelControl,
     };
     this.pipeline.on('frame', (frame) => {
       // 相同 PTS 可能由 loadeddata、playing 等通知重复观测，不应重复计入稳定帧数。
@@ -139,6 +143,7 @@ export class PlayerCandidate extends TypedEventEmitter<CandidateEvents> {
         this.emit('streamEnd', event);
       }
     });
+    this.pipeline.on('controlChange', (event) => this.emit('controlChange', event));
   }
 
   /** 先安装 Player 的监听和 Promise 等待，再启动，避免同步能力错误丢失。 */
@@ -176,6 +181,9 @@ export class PlayerCandidate extends TypedEventEmitter<CandidateEvents> {
   }
 
   getStats(): RenderPipelineStats { return this.pipeline.getStats(); }
+
+  /** 返回候选 WebRTC 的通用控制句柄。 */
+  getControl(): WebRtcControl | null { return this.pipeline.getControl?.() ?? null; }
 
   setAudioState(muted: boolean, volume: number): void {
     this.audio.setMuted(muted);

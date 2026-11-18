@@ -1,6 +1,7 @@
 import type { Player } from '../core/Player';
 import type { PlayerEventsMap } from '../core/PlayerEvents';
 import { createApiSignaling, createLocalSignaling } from './candidateSignaling';
+import { switchDemoStream } from './controlCommands';
 
 /** 单路演示面板的候选接入区；所有输入仅保存在当前页面内存中。 */
 export const candidateDemoMarkup = `
@@ -27,11 +28,20 @@ export const candidateDemoMarkup = `
         <input id="c-token" type="password" autocomplete="off" placeholder="使用登录 Cookie 时可留空" />
       </div>
     </div>
+    <div class="single-row">
+      <label for="c-control-enabled">设备控制</label>
+      <input id="c-control-enabled" type="checkbox" checked />
+    </div>
     <div class="single-btns">
       <button class="single-btn" id="c-prepare" disabled>连接候选</button>
       <button class="single-btn" id="c-commit" disabled>切换画面</button>
       <button class="single-btn" id="c-cancel" disabled>取消 / 回退</button>
     </div>
+    <div class="single-btns">
+      <button class="single-btn" id="c-stream-main" disabled>切主码流</button>
+      <button class="single-btn" id="c-stream-sub" disabled>切子码流</button>
+    </div>
+    <p id="c-control-status" role="status" style="font-size:12px;line-height:1.6">控制通道未就绪</p>
     <p id="c-status" role="status" aria-live="polite" style="font-size:12px;line-height:1.6;overflow-wrap:anywhere">
       请先连接 MSE 视频，等待正常播放后连接候选。
     </p>
@@ -52,6 +62,12 @@ export function wireCandidateDemo(isRecording: () => boolean) {
   const commit = document.getElementById('c-commit') as HTMLButtonElement;
   const cancel = document.getElementById('c-cancel') as HTMLButtonElement;
   const status = document.getElementById('c-status')!;
+  const controlEnabled = document.getElementById('c-control-enabled') as HTMLInputElement;
+  const mainStream = document.getElementById('c-stream-main') as HTMLButtonElement;
+  const subStream = document.getElementById('c-stream-sub') as HTMLButtonElement;
+  const controlStatus = document.getElementById('c-control-status')!;
+  let controlSubscriptions: Array<() => void> = [];
+  let switching = false;
   let player: Player | null = null;
   let controller: AbortController | null = null;
   let candidateId: string | null = null;
@@ -75,6 +91,12 @@ export function wireCandidateDemo(isRecording: () => boolean) {
     commit.disabled = phase !== 'ready' || !msePlaying || isRecording();
     cancel.disabled = controller === null && candidateId === null;
     mode.disabled = controller !== null;
+    controlEnabled.disabled = controller !== null;
+    const controlState = player?.getWebRtcControl()?.state;
+    const canSwitch = phase === 'active' && !switching && controlState?.status === 'open'
+      && !controlState.pendingRequestId;
+    mainStream.disabled = !canSwitch;
+    subStream.disabled = !canSwitch;
     for (const input of [apiBase, channel, token]) input.disabled = controller !== null;
   }
 
@@ -90,6 +112,10 @@ export function wireCandidateDemo(isRecording: () => boolean) {
     disposeLocal = undefined;
     subscriptions.forEach((unsubscribe) => unsubscribe());
     subscriptions = [];
+    controlSubscriptions.forEach((unsubscribe) => unsubscribe());
+    controlSubscriptions = [];
+    switching = false;
+    controlStatus.textContent = '控制通道未就绪';
     player = null;
     candidateId = null;
     phase = 'idle';
@@ -101,6 +127,26 @@ export function wireCandidateDemo(isRecording: () => boolean) {
     reset();
     player = next;
     subscriptions = [
+      next.on('webrtcControlChange', ({ control, error }) => {
+        controlSubscriptions.forEach((unsubscribe) => unsubscribe());
+        controlSubscriptions = [];
+        switching = false;
+        if (control) {
+          controlSubscriptions = [
+            control.onStateChange((state) => {
+              controlStatus.textContent = state.outcomeUnknown
+                ? '切流结果未确认，等待原请求结果或重新连接'
+                : `控制通道：${state.status}`;
+              refresh();
+            }),
+            control.onResponse(({ response, late }) => {
+              if (late) controlStatus.textContent = `收到迟到结果：${response.command}，code=${response.code}`;
+              refresh();
+            }),
+          ];
+        } else controlStatus.textContent = error?.message ?? '当前播放面没有控制通道';
+        refresh();
+      }),
       next.on('candidateState', (event) => {
         phase = event.state;
         candidateId = event.state === 'failed' || event.state === 'cancelled' ? null : event.candidateId;
@@ -148,6 +194,7 @@ export function wireCandidateDemo(isRecording: () => boolean) {
         ...config,
         signal: attempt.signal,
         receiveAudio: false,
+        dataChannelControl: { enabled: controlEnabled.checked },
         readyFrameCount: 2,
         readyTimeoutMs: 30_000,
         // 设备 Ack 的等待通常长于普通 HTTP 请求，仍须受总就绪时限约束。
@@ -192,5 +239,27 @@ export function wireCandidateDemo(isRecording: () => boolean) {
     refresh();
   });
   mode.addEventListener('change', () => { apiOptions.hidden = mode.value !== 'api'; });
+  for (const [button, streamType] of [[mainStream, 0], [subStream, 1]] as const) {
+    button.addEventListener('click', async () => {
+      const current = player;
+      const control = current?.getWebRtcControl();
+      if (!current || !control || button.disabled) return;
+      switching = true;
+      controlStatus.textContent = '正在等待设备切流结果…';
+      refresh();
+      try {
+        const result = await switchDemoStream(current, streamType);
+        if (player === current && current.getWebRtcControl() === control) {
+          controlStatus.textContent = `设备已确认：${result.streamType === 0 ? '主码流' : '子码流'}，mediaEpoch=${result.mediaEpoch}`;
+        }
+      } catch (error) {
+        if (player === current && current.getWebRtcControl() === control) {
+          controlStatus.textContent = error instanceof Error ? error.message : String(error);
+        }
+      } finally {
+        if (player === current && current.getWebRtcControl() === control) { switching = false; refresh(); }
+      }
+    });
+  }
   return { bind, reset, refresh };
 }

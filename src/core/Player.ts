@@ -68,6 +68,7 @@ import { PlaybackClock } from '../shared/playback-time';
 import { DEFAULT_RECONNECT_DELAY_MS, DEFAULT_VIDEO_BUFFER_SECONDS } from '../shared/defaults';
 import { PlayerCandidate, type PlayerCandidateCommitOptions, type PlayerCandidateOptions } from './PlayerCandidate';
 import type { WebRtcReleaseReason } from '../renderer/WebRtcSignalingAdapter';
+import type { WebRtcControl } from '../renderer/WebRtcControlChannel';
 
 type AnyListener = (data?: unknown) => void;
 
@@ -345,6 +346,11 @@ export class Player {
     candidate.on('streamEnd', (event) => {
       if (this.candidate === candidate) this.emit('streamEnd', event);
     });
+    candidate.on('controlChange', (event) => {
+      if (this.candidate === candidate && this.activeSurface === 'candidate') {
+        this.emit('webrtcControlChange', event);
+      }
+    });
     // 候选激活期间公开 WebRTC 解码统计，避免继续展示已暂停的 MSE 统计。
     this.candidateStatsUnsubscribe = candidate.on('stats', (stats) => {
       if (this.candidate !== candidate || this.activeSurface !== 'candidate') return;
@@ -377,6 +383,13 @@ export class Player {
     }
   }
 
+  /** 返回当前播放面的通用 WebRTC 控制句柄，由管理平台自行封装业务命令。 */
+  getWebRtcControl(): WebRtcControl | null {
+    if (this.destroyed) return null;
+    if (this.activeSurface === 'candidate') return this.candidate?.getControl() ?? null;
+    return this.engine.getWebRtcControl();
+  }
+
   /**
    * 在候选仍有新帧且 MSE 主路仍播放时切换画面。
    * 两个 video 会短暂重叠；隐藏主路后再按配置释放或保留本地 MSE 连接。
@@ -401,6 +414,7 @@ export class Player {
     if (options.keepPrimaryPlaying) this.engine.pause();
     else this.engine.suspend();
     this.emit('candidateState', { candidateId, state: 'active' });
+    this.emit('webrtcControlChange', { control: candidate.getControl() });
     this.handleStatus('playing');
     this.emit('handover', { active: 'candidate', candidateId });
   }
@@ -424,6 +438,7 @@ export class Player {
     if (this.fullscreenUnsub) this.fullscreenUnsub();
     if (this.stopHeartbeat) this.stopHeartbeat();
     this.cancelCandidateInternal('stopped');
+    this.emit('webrtcControlChange', { control: null });
     try {
       this.engine.destroy();
     } catch (err) {
@@ -623,6 +638,9 @@ export class Player {
   // 内部
   // ----------------------------------------------------------------------
   private mountListeners(): void {
+    this.engine.on('controlChange', (event) => {
+      if (!this.destroyed && this.activeSurface === 'primary') this.emit('webrtcControlChange', event);
+    });
     this.engine.on('rawFlvPts', (pts) => {
       this.rawFlvPtsMs = pts;
       this.emit('rawFlvPts', { rawFlvPtsMs: pts });
@@ -685,6 +703,7 @@ export class Player {
     if (!wasPaused) this.engine.resume();
     this.handleStatus(wasPaused ? 'paused' : 'buffering');
     this.emit('handover', { active: 'primary', candidateId });
+    this.emit('webrtcControlChange', { control: this.engine.getWebRtcControl() });
   }
 
   private cancelCandidateInternal(reason: WebRtcReleaseReason): void {
@@ -849,6 +868,9 @@ function normalizeSource(source: SourceOptions): SourceOptions {
     receiveAudio: source.receiveAudio ?? false,
     playback: source.playback ? { ...source.playback } : undefined,
     iceServers: source.iceServers?.map((server) => ({ ...server })),
+    dataChannelControl: source.dataChannelControl
+      ? { ...source.dataChannelControl }
+      : undefined,
     headers: source.headers ? { ...source.headers } : undefined,
   };
   if (source.fallback) normalized.fallback = normalizeSource(source.fallback);

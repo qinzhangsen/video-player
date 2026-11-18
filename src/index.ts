@@ -15,6 +15,22 @@ export type {
 } from './core/PlayerOptions';
 export type { PlayerCandidateOptions, PlayerCandidateCommitOptions } from './core/PlayerCandidate';
 export type { WebRtcReleaseReason, WebRtcSignalingAdapter, WebRtcSignalingResult } from './renderer/WebRtcSignalingAdapter';
+export {
+  WebRtcControlChannel,
+  WEBRTC_CONTROL_LABEL,
+  WEBRTC_CONTROL_PROTOCOL,
+  WebRtcControlError,
+} from './renderer/WebRtcControlChannel';
+export type {
+  WebRtcControl,
+  WebRtcControlRequest,
+  WebRtcControlResponse,
+  WebRtcControlState,
+  WebRtcControlEvent,
+  WebRtcControlResult,
+  WebRtcControlStatus,
+  WebRtcDataChannelControlOptions,
+} from './renderer/WebRtcControlChannel';
 export type {
   PlayerEventsMap,
   PlayerEventName,

@@ -1,4 +1,5 @@
 import type { WebRtcSignalingAdapter } from '../renderer/WebRtcSignalingAdapter';
+import { WEBRTC_CONTROL_LABEL, WEBRTC_CONTROL_PROTOCOL } from '../renderer/WebRtcControlChannel';
 
 /** 演示端业务响应结构；接入实际管理端时在此处适配字段和鉴权。 */
 interface ApiResult<T> { code: number; data: T; msg?: string }
@@ -35,7 +36,10 @@ export async function createApiSignaling(
     iceServers: ice.iceServers,
     signaling: {
       async negotiate({ offerSdp, signal: requestSignal }) {
-        const result = await post<P2pAnswer>('/video/p2p/start', { channelId, offer: offerSdp }, requestSignal);
+        // 初始通道、码流通过 P2pStart 确定，控制通道打开后不重复发送初始化消息。
+        const result = await post<P2pAnswer>('/video/p2p/start', {
+          channelId, streamType: 0, playType: 'live', offer: offerSdp,
+        }, requestSignal);
         if (!result?.answer || !result.sessionId) throw new Error('P2P 响应缺少 answer 或 sessionId');
         return { answerSdp: result.answer, sessionId: result.sessionId };
       },
@@ -56,15 +60,17 @@ export function createLocalSignaling(): { signaling: WebRtcSignalingAdapter; dis
   const context = canvas.getContext('2d');
   if (!context || typeof canvas.captureStream !== 'function') throw new Error('浏览器不支持画布媒体流');
   let counter = 0;
+  let streamType = 0;
+  let mediaEpoch = 1;
   const draw = () => {
     context.fillStyle = '#173f55';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.fillStyle = '#66e3cc';
-    context.fillRect((counter++ * 8) % canvas.width, 270, 50, 30);
+    context.fillRect((counter++ * 8) % canvas.width, canvas.height * 0.75, 50, 30);
     context.fillStyle = '#ffffff';
-    context.font = '28px sans-serif';
-    context.fillText('本地 WebRTC 候选画面', 45, 120);
-    context.fillText(new Date().toLocaleTimeString(), 45, 175);
+    context.font = `${Math.round(canvas.width / 28)}px sans-serif`;
+    context.fillText(`本地 WebRTC：${streamType === 0 ? '主码流' : '子码流'}`, canvas.width * 0.07, canvas.height / 3);
+    context.fillText(new Date().toLocaleTimeString(), canvas.width * 0.07, canvas.height / 2);
   };
   draw();
   const stream = canvas.captureStream(10);
@@ -80,11 +86,51 @@ export function createLocalSignaling(): { signaling: WebRtcSignalingAdapter; dis
     throw error;
   }
   const sender = peer;
+  const results = new Map<string, { payload: string; result: string }>();
+  sender.ondatachannel = ({ channel }) => {
+    if (channel.label !== WEBRTC_CONTROL_LABEL || channel.protocol !== WEBRTC_CONTROL_PROTOCOL) {
+      channel.close();
+      return;
+    }
+    channel.onmessage = ({ data }) => {
+      // 此处模拟的是设备端命令执行，业务命令不能放进播放器的通用传输层。
+      if (typeof data !== 'string') return;
+      let request: { type?: string; requestId?: string; command?: string; params?: { streamType?: number } };
+      try { request = JSON.parse(data); } catch { return; }
+      if (!request || request.type !== 'request' || !request.requestId) return;
+      const cached = results.get(request.requestId);
+      if (cached) {
+        if (cached.payload === data) channel.send(cached.result);
+        return;
+      }
+      // 模拟端仅实现切流。实际设备的不支持/失败错误码由后端统一定义。
+      if (request.command !== 'switchStream'
+        || (request.params?.streamType !== 0 && request.params?.streamType !== 1)) return;
+      if (request.params.streamType !== streamType) {
+        streamType = request.params.streamType;
+        mediaEpoch += 1;
+        canvas.width = streamType === 0 ? 640 : 320;
+        canvas.height = streamType === 0 ? 360 : 180;
+        draw();
+      }
+      const result = JSON.stringify({
+        type: 'response', requestId: request.requestId, command: request.command, code: 0, msg: 'ok',
+        data: {
+          status: 'playing', streamType, mediaEpoch,
+          codec: sender.getSenders().find((item) => item.track?.kind === 'video')
+            ?.getParameters().codecs[0]?.mimeType.split('/')[1]?.toLowerCase() ?? 'unknown',
+        },
+      });
+      results.set(request.requestId, { payload: data, result });
+      channel.send(result);
+    };
+  };
   const timer = window.setInterval(draw, 100);
   const dispose = () => {
     window.clearInterval(timer);
     stream.getTracks().forEach((track) => track.stop());
     sender.close();
+    results.clear();
   };
 
   return {

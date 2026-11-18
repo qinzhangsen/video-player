@@ -21,6 +21,8 @@ import { snapshotPlayerStats, type PlayerStats } from '../shared/stats';
 import { ErrorCode, classifyError, type PipelineError } from '../shared/error-code';
 import type { MsePlaybackOptions, VideoFitMode } from './PlayerOptions';
 import type { StreamEndPayload } from '../shared/stream-end';
+import type { WebRtcControl } from '../renderer/WebRtcControlChannel';
+import type { RenderPipelineEvents } from '../renderer/types';
 
 type PlayerStatus = PlayerStats['status'];
 
@@ -59,6 +61,7 @@ interface PlaybackEngineOptions {
 type Listener<T> = (data: T) => void;
 
 interface PlaybackEngineEvents {
+  controlChange: RenderPipelineEvents['controlChange'];
   status: PlayerStatus;
   stats: PlayerStats;
   error: PipelineErrorPayload;
@@ -211,6 +214,7 @@ export class PlaybackEngine {
     });
     this.pipeline.on('rawFlvPts', (pts) => this.emit('rawFlvPts', pts));
     this.pipeline.on('streamEnd', (event) => this.emit('streamEnd', event));
+    this.pipeline.on('controlChange', (event) => this.emit('controlChange', event));
     this.pipeline.on('state', ({ status, error }) => {
       // 权威状态机由管线维护，播放实例只负责反映状态。
       this.setStatus(status, error);
@@ -326,6 +330,11 @@ export class PlaybackEngine {
 
   getSource(): SourceOptions { return { ...this.source }; }
   getPipeline(): RenderPipeline { return this.pipeline; }
+
+  /** 返回当前 WebRTC 管线的通用控制句柄，MSE 等管线返回 null。 */
+  getWebRtcControl(): WebRtcControl | null {
+    return this.pipeline.getControl?.() ?? null;
+  }
 
   // ---------- 内部实现 ----------
 

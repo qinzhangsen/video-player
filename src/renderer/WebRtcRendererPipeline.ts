@@ -39,6 +39,13 @@ import { reconnectDelayMs, reconnectExhausted } from '../shared/reconnect-policy
 import { VideoElementView } from './utils/VideoElementView';
 import { VideoFrameClock } from './utils/VideoFrameClock';
 import { negotiateWebRtc, releaseWebRtcSession, type WebRtcReleaseReason, type WebRtcSignalingAdapter } from './WebRtcSignalingAdapter';
+import {
+  WebRtcControlChannel,
+  WEBRTC_CONTROL_LABEL,
+  WEBRTC_CONTROL_PROTOCOL,
+  WebRtcControlError,
+  type WebRtcControl,
+} from './WebRtcControlChannel';
 
 type ActivePipeline = 'webrtc' | 'mse' | null;
 
@@ -87,6 +94,7 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private signalingController: AbortController | null = null;
   private signalingAdapter: WebRtcSignalingAdapter | null = null;
   private signalingSessionId: string | null = null;
+  private control: WebRtcControlChannel | null = null;
   private iceRestartAttempts = 0;
   private iceRestartInProgress = false;
   private firstFrameSeen = false;
@@ -169,6 +177,11 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   setSignalingAdapter(adapter: WebRtcSignalingAdapter): void {
     if (this.source || this.pc) throw new Error('Signaling adapter must be set before load()');
     this.signalingAdapter = adapter;
+  }
+
+  /** 返回当前 WebRTC 会话的通用控制句柄，MSE 或控制未启用时返回 null。 */
+  getControl(): WebRtcControl | null {
+    return this.active === 'webrtc' ? this.control : null;
   }
 
   unload(releaseReason: WebRtcReleaseReason = 'stopped'): void {
@@ -287,6 +300,28 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       const videoTransceiver = pc.addTransceiver('video', { direction: 'recvonly' });
       if (source.receiveAudio) pc.addTransceiver('audio', { direction: 'recvonly' });
       this.prioritizeHevc(videoTransceiver, source.preferredCodec);
+      // DataChannel 必须在 createOffer() 之前创建，确保首次 P2pStart 的 Offer 包含 SCTP 协商信息。
+      // 控制层只提供通用 request()，不在组件库内固定 switchStream 等业务命令。
+      const controlOptions = source.dataChannelControl;
+      if (controlOptions?.enabled) {
+        let channel: RTCDataChannel | undefined;
+        try {
+          channel = pc.createDataChannel(WEBRTC_CONTROL_LABEL, {
+            protocol: WEBRTC_CONTROL_PROTOCOL,
+            ordered: true,
+            negotiated: false,
+          });
+          this.control = new WebRtcControlChannel(channel, controlOptions);
+          this.emit('controlChange', { control: this.control });
+        } catch (error) {
+          // 控制能力不可用时仍允许正常协商视频，单独通知应用，不进入媒体失败回退。
+          try { channel?.close(); } catch { /* 控制清理异常不能影响视频协商 */ }
+          this.emit('controlChange', {
+            control: null,
+            error: new WebRtcControlError(errorMessage(error)),
+          });
+        }
+      }
 
       pc.ontrack = (event) => {
         if (!this.isCurrentConnection(id, generation, pc)) return;
@@ -596,13 +631,21 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   }
 
   private closePeerConnection(): void {
+    // 所有故障、回退和销毁路径统一失效旧控制句柄，不能把旧请求带到新 PeerConnection。
+    const control = this.control;
     const pc = this.pc;
+    this.control = null;
     this.pc = null;
-    if (!pc) return;
-    pc.ontrack = null;
-    pc.oniceconnectionstatechange = null;
-    pc.onconnectionstatechange = null;
-    try { pc.close(); } catch { /* 忽略 */ }
+    if (pc) {
+      pc.ontrack = null;
+      pc.oniceconnectionstatechange = null;
+      pc.onconnectionstatechange = null;
+      pc.ondatachannel = null;
+    }
+    // 先分离旧引用再发通知；平台可能在通知回调里重连，后续只能清理捕获到的旧对象。
+    if (control) this.emit('controlChange', { control: null });
+    control?.dispose();
+    try { pc?.close(); } catch { /* 忽略 */ }
   }
 
   private clearVideoStream(): void {

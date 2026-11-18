@@ -40,6 +40,17 @@ export interface SourceOptions {
   };
   /** WebRTC 的 ICE 服务器。使用结构化类型以保持本模块不依赖 DOM 库。 */
   iceServers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
+  /** WebRTC 通用 DataChannel 控制配置；业务命令由管理平台通过控制句柄自行封装。 */
+  dataChannelControl?: {
+    /** 是否在生成 Offer 前创建 hq-video-control 通道。 */
+    enabled?: boolean;
+    /** 单次控制请求等待设备响应的时间，默认 5000 毫秒。 */
+    requestTimeoutMs?: number;
+    /** 超时后允许重发相同 requestId 的时间窗口，默认 60000 毫秒。 */
+    retryWindowMs?: number;
+    /** 每个请求最多重发次数，默认 1 次。 */
+    maxRetryCount?: number;
+  };
   /** 关闭时自动重连。 */
   autoReconnect?: boolean;
   /** 最大重连次数（0 = 无限）。 */

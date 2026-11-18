@@ -16,6 +16,7 @@ import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shar
 import type { ErrorCode, ErrorSeverity, PipelineError } from '../shared/error-code';
 import type { StreamEndPayload } from '../shared/stream-end';
 import type { PlayerStatus } from '../shared/stats';
+import type { WebRtcControl, WebRtcControlError } from './WebRtcControlChannel';
 import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 
 export type RenderBackend =
@@ -55,6 +56,8 @@ export interface PipelineErrorPayload {
 }
 
 export interface RenderPipelineEvents {
+  /** 控制句柄随 PeerConnection 创建、销毁而改变；错误不等同于媒体播放失败。 */
+  controlChange: { control: WebRtcControl | null; error?: WebRtcControlError };
   configured: { backend: RenderBackend };
   /** Latest FLV video packet PTS at demux time; not synchronized to the displayed frame. */
   rawFlvPts: number;
@@ -92,6 +95,8 @@ export interface RenderPipeline {
    * 默认实现 no-op。
    */
   load?(source: SourceOptions): void;
+  /** WebRTC 通用 DataChannel 控制句柄；其他管线返回 null 或不提供。 */
+  getControl?(): WebRtcControl | null;
   /**
    * 软暂停（可选）。PlaybackEngine.pause() 优先调用此方法，避免销毁式 unload。
    * 同一管线后续可被 resume() 唤醒。
