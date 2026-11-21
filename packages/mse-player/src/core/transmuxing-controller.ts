@@ -20,7 +20,6 @@ import EventEmitter from 'events';
 import Log from '../utils/logger.js';
 import Browser from '../utils/browser.js';
 import MediaInfo from './media-info.js';
-import MP4Remuxer from '../remux/mp4-remuxer.js';
 import {MpegtsFlvDemuxerAdapter, MpegtsRemuxerAdapter} from '@hq-video/fmp4-remuxer/mpegts';
 import DemuxErrors from '../demux/demux-errors.js';
 import IOController from '../io/io-controller.js';
@@ -37,7 +36,7 @@ class TransmuxingController {
     private _currentSegmentIndex: number;
     private _mediaInfo: MediaInfo | null;
     private _demuxer: MpegtsFlvDemuxerAdapter | null;
-    private _remuxer: MP4Remuxer | MpegtsRemuxerAdapter | null;
+    private _remuxer: MpegtsRemuxerAdapter | null;
     private _ioctl: IOController | null;
     private _pendingSeekTime: number | null;
     private _pendingResolveSeekPoint: number | null;
@@ -102,10 +101,7 @@ class TransmuxingController {
     }
 
     _createRemuxer() {
-        if (this._config.remuxerImplementation === 'native') {
-            return new MpegtsRemuxerAdapter(this._config);
-        }
-        return new MP4Remuxer(this._config);
+        return new MpegtsRemuxerAdapter(this._config);
     }
 
     destroy() {

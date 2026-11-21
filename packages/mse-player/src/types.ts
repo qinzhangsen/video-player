@@ -52,7 +52,6 @@ export interface PlayerConfig {
     autoCleanupMinBackwardDuration?: number;
     statisticsInfoReportInterval?: number;
     fixAudioTimestampGap?: boolean;
-    remuxerImplementation?: 'legacy' | 'native';
     enableExternalAudio?: boolean;
     externalAudioSampleRate?: number;
     accurateSeek?: boolean;

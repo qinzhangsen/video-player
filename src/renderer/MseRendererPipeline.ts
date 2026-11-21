@@ -284,8 +284,6 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
       autoCleanupMinBackwardDuration: this.mseOptions.autoCleanupMinBackwardDuration ?? 120,
       // 音频开启后补齐不连续的时间戳间隙，避免 AAC 断续和音画同步抖动。
       fixAudioTimestampGap: true,
-      // fMP4 remux 使用 workspace package；网络、MSE、背压和 seek 仍由 MSE Player 管理。
-      remuxerImplementation: 'native',
       deferLoadAfterSourceOpen: true,
       headers: source.headers,
     };
