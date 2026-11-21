@@ -16,7 +16,6 @@
  * limitations under the License.
  */
 
-import Polyfill from './utils/polyfill.js';
 import Features from './core/features.js';
 import {BaseLoader, LoaderStatus, LoaderErrors} from './io/loader.js';
 import MSEPlayer from './player/mse-player';
@@ -28,9 +27,6 @@ import {InvalidArgumentException} from './utils/exception.js';
 import type {MediaDataSource, PlayerConfig} from './types';
 
 // here are all the interfaces
-
-// install polyfills
-Polyfill.install();
 
 
 /** @returns {MSEPlayer | NativePlayer} */

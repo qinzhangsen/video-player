@@ -22,7 +22,6 @@ import {LoaderStatus, LoaderErrors} from './loader.js';
 import type {LoaderErrorInfo, LoaderErrorType, LoaderRange, LoaderSeekHandler} from './loader.js';
 import type {PlayerConfig} from '../types';
 import FetchStreamLoader from './fetch-stream-loader.js';
-import MozChunkedLoader from './xhr-moz-chunked-loader.js';
 import RangeLoader from './xhr-range-loader.js';
 import WebSocketLoader from './websocket-loader.js';
 import RangeSeekHandler from './range-seek-handler.js';
@@ -276,8 +275,6 @@ class IOController {
             this._loaderClass = WebSocketLoader;
         } else if (FetchStreamLoader.isSupported()) {
             this._loaderClass = FetchStreamLoader;
-        } else if (MozChunkedLoader.isSupported()) {
-            this._loaderClass = MozChunkedLoader;
         } else if (RangeLoader.isSupported()) {
             this._loaderClass = RangeLoader;
         } else {
