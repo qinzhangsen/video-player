@@ -253,7 +253,7 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
 
     const config: msePlayer.Config & ExternalAudioConfigOptions = {
       enableWorker: false,
-      enableWorkerForMSE: true,     // SourceBuffer 喂数据也走 Worker
+      enableWorkerForMSE: this.mseOptions.enableWorkerForMSE ?? true,
       // MSE Player 自动识别 SoundFormat 7/8，并通过事件输出 G.711。
       enableExternalAudio: source.receiveAudio === true,
       externalAudioSampleRate: 8000,

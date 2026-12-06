@@ -178,12 +178,16 @@ export class MpegtsFlvDemuxerAdapter {
     const ready = (!hasAudio || this.audioMetadataReady || this.config.enableExternalAudio === true)
       && (!hasVideo || this.videoMetadataReady);
     if (!ready) return;
+    // 与上游 mpegts.js 保持一致：把"同一个" track 对象交给 remuxer，由 remuxer
+    // 在真正消费掉样本后自行清空（MP4Remuxer._remuxVideo 里 `track.samples = []`）。
+    // 关键点是 remuxer 的提前返回分支（只有 1 个样本等下一帧推断时长、等关键帧、
+    // 元数据未就绪）不能丢数据 —— 样本必须留在 track 里等下一次派发。
+    // 早期实现每次派发后都换成空 track，等价于把未消费的样本直接丢弃，
+    // 直播小 stash 下会出现"单样本批次"被整帧丢掉（花屏直到下一个 IDR）。
     this.onDataAvailable?.(
       this.audioTrack.length > 0 ? this.audioTrack : undefined,
       this.videoTrack.length > 0 ? this.videoTrack : undefined,
     );
-    this.videoTrack = emptyVideoTrack();
-    this.audioTrack = emptyAudioTrack();
   }
 
   private emitMediaInfo(): void {

@@ -216,7 +216,6 @@ export class Fmp4Remuxer {
     if (!metadata || !track.samples.length) {
       return;
     }
-    let startedWithKeyframe = false;
     if (this.isLive && !this.videoStarted) {
       const firstKeyframe = track.samples.findIndex((sample) => sample.isKeyframe);
       if (firstKeyframe < 0) {
@@ -231,17 +230,25 @@ export class Fmp4Remuxer {
         track.length -= discarded.reduce((total, sample) => total + sample.length, 0);
       }
       this.videoStarted = true;
-      startedWithKeyframe = true;
     }
     if (track.samples.length === 1 && !force) {
-      if (this.isLive && startedWithKeyframe) {
-        // The demuxer resets its batch after this callback. Keep the first
-        // IDR so it is not lost when it is the final sample in the batch.
+      const previous = this.videoStashedLastSample;
+      if (previous) {
+        // 上一批的尾样本还在等下一帧来推断时长：把本批唯一样本接在它后面，
+        // 交给下面的正常流程（本样本成为下一批的 pendingNext），不能丢弃。
+        track.samples.unshift(previous);
+        track.length += previous.length;
+        this.videoStashedLastSample = null;
+      } else {
+        // 没有可配对的前一帧（含直播首个 IDR）：暂存本样本，等下一批一起发出。
+        // 旧实现这里直接 return，会把“单样本批次”整帧丢掉：直播 IO stash 只有
+        // 网速的 1/8，大面积运动时单帧就超过 stash 被单独派发，于是持续丢帧，
+        // 画面花屏直到下一个 IDR。
         this.videoStashedLastSample = track.samples[0]!;
         track.samples.length = 0;
         track.length = 0;
+        return;
       }
-      return;
     }
     const samples = track.samples.slice();
     let pendingNext: DemuxVideoSample | null = null;
@@ -322,8 +329,22 @@ export class Fmp4Remuxer {
 
   private remuxAudio(track: DemuxAudioTrack, force: boolean): void {
     const metadata = this.audioMetadata;
-    if (!metadata || !track.samples.length || (track.samples.length === 1 && !force)) {
+    if (!metadata || !track.samples.length) {
       return;
+    }
+    if (track.samples.length === 1 && !force) {
+      const previous = this.audioStashedLastSample;
+      if (previous) {
+        // 同 remuxVideo：单样本批次不能丢，接上上一批的尾样本一起发出。
+        track.samples.unshift(previous);
+        track.length += previous.length;
+        this.audioStashedLastSample = null;
+      } else {
+        this.audioStashedLastSample = track.samples[0]!;
+        track.samples.length = 0;
+        track.length = 0;
+        return;
+      }
     }
     const samples = track.samples.slice();
     let pendingNext: DemuxAudioSample | null = null;
