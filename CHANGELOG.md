@@ -6,6 +6,22 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `SourceOptions.signaling` now accepts a `WebRtcSignalingAdapter` in addition to
+  `'zlm-sdk'` / `'whep'`, so the main `player.play()` WebRTC path can inject
+  application-owned signaling. The contract moved to
+  `src/shared/webrtc-signaling.ts` and is re-exported from the package root.
+- `WebRtcDataChannelControlOptions` now accepts `label` / `protocol`, allowing
+  devices with a different firmware contract to use the control channel. Defaults
+  remain `hq-video-control` / `hq-video-control.v1`.
+- `Player.pauseMedia()` / `resumeMedia()` pause the local video and heartbeat
+  without tearing down the WebRTC PeerConnection or DataChannel; used by
+  application-level DataChannel pause/resume.
+- `Player.getActiveBackend()` and the `backendChange` event expose the effective
+  render backend synchronously, including candidate commit/cancel, without
+  waiting for the 1 Hz stats poll.
+
 ### Changed
 
 - **(Breaking)** Removed the “slot” concept from the public API.

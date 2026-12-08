@@ -11,6 +11,7 @@ import type { PlayerStats } from '../shared/stats';
 import type { SourceOptions } from '../shared/protocol';
 import type { PlaybackTimeSnapshot } from '../shared/playback-time';
 import type { StreamEndPayload } from '../shared/stream-end';
+import type { BackendChangeEvent } from './BackendTracker';
 import type { WebRtcControl, WebRtcControlError } from '../renderer/WebRtcControlChannel';
 
 /** 规范化、对外可读的 Player 错误负载;带结构化 code。 */
@@ -80,6 +81,8 @@ export type PlayerTimeUpdatePayload = PlaybackTimeSnapshot;
 export interface PlayerEventsMap {
   /** 当前播放面的控制句柄改变；候选预热期间不暴露后台控制句柄。 */
   webrtcControlChange: { control: WebRtcControl | null; error?: WebRtcControlError };
+  /** 实际生效的渲染后端变化；用于在 P2P/MSE 切换后更新 UI 和控制路由。 */
+  backendChange: BackendChangeEvent;
   /** 生命周期:已绑定、开始播放 */
   play: void;
   /** 生命周期:调用 pause 或传输关闭 */

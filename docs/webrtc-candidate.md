@@ -2,6 +2,8 @@
 
 本能力适用于先通过媒体服务器播放 HTTP-FLV / WS-FLV，再尝试设备 WebRTC 的场景。组件不理解设备协议：管理端负责 RTSP 起播、权限、ICE 配置、业务信令、共享流计数和多屏排队；播放器负责 PeerConnection、出帧检查、显示层切换与本地回退。
 
+同一个 `WebRtcSignalingAdapter` 也可以直接注入主路：`player.play({ protocol: 'webrtc', url: 'injected://signaling', signaling: adapter })`。主路会像候选路一样消费 Answer 并建立连接，但不做 MSE → WebRTC 的画面切换和帧数确认；需要“先 FLV 兜底、出帧稳定后再切 WebRTC”时仍使用本指南的候选接口。
+
 ## 1. 在 main 演示中使用
 
 运行 `pnpm dev`，打开页面后选择顶部的“单路演示”。

@@ -53,6 +53,7 @@ import {
   createPlayerInternals,
   startHeartbeat,
   markFrame,
+  suspendHeartbeat,
   recordFinalize,
   recordReset,
   type PlayerInternalsState,
@@ -62,10 +63,11 @@ import { PlayerScreenshot } from '../ui/PlayerScreenshot';
 import { PlayerRecorder } from '../ui/PlayerRecorder';
 import { jitterMs } from '../shared/jitter';
 import { ErrorCode, classifyError } from '../shared/error-code';
-import { snapshotPlayerStats, type PlayerStats, type PlayerStatus } from '../shared/stats';
+import { snapshotPlayerStats, type DecoderBackendTag, type PlayerStats, type PlayerStatus } from '../shared/stats';
 import type { PipelineError } from '../shared/error-code';
 import { PlaybackClock } from '../shared/playback-time';
 import { DEFAULT_RECONNECT_DELAY_MS, DEFAULT_VIDEO_BUFFER_SECONDS } from '../shared/defaults';
+import { BackendTracker } from './BackendTracker';
 import { PlayerCandidate, type PlayerCandidateCommitOptions, type PlayerCandidateOptions } from './PlayerCandidate';
 import type { WebRtcReleaseReason } from '../renderer/WebRtcSignalingAdapter';
 import type { WebRtcControl } from '../renderer/WebRtcControlChannel';
@@ -84,6 +86,10 @@ export class Player {
 
   private fullscreenUnsub: (() => void) | null = null;
   private stopHeartbeat: (() => void) | null = null;
+  private readonly backendTracker = new BackendTracker();
+  /** 主路最近一次确认的后端；候选取消后恢复回主路时使用。 */
+  private primaryBackend: DecoderBackendTag | null = null;
+  private mediaPaused = false;
 
   private destroyed = false;
   private playbackClock = new PlaybackClock();
@@ -204,11 +210,7 @@ export class Player {
     this.installFullscreenListener();
 
     // 启动心跳(由 PlayerInternals 把超时事件抛给 this)
-    this.stopHeartbeat = startHeartbeat(this.state, {
-      onTick: () => undefined,
-      onTimeout: (code, message) => this.handleTimeout(code, message),
-      onStatsChange: (status) => this.handleStatus(status as PlayerStatus),
-    });
+    this.startHeartbeatTimer();
 
     if (opts.autoplay) {
       // 异步启动,避免阻塞构造
@@ -266,6 +268,9 @@ export class Player {
     this.playbackClock = new PlaybackClock(source.playback);
     this.rawFlvPtsMs = null;
     this.playStarted = true;
+    // 新一次 play 代表恢复播放：清掉 pauseMedia() 的本地暂停态并重启心跳。
+    this.mediaPaused = false;
+    this.resumeHeartbeatTimer();
     try {
       if (this.engine.getSource().protocol !== source.protocol) {
         this.rebuildEngineForProtocol(source);
@@ -305,6 +310,47 @@ export class Player {
     } else {
       this.engine.resume();
     }
+  }
+
+  /**
+   * 本地暂停当前播放面，不销毁 PeerConnection/DataChannel，也不停止设备流。
+   *
+   * 用于 P2P 播放收到设备 pause 确认后暂停本地渲染；同时暂停心跳，
+   * 避免设备暂停发帧超过 heartbeat 阈值被误判为断流。
+   * MSE 的暂停仍应使用 pause()，它需要通知媒体服务器暂停推流。
+   */
+  pauseMedia(): void {
+    if (this.destroyed || this.mediaPaused) return;
+    this.mediaPaused = true;
+    this.suspendHeartbeatTimer();
+    if (this.activeSurface === 'candidate' && this.candidate) {
+      this.candidate.pause();
+      return;
+    }
+    try {
+      this.container.getVideoElement()?.pause();
+    } catch {
+      // video 可能已被换源或销毁；心跳已暂停，调用方仍可继续清理。
+    }
+  }
+
+  /** 恢复 pauseMedia() 暂停的本地播放面，并重启心跳。 */
+  async resumeMedia(): Promise<void> {
+    if (this.destroyed || !this.mediaPaused) return;
+    if (this.activeSurface === 'candidate' && this.candidate) {
+      await this.candidate.resume();
+    } else {
+      const video = this.container.getVideoElement();
+      if (video) await video.play();
+    }
+    if (this.destroyed) return;
+    this.mediaPaused = false;
+    this.resumeHeartbeatTimer();
+  }
+
+  /** 当前实际生效的渲染后端；候选激活时为 webrtc，否则为主路后端。 */
+  getActiveBackend(): DecoderBackendTag | null {
+    return this.backendTracker.backend;
   }
 
   /**
@@ -415,6 +461,8 @@ export class Player {
     else this.engine.suspend();
     this.emit('candidateState', { candidateId, state: 'active' });
     this.emit('webrtcControlChange', { control: candidate.getControl() });
+    const backendEvent = this.backendTracker.select('webrtc', 'candidate-commit');
+    if (backendEvent) this.emit('backendChange', backendEvent);
     this.handleStatus('playing');
     this.emit('handover', { active: 'candidate', candidateId });
   }
@@ -638,6 +686,7 @@ export class Player {
   // 内部
   // ----------------------------------------------------------------------
   private mountListeners(): void {
+    this.engine.on('configured', ({ backend }) => this.handleEngineConfigured(backend));
     this.engine.on('controlChange', (event) => {
       if (!this.destroyed && this.activeSurface === 'primary') this.emit('webrtcControlChange', event);
     });
@@ -681,6 +730,39 @@ export class Player {
     });
   }
 
+  private startHeartbeatTimer(): void {
+    if (this.stopHeartbeat || !this.state.heartbeat.enabled) return;
+    this.stopHeartbeat = startHeartbeat(this.state, {
+      onTick: () => undefined,
+      onTimeout: (code, message) => this.handleTimeout(code, message),
+      onStatsChange: (status) => this.handleStatus(status as PlayerStatus),
+    });
+  }
+
+  private suspendHeartbeatTimer(): void {
+    this.stopHeartbeat?.();
+    this.stopHeartbeat = null;
+    suspendHeartbeat(this.state);
+  }
+
+  private resumeHeartbeatTimer(): void {
+    if (this.stopHeartbeat || !this.state.heartbeat.enabled) return;
+    // 暂停期间没有帧事件；恢复时先刷新基线，避免立即触发一次超时。
+    markFrame(this.state);
+    this.startHeartbeatTimer();
+  }
+
+  /** 主路管线确认后端时更新主路记录；候选激活期间不能覆盖当前可见后端。 */
+  private handleEngineConfigured(backend: DecoderBackendTag): void {
+    this.primaryBackend = backend;
+    if (this.activeSurface !== 'primary') return;
+    const event = this.backendTracker.select(
+      backend,
+      this.backendTracker.backend ? 'source-switch' : 'initial',
+    );
+    if (event) this.emit('backendChange', event);
+  }
+
   private failCandidate(candidate: PlayerCandidate, code: ErrorCode, message: string): void {
     if (this.candidate !== candidate) return;
     const candidateId = candidate.id;
@@ -702,6 +784,8 @@ export class Player {
     this.engine.setMuted(this.state.muted);
     if (!wasPaused) this.engine.resume();
     this.handleStatus(wasPaused ? 'paused' : 'buffering');
+    const backendEvent = this.backendTracker.select(this.primaryBackend ?? 'mse', 'candidate-cancel');
+    if (backendEvent) this.emit('backendChange', backendEvent);
     this.emit('handover', { active: 'primary', candidateId });
     this.emit('webrtcControlChange', { control: this.engine.getWebRtcControl() });
   }

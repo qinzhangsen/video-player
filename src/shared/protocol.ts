@@ -1,6 +1,9 @@
 /**
  * 数据源协议定义。
  */
+import type { WebRtcDataChannelControlOptions } from './webrtc-control';
+import type { WebRtcSignalingOption } from './webrtc-signaling';
+
 // 协议类型是播放入口的唯一输入。
 // WebRTC 由渲染管线自管连接；FLV 和裸 Annex-B 使用共享 Transport Worker。
 
@@ -41,24 +44,22 @@ export interface SourceOptions {
   /** WebRTC 的 ICE 服务器。使用结构化类型以保持本模块不依赖 DOM 库。 */
   iceServers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
   /** WebRTC 通用 DataChannel 控制配置；业务命令由管理平台通过控制句柄自行封装。 */
-  dataChannelControl?: {
-    /** 是否在生成 Offer 前创建 hq-video-control 通道。 */
-    enabled?: boolean;
-    /** 单次控制请求等待设备响应的时间，默认 5000 毫秒。 */
-    requestTimeoutMs?: number;
-    /** 超时后允许重发相同 requestId 的时间窗口，默认 60000 毫秒。 */
-    retryWindowMs?: number;
-    /** 每个请求最多重发次数，默认 1 次。 */
-    maxRetryCount?: number;
-  };
+  dataChannelControl?: WebRtcDataChannelControlOptions;
   /** 关闭时自动重连。 */
   autoReconnect?: boolean;
   /** 最大重连次数（0 = 无限）。 */
   maxReconnectAttempts?: number;
   /** 初始重连延迟（毫秒）。 */
   reconnectDelayMs?: number;
-  /** WebRTC 信令适配器，默认为 ZLM SDK 端点。 */
-  signaling?: 'zlm-sdk' | 'whep';
+  /**
+   * WebRTC 信令方式，默认为 ZLM SDK 端点：
+   * - `'zlm-sdk'`：向 url 指向的 ZLM `/index/api/webrtc` 交换 SDP；
+   * - `'whep'`：向 url 指向的 WHEP 端点交换 SDP；
+   * - 适配器对象：由应用接管业务信令，播放器只生成 Offer 并设置 Answer。
+   *
+   * 注入适配器时不使用 Trickle ICE，需等待 ICE 收集完成后再提交完整 SDP。
+   */
+  signaling?: WebRtcSignalingOption;
   /** WebRTC 数据源的预期编码格式。播放前会探测 H265 能力。 */
   preferredCodec?: 'h264' | 'h265';
   /** 优先尝试 WebRTC，不支持时使用此处指定的 WS-FLV 数据源。 */

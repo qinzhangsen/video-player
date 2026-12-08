@@ -6,7 +6,6 @@
   "description": "Multi-channel monitor-wall player with structured error codes, deterministic reconnect jitter and ZLMediaKit WebRTC + WS-FLV/MSE pipelines.",
   "keywords": [
     "video",
-    "monitor-wall",
     "ws-flv",
     "webrtc",
     "zlm",
@@ -21,8 +20,7 @@
     "ffmpeg-wasm",
     "low-latency",
     "live",
-    "player",
-    "stress-test"
+    "player"
   ],
   "license": "MIT",
   "author": {
