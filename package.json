@@ -1,6 +1,6 @@
 {
   "name": "hq-video-player",
-  "version": "0.5.8",
+  "version": "0.6.0",
   "packageManager": "pnpm@11.19.0",
   "private": false,
   "description": "Multi-channel monitor-wall player with structured error codes, deterministic reconnect jitter and ZLMediaKit WebRTC + WS-FLV/MSE pipelines.",
