@@ -16,6 +16,7 @@ import type { SourceOptions } from '../shared/protocol';
 import type { PlayerStats } from '../shared/stats';
 import type { ErrorCode, PipelineError } from '../shared/error-code';
 import { ErrorCode as ErrorCodes } from '../shared/error-code';
+import { suspendHeartbeatTimer } from './heartbeat-state';
 
 export interface RecordInternalState {
   active: boolean;
@@ -131,6 +132,11 @@ export function startHeartbeat(
       hb.timer = null;
     }
   };
+}
+
+/** 暂停心跳计时：本地暂停媒体时不能把“无新帧”误判为断流。 */
+export function suspendHeartbeat(state: PlayerInternalsState): void {
+  suspendHeartbeatTimer(state.heartbeat);
 }
 
 /** 在每帧渲染成功后刷新心跳，并返回本帧是否结束了超时状态。 */

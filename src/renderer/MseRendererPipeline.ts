@@ -253,14 +253,14 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
 
     const config: msePlayer.Config & ExternalAudioConfigOptions = {
       enableWorker: false,
-      enableWorkerForMSE: true,     // SourceBuffer 喂数据也走 Worker
+      enableWorkerForMSE: this.mseOptions.enableWorkerForMSE ?? true,
       // MSE Player 自动识别 SoundFormat 7/8，并通过事件输出 G.711。
       enableExternalAudio: source.receiveAudio === true,
       externalAudioSampleRate: 8000,
       // 音视频直播也保留一个小型 IO stash，吸收 WebSocket 到包抖动。
       // AAC 原生音轨可以跟随 MSE 追赶；fork 识别到外置 G.711 后会动态关闭直接 seek，
       // 避免连续 PCM 因视频 currentTime 跳变而被反复截断。
-      enableStashBuffer: true,
+      enableStashBuffer: this.mseOptions.enableStashBuffer ?? true,
       // 公开配置用 KB，mse-player 的 stashInitialSize 实际按字节处理。
       // 未配置时保留原有的 512 字节，避免默认行为变化。
       stashInitialSize: this.mseOptions.stashInitialSize !== undefined

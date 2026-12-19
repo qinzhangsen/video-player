@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { WebRtcControlChannel } from '../src/renderer/WebRtcControlChannel.ts';
+import {
+  WebRtcControlChannel,
+  resolveWebRtcControlLabel,
+  resolveWebRtcControlProtocol,
+} from '../src/renderer/WebRtcControlChannel.ts';
 
 /** 只模拟控制通道边界，不替代设备的媒体切源能力。 */
 class MockDataChannel {
+  label = 'hq-video-control';
+  protocol = 'hq-video-control.v1';
   readyState = 'open';
   bufferedAmount = 0;
   sent = [];
@@ -198,4 +204,25 @@ test('关闭和超时期间没有自动业务心跳或停止命令', async () =>
   await delay(5);
   control.dispose();
   assert.equal(channel.sent.length, 0);
+});
+
+test('控制通道 label/protocol 可按设备固件覆盖并校验非法值', () => {
+  assert.equal(resolveWebRtcControlLabel(), 'hq-video-control');
+  assert.equal(resolveWebRtcControlProtocol(), 'hq-video-control.v1');
+  assert.equal(resolveWebRtcControlLabel('camera-control'), 'camera-control');
+  assert.equal(resolveWebRtcControlProtocol('camera-control.v2'), 'camera-control.v2');
+  assert.throws(() => resolveWebRtcControlLabel(''), /Invalid WebRTC control channel label/);
+  assert.throws(() => resolveWebRtcControlProtocol(''), /Invalid WebRTC control channel protocol/);
+  assert.throws(() => resolveWebRtcControlLabel('x'.repeat(65_536)), /exceeds 65535 bytes/);
+  assert.throws(() => resolveWebRtcControlProtocol('x'.repeat(65_536)), /exceeds 65535 bytes/);
+});
+
+test('控制对象暴露实际 DataChannel 的 label/protocol', () => {
+  const channel = new MockDataChannel();
+  channel.label = 'camera-control';
+  channel.protocol = 'camera-control.v2';
+  const control = new WebRtcControlChannel(channel);
+  assert.equal(control.label, 'camera-control');
+  assert.equal(control.protocol, 'camera-control.v2');
+  control.dispose();
 });

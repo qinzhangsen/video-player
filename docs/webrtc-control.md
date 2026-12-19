@@ -30,7 +30,7 @@ const candidateId = await player.prepareCandidate({
 player.commitCandidate(candidateId);
 ```
 
-组件库在首次 `createOffer()` 前创建一个可靠、有序的通道：`label=hq-video-control`、`protocol=hq-video-control.v1`、`ordered=true`、`negotiated=false`。设备 Answer 必须接受相应 SCTP 协商。平台完整透传 SDP；`channelId` 和初始 `streamType` 已由 P2pStart 确定，打开控制通道后不发送初始化消息。
+组件库在首次 `createOffer()` 前创建一个可靠、有序的通道：默认 `label=hq-video-control`、`protocol=hq-video-control.v1`、`ordered=true`、`negotiated=false`。设备固件使用不同契约时，可在 `dataChannelControl.label` / `protocol` 中覆盖；非法值只让控制通道不可用，不影响视频协商。设备 Answer 必须接受相应 SCTP 协商。平台完整透传 SDP；`channelId` 和初始 `streamType` 已由 P2pStart 确定，打开控制通道后不发送初始化消息。
 
 默认关闭该能力，不影响已有 ZLM/WHEP 用法。播放视频成功不代表设备支持控制通道；创建或运行控制通道失败只通知控制状态，不直接触发媒体播放失败。
 
@@ -117,6 +117,12 @@ const stopWatching = player.on('webrtcControlChange', ({ control, error }) => {
 控制句柄状态为 connecting/open/closed/error；连接重建会生成新句柄。设备 response 必须匹配 requestId 和 command，code 为整数且包含 data；非法 JSON、错误关联和超过限制的消息被忽略。
 
 销毁由播放器管理。平台拿到的 `WebRtcControl` 接口不提供 dispose，也不暴露原始 RTCDataChannel。销毁、故障回退和重建会拒绝旧请求并解除监听；不发送 hello、getState、ping 或 stop。
+
+## 暂停与后端变化
+
+DataChannel 的 pause 只控制设备；本地 video 可能仍停在最后一帧。需要同时暂停本地渲染时调用 `player.pauseMedia()`，它会暂停 video 和播放器心跳，但保留 PeerConnection/DataChannel；`player.resumeMedia()` 恢复。不要用 `player.pause()` 处理 P2P 暂停——主路 WebRTC 的 pause 会卸载管线并触发重新协商。
+
+`player.getActiveBackend()` 与 `backendChange` 事件提供实际生效的渲染后端，候选提交/取消也会通知，适合在 P2P/MSE 之间切换控制路由和 UI 标识，不必等待 stats 轮询。
 
 ## 媒体与资源调度
 

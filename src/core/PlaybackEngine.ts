@@ -62,6 +62,8 @@ type Listener<T> = (data: T) => void;
 
 interface PlaybackEngineEvents {
   controlChange: RenderPipelineEvents['controlChange'];
+  /** 管线确认实际生效的渲染后端；降级或候选切换后可能变化。 */
+  configured: { backend: RenderBackend };
   status: PlayerStatus;
   stats: PlayerStats;
   error: PipelineErrorPayload;
@@ -204,6 +206,7 @@ export class PlaybackEngine {
         fps: this.stats.decoder?.fps ?? 0,
         dropped: this.stats.decoder?.dropped ?? 0,
       };
+      this.emit('configured', { backend });
     });
     this.pipeline.on('frame', ({ pts }) => {
       this.stats.lastFramePts = pts;

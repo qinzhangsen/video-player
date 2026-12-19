@@ -261,6 +261,35 @@ player.on('error', ({ code }) => {
 });
 ```
 
+#### 主路注入自定义信令
+
+`signaling` 除内置的 `'zlm-sdk'` / `'whep'` 外，也可以直接传 `WebRtcSignalingAdapter`。播放器仍负责创建 Offer、等待完整 ICE 候选、设置 Answer 和建连；业务 API、MQTT 往返与会话归属由应用实现。
+
+```ts
+import { Player, type WebRtcSignalingAdapter } from 'hq-video-player';
+
+const signaling: WebRtcSignalingAdapter = {
+  async negotiate({ offerSdp, signal }) {
+    // Offer 由当前 PeerConnection 生成，必须原样提交给业务 API。
+    const data = await api.startP2p({ channelId, offer: offerSdp }, { signal });
+    return { answerSdp: data.answer, sessionId: data.sessionId };
+  },
+  release(sessionId, reason) {
+    // 可选：取消/失败/停止时通知业务后端释放会话。
+    applicationSessionManager.release(sessionId, reason);
+  },
+};
+
+player.play({
+  protocol: 'webrtc',
+  url: 'injected://signaling', // 仅用于日志/统计；适配器模式不会请求该地址
+  signaling,
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+});
+```
+
+注入适配器时不使用 Trickle ICE，ICE 收集不完整会以 `WEBRTC_NEGOTIATION_FAILED` 失败。同一个 `Player` 换源时会重新解析 `signaling`，可在同一实例上切换适配器与内置端点。`release` 只做尽力通知，不替代服务端的会话超时回收。
+
 ### 应用注入信令的 MSE → WebRTC 切换
 
 管理端可通过候选接口注入自己的信令交换过程。播放器负责创建 Offer、接收 Answer、建立 PeerConnection，并在两帧已呈现后允许切换；设备 API、MQTT 应答等待和多窗口启动调度由应用负责。Offer/Answer 使用完整 SDP，不使用 Trickle ICE。

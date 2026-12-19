@@ -6,6 +6,24 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `SourceOptions.signaling` now accepts a `WebRtcSignalingAdapter` in addition to
+  `'zlm-sdk'` / `'whep'`, so the main `player.play()` WebRTC path can inject
+  application-owned signaling. The contract moved to
+  `src/shared/webrtc-signaling.ts` and is re-exported from the package root.
+- `WebRtcDataChannelControlOptions` now accepts `label` / `protocol`, allowing
+  devices with a different firmware contract to use the control channel. Defaults
+  remain `hq-video-control` / `hq-video-control.v1`.
+- `Player.pauseMedia()` / `resumeMedia()` pause the local video and heartbeat
+  without tearing down the WebRTC PeerConnection or DataChannel; used by
+  application-level DataChannel pause/resume.
+- `Player.getActiveBackend()` and the `backendChange` event expose the effective
+  render backend synchronously, including candidate commit/cancel, without
+  waiting for the 1 Hz stats poll.
+- `mse.enableStashBuffer` lets callers disable the IO stash and feed WebSocket
+  messages straight into the demuxer when diagnosing bursts or stalls.
+
 ### Changed
 
 - **(Breaking)** Removed the “slot” concept from the public API.
@@ -29,6 +47,15 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - Removed unused wall-layout types, no-op options, duplicate events, stale
   telemetry fields and unsupported protocol declarations.
 - Removed the nonexistent `style.css` package export and related documentation.
+
+### Fixed
+
+- Low-bitrate ws-flv live streams no longer stall periodically when
+  `mse.liveSync` is enabled. The IO stash speed table previously clamped every
+  rate below 32 KB/s to the same bucket, so a stream such as 12 fps / ~2 KB/s
+  with a ~4 s GOP queued an entire GOP before dispatch and the playback-rate
+  catch-up exhausted the buffer. The table now keeps the stash at roughly 1/8 s
+  of media at low rates as well.
 
 ## [0.3.0] — 2026-09-10
 

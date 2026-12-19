@@ -264,6 +264,41 @@ player.on('error', ({ code }) => {
 });
 ```
 
+#### Injecting custom signaling on the main WebRTC path
+
+`signaling` also accepts a `WebRtcSignalingAdapter` next to the built-in
+`'zlm-sdk'` / `'whep'` endpoints. The player still creates the Offer, waits for
+complete ICE candidates, applies the Answer and establishes the connection;
+business APIs, MQTT round-trips and session ownership stay in the application.
+
+```ts
+import { Player, type WebRtcSignalingAdapter } from 'hq-video-player';
+
+const signaling: WebRtcSignalingAdapter = {
+  async negotiate({ offerSdp, signal }) {
+    // The Offer belongs to the player's PeerConnection; forward it unchanged.
+    const data = await api.startP2p({ channelId, offer: offerSdp }, { signal });
+    return { answerSdp: data.answer, sessionId: data.sessionId };
+  },
+  release(sessionId, reason) {
+    // Optional: tell the backend to release the session on cancel/failure/stop.
+    applicationSessionManager.release(sessionId, reason);
+  },
+};
+
+player.play({
+  protocol: 'webrtc',
+  url: 'injected://signaling', // Logging/statistics only; the adapter never calls this URL.
+  signaling,
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+});
+```
+
+Injected adapters do not use Trickle ICE; incomplete ICE gathering fails with
+`WEBRTC_NEGOTIATION_FAILED`. Each source change re-resolves `signaling`, so one
+`Player` can switch between an adapter and a built-in endpoint. `release` is a
+best-effort notification, not a substitute for server-side session expiry.
+
 ---
 
 ### Custom signaling and MSE → WebRTC handover

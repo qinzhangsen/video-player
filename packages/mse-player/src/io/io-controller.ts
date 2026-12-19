@@ -109,7 +109,11 @@ class IOController {
 
         this._speedNormalized = 0;
         this._speedSampler = new SpeedSampler();
-        this._speedNormalizeList = [32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096];
+        // 必须覆盖很低的码率：32KB/s 的下限会让 2KB/s 的流积攒 4KB（约 2~4 秒）才派发一次。
+        // 对 GOP 很长、关键帧以整包到达的低码率流（如 12fps 热成像），派发会被关键帧
+        // 对齐成整 GOP 批量，liveSync 追赶由此前的低延迟目标时就会周期性耗尽缓冲而卡住。
+        // 低档位让 live 的 stash 保持约 1/8 秒的媒体量，同时不改变高码率下的行为。
+        this._speedNormalizeList = [1, 2, 4, 8, 16, 32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096];
 
         this._isEarlyEofReconnecting = false;
 

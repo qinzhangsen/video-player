@@ -14,7 +14,8 @@ export type {
   MsePlaybackOptions,
 } from './core/PlayerOptions';
 export type { PlayerCandidateOptions, PlayerCandidateCommitOptions } from './core/PlayerCandidate';
-export type { WebRtcReleaseReason, WebRtcSignalingAdapter, WebRtcSignalingResult } from './renderer/WebRtcSignalingAdapter';
+export type { BackendChangeEvent, BackendChangeReason } from './core/BackendTracker';
+export type { WebRtcReleaseReason, WebRtcSignalingAdapter, WebRtcSignalingOption, WebRtcSignalingResult } from './renderer/WebRtcSignalingAdapter';
 export {
   WebRtcControlChannel,
   WEBRTC_CONTROL_LABEL,

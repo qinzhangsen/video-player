@@ -5,20 +5,36 @@
  * 不实现 switchStream 等具体业务命令。具体命令由管理平台调用 request() 自行封装。
  */
 
+import type { WebRtcDataChannelControlOptions } from '../shared/webrtc-control';
+
+// 类型定义位于 shared，此处保留同名导出以维持既有导入路径。
+export type { WebRtcDataChannelControlOptions } from '../shared/webrtc-control';
+
 export const WEBRTC_CONTROL_LABEL = 'hq-video-control';
 export const WEBRTC_CONTROL_PROTOCOL = 'hq-video-control.v1';
 
 export type WebRtcControlStatus = 'connecting' | 'open' | 'closed' | 'error';
 
-export interface WebRtcDataChannelControlOptions {
-  /** 是否启用通用 DataChannel 控制层；未配置时保持原有 WebRTC 行为。 */
-  enabled?: boolean;
-  /** 单次请求等待设备响应的时间，默认 5000 毫秒。 */
-  requestTimeoutMs?: number;
-  /** 超时后允许使用相同 requestId 重发的时间窗口，默认 60000 毫秒。 */
-  retryWindowMs?: number;
-  /** 每个请求最多重发次数，默认 1 次。 */
-  maxRetryCount?: number;
+/** DataChannel label/protocol 必须是不超过 65535 字节的非空字符串。 */
+function resolveChannelValue(value: string | undefined, fallback: string, field: 'label' | 'protocol'): string {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new WebRtcControlError(`Invalid WebRTC control channel ${field}`);
+  }
+  if (new TextEncoder().encode(value).byteLength > 65_535) {
+    throw new WebRtcControlError(`WebRTC control channel ${field} exceeds 65535 bytes`);
+  }
+  return value;
+}
+
+/** 解析控制通道 label；未配置时保持与旧版本一致的默认值。 */
+export function resolveWebRtcControlLabel(label?: string): string {
+  return resolveChannelValue(label, WEBRTC_CONTROL_LABEL, 'label');
+}
+
+/** 解析控制通道子协议；未配置时保持与旧版本一致的默认值。 */
+export function resolveWebRtcControlProtocol(protocol?: string): string {
+  return resolveChannelValue(protocol, WEBRTC_CONTROL_PROTOCOL, 'protocol');
 }
 
 export interface WebRtcControlRequest {
@@ -90,8 +106,8 @@ export class WebRtcControlError extends Error {
 
 /** 一个 DataChannel 对应一个 PeerConnection 播放实例。 */
 export class WebRtcControlChannel implements WebRtcControl {
-  readonly label = WEBRTC_CONTROL_LABEL;
-  readonly protocol = WEBRTC_CONTROL_PROTOCOL;
+  readonly label: string;
+  readonly protocol: string;
 
   private readonly channel: RTCDataChannel;
   private readonly options: Required<Pick<
@@ -108,6 +124,9 @@ export class WebRtcControlChannel implements WebRtcControl {
 
   constructor(channel: RTCDataChannel, options: WebRtcDataChannelControlOptions = {}) {
     this.channel = channel;
+    // 以实际创建的通道为准，支持按设备固件覆盖 label/protocol。
+    this.label = channel.label || WEBRTC_CONTROL_LABEL;
+    this.protocol = channel.protocol || WEBRTC_CONTROL_PROTOCOL;
     this.options = {
       requestTimeoutMs: options.requestTimeoutMs ?? 5_000,
       retryWindowMs: options.retryWindowMs ?? 60_000,

@@ -52,6 +52,17 @@ export interface MsePlaybackOptions {
   liveBufferLatencyMinRemain?: number;
   /** IO stash 初始大小（KB）；不传时保持原有默认值。 */
   stashInitialSize?: number;
+  /**
+   * 是否启用 IO stash 缓冲。默认 true；stash 会把 WebSocket 消息攒到阈值后成批送入
+   * 解码管线，低码率流可能因此出现数秒级批量派发，排查卡顿时可置为 false 逐消息送入。
+   */
+  enableStashBuffer?: boolean;
+  /**
+   * 是否把 SourceBuffer 写入也放到 Dedicated Worker（依赖 MediaSourceHandle，Chrome 107+）。
+   * 上游 mpegts.js 默认 false，本库此前硬编码 true；默认值保持 true，
+   * 排查"花屏/卡死"时可显式置为 false 走主线程 MSE 做对照。
+   */
+  enableWorkerForMSE?: boolean;
 }
 
 /**

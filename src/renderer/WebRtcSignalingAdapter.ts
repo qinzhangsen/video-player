@@ -1,23 +1,37 @@
 import type { ErrorCode } from '../shared/error-code';
+import type {
+  WebRtcReleaseReason,
+  WebRtcSignalingAdapter,
+  WebRtcSignalingOption,
+  WebRtcSignalingResult,
+} from '../shared/webrtc-signaling';
 
-/** 平台业务会话的释放原因；release 只负责通知应用，不代表设备一定已释放资源。 */
-export type WebRtcReleaseReason = 'cancelled' | 'failed' | 'stopped' | 'replaced';
+// 类型定义位于 shared，此处保留同名导出以维持既有导入路径。
+export type {
+  WebRtcReleaseReason,
+  WebRtcSignalingAdapter,
+  WebRtcSignalingOption,
+  WebRtcSignalingResult,
+} from '../shared/webrtc-signaling';
 
-/** 设备 Answer 必须包含完整 ICE 候选；本接口不使用 Trickle ICE。 */
-export interface WebRtcSignalingResult {
-  answerSdp: string;
-  /** 不透明业务 ID：播放器仅在清理时回传，不解析设备/通道信息。 */
-  sessionId?: string;
+/** 判断 signaling 配置是否为应用注入的适配器对象。 */
+export function isWebRtcSignalingAdapter(value: unknown): value is WebRtcSignalingAdapter {
+  return typeof value === 'object' && value !== null
+    && typeof (value as { negotiate?: unknown }).negotiate === 'function';
 }
 
 /**
- * 播放器生成 Offer，应用闭包携带 channelId/回放参数并完成业务 API 调用。
- * ICE 配置应在 prepareCandidate 前获取，negotiate 内原样发送 offerSdp。
+ * 解析本次播放实际使用的适配器：`SourceOptions.signaling` 显式指定时以其为准，
+ * 只有未指定时才回落到管线预置适配器（候选路通过 setSignalingAdapter 注入）。
  */
-export interface WebRtcSignalingAdapter {
-  negotiate(input: { offerSdp: string; signal: AbortSignal }): Promise<WebRtcSignalingResult>;
-  /** 可选清理通知。具体停止接口、重试和后端超时回收仍由管理端实现。 */
-  release?(sessionId: string, reason: WebRtcReleaseReason): Promise<void> | void;
+export function resolveWebRtcSignalingAdapter(
+  signaling: WebRtcSignalingOption | undefined,
+  preset: WebRtcSignalingAdapter | null = null,
+): WebRtcSignalingAdapter | null {
+  if (isWebRtcSignalingAdapter(signaling)) return signaling;
+  // 'zlm-sdk' / 'whep' 是显式内置端点，不能被预置适配器覆盖。
+  if (typeof signaling === 'string') return null;
+  return preset;
 }
 
 /**

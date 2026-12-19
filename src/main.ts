@@ -1206,7 +1206,7 @@ function connectOne(meter: PlayerMeter, source: SourceOptions, token: string, va
     decoderBackend: protocol === 'webrtc' ? 'webrtc' : 'mse',
     decoderMode: 'auto',
     fitMode: 'contain',
-    isLive: false,
+    isLive: true,
     autoplay: false,
     muted: true,
     rotate: Number(rotateSelect.value) as 0 | 90 | 180 | 270,
@@ -1843,11 +1843,22 @@ function wireSinglePlayer() {
       decoderBackend: (sProtocol.value === 'webrtc' ? 'webrtc' : 'mse') as 'mse' | 'webrtc',
       decoderMode: 'auto',
       fitMode: 'contain',
-      isLive: false,
+      isLive: true,
       autoplay: true,
       muted: false,
       heartbeat: 2000,
       timeout: 10_000,
+      mse : {
+        autoCleanupSourceBuffer: true,
+        autoCleanupMaxBackwardDuration: 5,   // 秒
+        autoCleanupMinBackwardDuration: 2,   // 秒
+        liveSync: true,
+        liveSyncMaxLatency: 1.2,
+        liveSyncTargetLatency: 0.5,
+        liveSyncPlaybackRate: 1.1,
+        liveBufferLatencyChasing: false,
+        stashInitialSize: 128,               // KB
+      }
     });
     sIsPlaying = false;
     enableSingleControls(false);
