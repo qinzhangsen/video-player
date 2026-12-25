@@ -40,7 +40,7 @@ class Features {
         const ioctl = new IOController({}, createDefaultConfig());
         const loaderType = ioctl.loaderType;
         ioctl.destroy();
-        return loaderType == 'fetch-stream-loader' || loaderType == 'xhr-moz-chunked-loader';
+        return loaderType == 'fetch-stream-loader';
     }
 
     static getNetworkLoaderTypeName(): string {
