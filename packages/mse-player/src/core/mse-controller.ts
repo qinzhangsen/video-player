@@ -200,11 +200,12 @@ class MSEController {
                         try {
                             ms.removeSourceBuffer(sb);
                         } catch (error) {
-                            Log.e(this.TAG, error.message);
+                            // A Worker can observe "open" while the main thread is already detaching.
+                            if (error.name !== 'InvalidStateError') Log.e(this.TAG, error.message);
                         }
-                        sb.removeEventListener('error', this.e.onSourceBufferError);
-                        sb.removeEventListener('updateend', this.e.onSourceBufferUpdateEnd);
                     }
+                    sb.removeEventListener('error', this.e.onSourceBufferError);
+                    sb.removeEventListener('updateend', this.e.onSourceBufferUpdateEnd);
                     this._mimeTypes[type] = null;
                     this._sourceBuffers[type] = null;
                 }
@@ -213,7 +214,7 @@ class MSEController {
                 try {
                     ms.endOfStream();
                 } catch (error) {
-                    Log.e(this.TAG, error.message);
+                    if (error.name !== 'InvalidStateError') Log.e(this.TAG, error.message);
                 }
             }
             this._mediaElementProxy = null;
@@ -356,7 +357,7 @@ class MSEController {
                     // Ignore it.
                     sb.abort();
                 } catch (error) {
-                    Log.e(this.TAG, error.message);
+                    if (error.name !== 'InvalidStateError') Log.e(this.TAG, error.message);
                 }
             }
 
@@ -370,9 +371,17 @@ class MSEController {
             }
 
             // record ranges to be remove from SourceBuffer
-            for (let i = 0; i < sb.buffered.length; i++) {
-                const start = sb.buffered.start(i);
-                const end = sb.buffered.end(i);
+            let buffered: TimeRanges;
+            try {
+                buffered = sb.buffered;
+            } catch (error) {
+                // The attachment can close before the Worker receives sourceclose.
+                if (error.name === 'InvalidStateError') continue;
+                throw error;
+            }
+            for (let i = 0; i < buffered.length; i++) {
+                const start = buffered.start(i);
+                const end = buffered.end(i);
                 this._pendingRemoveRanges[type].push({start, end});
             }
 
@@ -504,7 +513,14 @@ class MSEController {
             const ranges = this._pendingRemoveRanges[type];
             while (ranges.length && !sb.updating) {
                 const range = ranges.shift();
-                sb.remove(range.start, range.end);
+                try {
+                    sb.remove(range.start, range.end);
+                } catch (error) {
+                    // Detach may also race the remove call after a successful buffered read.
+                    if (error.name !== 'InvalidStateError') throw error;
+                    ranges.length = 0;
+                    break;
+                }
             }
         }
     }

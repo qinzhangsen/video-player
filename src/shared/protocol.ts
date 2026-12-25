@@ -31,6 +31,8 @@ export function isMseProtocol(protocol: string): protocol is Exclude<SourceProto
   return isMseFlvProtocol(protocol) || isRawAnnexBProtocol(protocol);
 }
 
+export type WebRtcAudioCodec = 'opus' | 'pcma' | 'pcmu';
+
 export interface SourceOptions {
   protocol: SourceProtocol;
   url: string;
@@ -65,6 +67,8 @@ export interface SourceOptions {
   /** 优先尝试 WebRTC，不支持时使用此处指定的 WS-FLV 数据源。 */
   fallback?: SourceOptions;
   receiveAudio?: boolean;
+  /** WebRTC 音频优先编码。需启用 receiveAudio，保留其他可协商编码。 */
+  preferredAudioCodec?: WebRtcAudioCodec;
   /**
    * 裸 Annex-B 流没有容器时间戳时交给 JMuxer 使用的名义帧率，默认 25。
    * 如果码流 SPS 中包含可靠帧率且未显式设置，JMuxer 可从码流更新帧率。

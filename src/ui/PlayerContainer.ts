@@ -97,6 +97,9 @@ export class PlayerContainer {
   setCanvasElement(c: HTMLCanvasElement | null): HTMLCanvasElement | null {
     const prev = this.canvasElement;
     if (c && c !== this.canvasElement) {
+      c.style.display = 'block';
+      c.style.width = '100%';
+      c.style.height = '100%';
       this.stage.appendChild(c);
     } else if (!c && this.canvasElement) {
       this.canvasElement.remove();

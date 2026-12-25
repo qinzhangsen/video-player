@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420" fill="none">
+  <defs>
+    <linearGradient id="edge" x2=".9" y2=".8">
+      <stop stop-color="#fff"/><stop offset=".52" stop-color="#6ca8ff"/><stop offset="1" stop-color="#2664ff"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".65" y2="1">
+      <stop stop-color="white" stop-opacity=".94"/><stop offset=".6" stop-color="#bbddff" stop-opacity=".45"/><stop offset="1" stop-color="#538aff" stop-opacity=".58"/>
+    </linearGradient>
+    <linearGradient id="screen" x2="1" y2=".9">
+      <stop stop-color="#39baff"/><stop offset=".45" stop-color="#166eff"/><stop offset="1" stop-color="#002dc4"/>
+    </linearGradient>
+    <linearGradient id="button" x1=".2" y1="0" x2=".5" y2="1">
+      <stop stop-color="#fff"/><stop offset=".58" stop-color="#e8faff"/><stop offset="1" stop-color="#93ccff"/>
+    </linearGradient>
+    <linearGradient id="shine" x2=".9" y2=".5">
+      <stop stop-color="white" stop-opacity=".6"/><stop offset="1" stop-color="#67e9ff" stop-opacity=".05"/>
+    </linearGradient>
+    <pattern id="dots" width="15" height="15" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#5392ff" opacity=".32"/>
+    </pattern>
+    <filter id="shadow" x="-50%" y="-200%" width="200%" height="500%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <rect id="panel" width="307" height="209" rx="26"/>
+    <path id="play" d="M125 54Q125 43 136 49L209 92Q219 98 209 104L136 147Q125 153 125 141Z"/>
+    <clipPath id="clip"><use href="#panel"/></clipPath>
+  </defs>
+  <path fill="url(#dots)" d="M24 105h254v222H24zM367 78h192v201H367z"/>
+  <g stroke="#6aa6ff" stroke-width="1" opacity=".5">
+    <path d="m0 354 600-118M0 395l600-118M80 420l520-102M19 246l370 174M132 224l396 186M236 204l364 171"/>
+    <path d="M72 258V92l341-60 134 61v176" stroke-dasharray="4 6"/>
+  </g>
+  <ellipse cx="327" cy="323" rx="176" ry="20" fill="#1253cf" opacity=".32" filter="url(#shadow)" transform="rotate(-9 327 323)"/>
+  <g transform="matrix(.96 -.18 0 1 98 98)">
+    <use href="#panel" fill="url(#glass)" stroke="url(#edge)" stroke-width="2"/>
+    <use href="#panel" x="32" y="21" fill="url(#glass)" stroke="white" stroke-width="2"/>
+    <use href="#panel" x="39" y="25" stroke="#1467ff" stroke-width="1.5" opacity=".5"/>
+    <use href="#panel" x="66" y="43" fill="url(#edge)" stroke="#3380fa" stroke-width="2"/>
+    <g transform="translate(75 49)">
+      <use href="#panel" fill="url(#screen)"/>
+      <g clip-path="url(#clip)">
+        <path d="M-10 182Q72 48 180 117T360 28V-10H-10Z" fill="url(#shine)" opacity=".55"/>
+        <path d="M-30 100Q80 179 190 69T325 100" stroke="#a0edff" stroke-width="48" opacity=".12"/>
+        <path d="M-30 126Q80 205 190 95T325 126" stroke="#9be4ff" opacity=".4"/>
+      </g>
+      <use href="#panel" stroke="url(#button)" stroke-width="2"/>
+      <use href="#play" x="-7" y="0" fill="#0045cb" opacity=".42"/>
+      <use href="#play" x="2" y="2" fill="#7cbaff" stroke="#afdeff" stroke-width="4"/>
+      <use href="#play" x="9" y="5" fill="url(#button)" stroke="white" stroke-width="2"/>
+      <path d="M26 181H281" stroke="white" opacity=".45" stroke-width="4" stroke-linecap="round"/>
+      <path d="M26 181H114" stroke="white" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="114" cy="181" r="6" fill="white"/>
+    </g>
+  </g>
+  <g transform="matrix(.96 -.18 0 1 422 243)">
+    <rect x="-5" y="-4" width="102" height="74" rx="16" fill="#92c7ff" stroke="white"/>
+    <rect width="102" height="74" rx="16" fill="url(#glass)" stroke="white" stroke-width="2"/>
+    <path d="M24 31v12m11-19v26m11-36v46m11-30v14m11-24v34m11-27v20" stroke="#0052d9" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <g fill="#1768ff"><circle cx="72" cy="92" r="4"/><circle cx="547" cy="164" r="4"/><circle cx="115" cy="331" r="4"/></g>
+</svg>

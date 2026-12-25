@@ -60,6 +60,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "docs:dev": "vitepress dev docs",
+    "docs:typecheck": "vue-tsc --noEmit -p docs/tsconfig.json",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
     "build": "tsc -b && node scripts/build-vite.mjs",
     "build:lib": "node scripts/build-vite.mjs -c vite.lib.config.ts && pnpm run build:types",
     "build:types": "tsc -p tsconfig.lib.json",
@@ -79,15 +83,20 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@hq-video/fmp4-remuxer": "workspace:*",
+    "@hq-video/mse-player": "workspace:*",
+    "@lucide/vue": "^1.96.0",
     "@types/dom-webcodecs": "^0.1.11",
     "@types/node": "^20.11.0",
     "eslint": "^10.9.0",
     "globals": "^17.11.0",
-    "@hq-video/mse-player": "workspace:*",
+    "mp4box": "^2.6.0",
     "rimraf": "^5.0.5",
     "typescript": "^5.4.0",
     "typescript-eslint": "^8.67.0",
     "vite": "^5.2.0",
+    "vitepress": "^1.6.4",
+    "vue": "^3.5.48",
+    "vue-tsc": "^2.2.12",
     "ws": "^8.20.0"
   },
   "dependencies": {

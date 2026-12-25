@@ -10,7 +10,12 @@ import type { DecoderStats } from '../shared/stats';
  */
 export class WebCodecsDecoder extends DecoderEmitter implements IDecoder {
   private decoder: VideoDecoder | null = null;
-  private currentBackend: DecoderBackend = 'webcodecs-hw';
+  private currentBackend: DecoderBackend;
+
+  constructor(preference: 'webcodecs-hw' | 'webcodecs-sw' = 'webcodecs-hw') {
+    super();
+    this.currentBackend = preference;
+  }
   private hwAcceleratedFlag = false;
   private currentConfig: VideoConfig | null = null;
   private configured = false;

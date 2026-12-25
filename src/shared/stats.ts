@@ -46,7 +46,36 @@ export interface DecoderStats {
   dropped: number;
 }
 
+/** 协商结果与当前接收的 RTP 音频编码分别报告。 */
+export interface WebRtcAudioStats {
+  negotiatedCodecs?: readonly string[];
+  codec?: string;
+  clockRate?: number;
+  channels?: number;
+  payloadType?: number;
+}
+
+/** 只报告媒体源或接收端能够提供的字段。 */
+export interface MediaStats {
+  videoCodec?: string;
+  width?: number;
+  height?: number;
+  videoDecoder?: string;
+  framesDecoded?: number;
+  /** Canvas 完成绘制的帧数，不包含等待渲染时被替换的帧。 */
+  framesRendered?: number;
+  videoPacketsLost?: number;
+  videoJitterMs?: number;
+  audioCodec?: string;
+  hasAudio?: boolean;
+  audioSampleRate?: number;
+  audioChannels?: number;
+  audioPath?: 'native' | 'wasm' | 'disabled';
+}
+
 export interface PlayerStats {
+  media?: MediaStats;
+  webRtcAudio?: WebRtcAudioStats;
   playerId: string;
   transport?: TransportStats;
   decoder?: DecoderStats;
@@ -66,6 +95,8 @@ export interface PlayerStats {
 export function snapshotPlayerStats(stats: PlayerStats): PlayerStats {
   return {
     ...stats,
+    media: stats.media ? { ...stats.media } : undefined,
+    webRtcAudio: stats.webRtcAudio ? { ...stats.webRtcAudio } : undefined,
     transport: stats.transport ? { ...stats.transport } : undefined,
     decoder: stats.decoder ? { ...stats.decoder } : undefined,
     lastError: stats.lastError

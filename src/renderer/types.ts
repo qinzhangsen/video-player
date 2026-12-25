@@ -15,7 +15,7 @@ import type { SourceOptions } from '../shared/protocol';
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from '../shared/media';
 import type { ErrorCode, ErrorSeverity, PipelineError } from '../shared/error-code';
 import type { StreamEndPayload } from '../shared/stream-end';
-import type { PlayerStatus } from '../shared/stats';
+import type { MediaStats, PlayerStatus, WebRtcAudioStats } from '../shared/stats';
 import type { WebRtcControl, WebRtcControlError } from './WebRtcControlChannel';
 import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 
@@ -37,6 +37,8 @@ export type RenderTarget =
 export type RenderStatus = PlayerStatus;
 
 export interface RenderPipelineStats {
+  media?: MediaStats;
+  webRtcAudio?: WebRtcAudioStats;
   backend: RenderBackend;
   /** 解码后端专有 fps(wasm/webcodecs);MSE 通过 video.getVideoPlaybackQuality() 估算 */
   fps: number;
@@ -123,6 +125,8 @@ export interface RenderPipeline {
   /** 设置画布大小(MSE 模式下仅影响 video 元素的 CSS 尺寸) */
   resize(size: { w: number; h: number }): void;
   setFitMode(mode: 'contain' | 'stretch'): void;
+  /** 在不保留 WebGL 绘图缓冲的情况下，截图前用现有纹理重绘。 */
+  redrawForCapture?(): void;
 
   /** 显示占位画面（idle / paused / error / no-signal / reconnecting / frozen / buffering）。 */
   renderPlaceholder(status: RenderStatus): void;

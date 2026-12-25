@@ -32,7 +32,8 @@ export class BrowserResourceMonitor {
           this.longTasks.worstMs = Math.max(this.longTasks.worstMs, entry.duration);
         }
       });
-      this.observer.observe({ type: 'longtask', buffered: true });
+      // 不重放本次监控开始前的长任务，否则页面初始化可能导致首路被拒绝。
+      this.observer.observe({ type: 'longtask' });
     } catch {
       this.observer = null;
     }
@@ -44,6 +45,7 @@ export class BrowserResourceMonitor {
     this.observer = null;
     if (this.eventLoopTimer !== null) clearTimeout(this.eventLoopTimer);
     this.eventLoopTimer = null;
+    this.longTasks.count = this.longTasks.worstMs = this.eventLoopLagMs = 0;
   }
 
   sample(): BrowserResourceSnapshot {

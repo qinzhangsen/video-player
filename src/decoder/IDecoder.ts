@@ -7,6 +7,8 @@ import { TypedEventEmitter } from '../shared/TypedEventEmitter';
 export type DecoderBackend = 'webcodecs-hw' | 'webcodecs-sw' | 'wasm-ffmpeg';
 
 export type DecoderMode = 'auto' | 'hardware' | 'software';
+/** Worker 内部区分 FFmpeg 软解和显式要求 WebCodecs 软件解码。 */
+export type WorkerDecoderMode = DecoderMode | 'webcodecs-sw';
 
 export interface DecoderEvents {
   configured: { backend: DecoderBackend };

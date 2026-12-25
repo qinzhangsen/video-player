@@ -62,15 +62,46 @@ export function createLocalSignaling(): { signaling: WebRtcSignalingAdapter; dis
   let counter = 0;
   let streamType = 0;
   let mediaEpoch = 1;
+  const colors = ['#88a8ff', '#52c9ff', '#57e7cb', '#f6d56c', '#ff876c', '#d596ff'];
+  const background = context.createLinearGradient(0, 0, 640, 360);
+  background.addColorStop(0, '#0c1932');
+  background.addColorStop(1, '#163b72');
   const draw = () => {
-    context.fillStyle = '#173f55';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = '#66e3cc';
-    context.fillRect((counter++ * 8) % canvas.width, canvas.height * 0.75, 50, 30);
+    const scale = canvas.width / 640;
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.fillStyle = background;
+    context.fillRect(0, 0, 640, 360);
+    context.fillStyle = '#ffffff0c';
+    for (let i = 0; i < 640; i += 40) {
+      context.fillRect(i, 0, 1, 360);
+      context.fillRect(0, i, 640, 1);
+    }
+    context.fillStyle = '#5ae9c3';
+    context.fillRect(40, 41, 9, 9);
+    context.fillStyle = '#dbeaff';
+    context.font = '600 16px sans-serif';
+    context.fillText('WebRTC   /   ' + (streamType ? '子码流' : '主码流'), 60, 52);
+    context.fillText(canvas.width + ' × ' + canvas.height, 518, 52);
     context.fillStyle = '#ffffff';
-    context.font = `${Math.round(canvas.width / 28)}px sans-serif`;
-    context.fillText(`本地 WebRTC：${streamType === 0 ? '主码流' : '子码流'}`, canvas.width * 0.07, canvas.height / 3);
-    context.fillText(new Date().toLocaleTimeString(), canvas.width * 0.07, canvas.height / 2);
+    context.font = '600 68px monospace';
+    context.fillText(new Date().toTimeString().slice(0, 8), 36, 180);
+    context.fillStyle = '#a4c4f7';
+    context.font = '16px monospace';
+    context.fillText('HQ VIDEO   /   LOCAL TEST', 40, 218);
+    const phase = counter++ % 60;
+    for (let i = 0; i < 60; i++) {
+      const angle = (i / 30 - 0.5) * Math.PI;
+      const size = i % 5 ? 3 : 5;
+      context.fillStyle = i <= phase ? '#6ee4ff' : '#446595';
+      context.fillRect(506 + Math.cos(angle) * 72, 168 + Math.sin(angle) * 72, size, size);
+    }
+    context.font = '500 30px monospace';
+    context.fillStyle = '#ffffff';
+    context.fillText(String(phase).padStart(2, '0'), 491, 180);
+    colors.forEach((color, i) => {
+      context.fillStyle = color;
+      context.fillRect(40 + i * 94, 282, 90, 28);
+    });
   };
   draw();
   const stream = canvas.captureStream(10);

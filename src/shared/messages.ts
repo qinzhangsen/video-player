@@ -7,7 +7,7 @@
 import type { VideoConfig, VideoPacket, AudioConfig, AudioPacket } from './media';
 import type { TransportStats } from './stats';
 import type { DecoderAssetOptions, SourceOptions } from './protocol';
-import type { DecoderMode } from '../decoder/IDecoder';
+import type { WorkerDecoderMode } from '../decoder/IDecoder';
 
 // ---------- 传输 Worker（transport.worker.ts） ----------
 // 共享 Worker 下每条消息都带 playerId，Worker 内部按 playerId 维护多路 transport/demuxer，
@@ -40,7 +40,7 @@ export type TransportWorkerOutbound =
 
 // ---------- 解码 Worker（decoder.worker.ts） ----------
 export type DecoderWorkerInbound =
-  | { type: 'configure'; config: VideoConfig; playerId: string; mode: DecoderMode; assets?: DecoderAssetOptions }
+  | { type: 'configure'; config: VideoConfig; playerId: string; mode: WorkerDecoderMode; assets?: DecoderAssetOptions }
   | { type: 'decode'; packet: VideoPacket; playerId: string }
   | { type: 'configureAudio'; config: AudioConfig; playerId: string; outputSampleRate?: number; assets?: DecoderAssetOptions }
   | { type: 'decodeAudio'; packet: AudioPacket; playerId: string }

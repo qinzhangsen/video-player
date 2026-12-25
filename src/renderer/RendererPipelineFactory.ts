@@ -101,7 +101,8 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
       return new WebCodecsRendererPipeline({
         playerId,
         assets,
-        decoderMode: opts.decoderMode ?? (backend === 'webcodecs-hw' ? 'hardware' : 'software'),
+        backend,
+        decoderMode: opts.decoderMode ?? 'hardware',
         useVideoRender: opts.useVideoRender ?? false,
         audio,
       });

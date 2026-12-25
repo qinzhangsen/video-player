@@ -16,7 +16,7 @@
 
 页面保留原有模式切换行为：切回监控墙不会自动断开单路播放器。验证结束后先点单路“断开”，再开始多屏压测，避免测试连接继续占用资源。
 
-候选接入示例位于 [src/main.ts](../src/main.ts)、[src/demo/CandidateDemo.ts](../src/demo/CandidateDemo.ts) 与 [src/demo/candidateSignaling.ts](../src/demo/candidateSignaling.ts)。面板、交互编排和信令适配分别维护，演示代码不会打进库的公共入口。
+候选接入示例位于仓库的 `src/main.ts`、`src/demo/CandidateDemo.ts` 与 `src/demo/candidateSignaling.ts`。面板、交互编排和信令适配分别维护，演示代码不会打进库的公共入口。
 
 ### 本地测试画面
 

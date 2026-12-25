@@ -111,7 +111,6 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
   private disposed = false;
   private state: RenderStatus = 'idle';
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
-  private deferredPlayers = new Map<ReturnType<typeof setTimeout>, msePlayer.Player>();
 
   private stats: RenderPipelineStats = {
     backend: 'mse',
@@ -195,7 +194,6 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
     this.disposed = true;
     this.clearWatchdog();
     this.detach();
-    this.destroyDeferredPlayers();
     this.removeAllListeners();
   }
 
@@ -313,14 +311,19 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
       if (Number.isFinite(pts)) this.emit('rawFlvPts', pts);
     });
     player.on(msePlayer.Events.MEDIA_INFO, (mediaInfo: unknown) => {
+      if (this.player !== player) return;
       this.emit('configured', { backend: this.backend });
       this.setState('buffering');
-      // 顺手把 codec 信息打到日志,排查 H.265 不出图时方便定位
-      const mi = mediaInfo as { mimeType?: string; duration?: number } | undefined;
-      if (mi?.mimeType) {
-        // 不算 error,只是诊断
-        console.info(`[${this.backend}] media info:`, mi.mimeType, 'duration=', mi.duration);
-      }
+      const info = mediaInfo as {
+        videoCodec?: string; audioCodec?: string; audioSampleRate?: number; audioChannelCount?: number; hasAudio?: boolean;
+      };
+      this.stats.media = {
+        videoCodec: info?.videoCodec ?? undefined,
+        hasAudio: this.externalAudioConfig ? true : info?.hasAudio ?? undefined,
+        audioCodec: this.externalAudioConfig?.codec ?? info?.audioCodec ?? undefined,
+        audioSampleRate: this.externalAudioConfig?.sampleRate ?? info?.audioSampleRate ?? undefined,
+        audioChannels: this.externalAudioConfig?.numberOfChannels ?? info?.audioChannelCount ?? undefined,
+      };
     });
     player.on(msePlayer.Events.ERROR, (errType, errDetail, errInfo) => {
       // errType 属于 ErrorTypes（NETWORK_ERROR / MEDIA_ERROR / OTHER_ERROR）
@@ -375,35 +378,16 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
   /** 暂停并销毁 player。PlaybackEngine.pause() 在 ownsTransport 管线上一并触发。 */
   unload(): void {
     this.stopHybridAudio();
+    this.stats = { backend: 'mse', fps: 0, dropped: 0 };
+    this.lastDecodedAt = this.lastDecodedFrames = this.lastDropped = 0;
     if (!this.player) return;
     const p = this.player;
     this.player = null;
     try { p.pause(); } catch { /* 忽略 */ }
 
-    // 延迟销毁，给 Worker 线程留出清理时间，避免其在 MediaSource 关闭后
-    // 仍尝试访问 SourceBuffer.buffered（MSE Player 内部竞态）。
-    const delayMs = 100;
-    const timer = setTimeout(() => {
-      this.deferredPlayers.delete(timer);
-      this.destroyPlayer(p);
-    }, delayMs);
-    this.deferredPlayers.set(timer, p);
-
+    // 两种 MSE 引擎的 destroy 已负责 unload 和 detach。延后解绑会清掉快速回切时的新源。
+    try { p.destroy(); } catch { /* 忽略 */ }
     this.clearWatchdog();
-  }
-
-  private destroyDeferredPlayers(): void {
-    for (const [timer, player] of this.deferredPlayers) {
-      clearTimeout(timer);
-      this.destroyPlayer(player);
-    }
-    this.deferredPlayers.clear();
-  }
-
-  private destroyPlayer(player: msePlayer.Player): void {
-    try { player.unload(); } catch { /* 忽略 */ }
-    try { player.detachMediaElement(); } catch { /* 忽略 */ }
-    try { player.destroy(); } catch { /* 忽略 */ }
   }
 
   /** 暂停 */
@@ -543,6 +527,10 @@ export class MseRendererPipeline extends RenderPipelineEmitter implements Render
       numberOfChannels: config.channelCount,
     };
     this.externalAudioConfig = audioConfig;
+    this.stats.media = {
+      ...this.stats.media, hasAudio: true, audioCodec: audioConfig.codec,
+      audioSampleRate: audioConfig.sampleRate, audioChannels: audioConfig.numberOfChannels,
+    };
     this.hybridAudio = true;
     this.hybridAudioReady = false;
     this.audio.setDefaultPath('wasm');

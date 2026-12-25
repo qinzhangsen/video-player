@@ -209,6 +209,9 @@ export class PlaybackEngine {
       this.emit('configured', { backend });
     });
     this.pipeline.on('frame', ({ pts }) => {
+      if (this.canvas && this.stats.media) {
+        this.stats.media.framesRendered = (this.stats.media.framesRendered ?? 0) + 1;
+      }
       this.stats.lastFramePts = pts;
       this.stats.lastFrameAt = performance.now();
       if (this.status !== 'playing') {
@@ -252,6 +255,7 @@ export class PlaybackEngine {
    * 避免 Player 状态与实际传输源不一致。
    */
   replaceSource(source: SourceOptions): void {
+    this.stats.media = undefined;
     this.source = source;
     if (this.started) this.startCurrentSource();
   }
@@ -324,6 +328,17 @@ export class PlaybackEngine {
   getStats(): PlayerStats {
     // 合并管线的运行时 fps / dropped 统计。
     const ps = this.pipeline.getStats();
+    const media = this.pipeline.ownsTransport ? { ...ps.media } : { ...this.stats.media, ...ps.media };
+    if (this.video?.videoWidth) {
+      media.width = this.video.videoWidth;
+      media.height = this.video.videoHeight;
+    }
+    if (this.source.protocol === 'ws-h264') media.videoCodec = 'H.264';
+    if (this.source.protocol === 'ws-h265') media.videoCodec = 'H.265';
+    if (this.source.protocol === 'mp4') media.audioPath = 'native';
+    else if (this.source.protocol !== 'ws-h264' && this.source.protocol !== 'ws-h265') media.audioPath = this.audio.currentPath;
+    this.stats.media = media;
+    this.stats.webRtcAudio = ps.webRtcAudio;
     if (this.stats.decoder) {
       this.stats.decoder.fps = ps.fps;
       this.stats.decoder.dropped = ps.dropped;
@@ -376,6 +391,13 @@ export class PlaybackEngine {
   }
 
   private onVideoConfig(config: VideoConfig): void {
+    const { codedWidth: width, codedHeight: height } = config;
+    this.stats.media = { ...this.stats.media, videoCodec: config.codec, width, height };
+    // 让画布的内在宽高比与视频一致，等比/拉伸可以在 CSS 层即时切换。
+    if (this.canvas && width > 0 && height > 0) {
+      const scale = Math.min(1, this.canvas.clientWidth / width, this.canvas.clientHeight / height);
+      if (scale > 0) this.pipeline.resize({ w: Math.max(1, Math.round(width * scale)), h: Math.max(1, Math.round(height * scale)) });
+    }
     this.pipeline.feedVideoConfig(config);
   }
 
@@ -398,6 +420,10 @@ export class PlaybackEngine {
   }
 
   private onAudioConfig(config: AudioConfig): void {
+    this.stats.media = {
+      ...this.stats.media, audioCodec: config.codec,
+      audioSampleRate: config.sampleRate, audioChannels: config.numberOfChannels,
+    };
     if (!this.source.receiveAudio) return;
     this.pipeline.feedAudioConfig(config);
   }

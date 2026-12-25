@@ -54,6 +54,7 @@ export class NativeMp4RendererPipeline extends RenderPipelineEmitter implements 
     if (source.protocol !== 'mp4') throw new Error(`Native MP4 pipeline cannot load "${source.protocol}"`);
     if (!this.video || this.disposed) throw new Error('Native MP4 pipeline is not available');
     this.unload();
+    this.emit('configured', { backend: this.backend });
     this.video.src = source.url;
     this.video.load();
     this.setStatus('connecting');

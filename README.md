@@ -9,6 +9,8 @@
 [![license](https://img.shields.io/npm/l/hq-video-player.svg)](./LICENSE)
 [![node](https://img.shields.io/node/v/hq-video-player.svg)](https://nodejs.org)
 
+**Chinese documentation** · Run `pnpm install` and `pnpm docs:dev` at the repository root to open the VitePress guides and interactive example. Run `pnpm docs:build` followed by `pnpm docs:preview` to preview the static site.
+
 ## Highlights
 
 - **Single-channel instance `Player`** — `new Player({ container })` provides
@@ -132,8 +134,7 @@ import { Player } from 'hq-video-player';
 const player = new Player({
   container: '#app',
   isLive: true,
-  useMSE: true,           // jessibuca-compat
-  useWCS: true,
+  decoderBackend: 'auto',
   decoderMode: 'auto',
   heartbeat: 2000,
   timeout: 5000,
@@ -243,7 +244,7 @@ shortcuts stay yours.
 ```ts
 const player = new Player({
   container: '#webrtc-cam',
-  useMSE: true, useWCS: true,
+  decoderBackend: 'auto',
   decoderMode: 'auto',
 });
 
@@ -380,18 +381,11 @@ package-specific extensions are listed together.
 
 | Field | Type | Default | Notes |
 | --- | --- | --- | --- |
-| `useMSE` | `boolean` | `true` | jessibuca-compat. Allows MSE backend. |
-| `useWCS` | `boolean` | `true` | jessibuca-compat. Allows WebCodecs backend. |
-| `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | below | Explicit override (highest priority). |
+| `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | `auto` | Explicit override (highest priority). |
 | `decoderMode` | `'auto' \| 'hardware' \| 'software'` | `'auto'` | WebCodecs only. |
 | `wcsUseVideoRender` | `boolean` | `false` | WebCodecs output goes to `<video>` (jessibuca wcsUseVideoRender). |
 
-Resolution: `decoderBackend` > `(useMSE, useWCS)` > `'auto'`.
-
-- both `true` → `'auto'`: MSE → WebCodecs HW → WebCodecs SW → WASM.
-- only `useMSE` → `'mse'`.
-- only `useWCS` → `'webcodecs-hw'`.
-- both `false` → `'wasm-ffmpeg'`.
+The default `auto` selects a backend based on the protocol and browser capabilities. MP4 requires `auto`.
 
 ### Media behaviour
 

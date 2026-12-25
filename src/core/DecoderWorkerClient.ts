@@ -8,7 +8,7 @@
 
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import type { PcmAudioFrame } from '../audio/types';
-import type { DecoderMode, DecoderBackend } from '../decoder/IDecoder';
+import type { WorkerDecoderMode, DecoderBackend } from '../decoder/IDecoder';
 import { DecoderWorkerHub } from './DecoderWorkerHub';
 import type { DecoderAssetOptions } from '../shared/protocol';
 
@@ -30,7 +30,7 @@ export class DecoderWorkerClient {
     this.hub.register(playerId, handlers);
   }
 
-  configure(config: VideoConfig, mode: DecoderMode = 'auto', assets?: DecoderAssetOptions): void {
+  configure(config: VideoConfig, mode: WorkerDecoderMode = 'auto', assets?: DecoderAssetOptions): void {
     this.hub.send({ type: 'configure', playerId: this.playerId, config, mode, assets });
   }
 

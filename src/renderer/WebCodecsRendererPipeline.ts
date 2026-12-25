@@ -68,6 +68,7 @@ interface PlaceholderState { fill: string }
 
 export interface WebCodecsPipelineOptions {
   playerId: string;
+  backend?: 'webcodecs-hw' | 'webcodecs-sw';
   assets?: DecoderAssetOptions;
   /** 解码模式：'auto' | 'hardware' | 'software'。 */
   decoderMode?: DecoderMode;
@@ -77,7 +78,7 @@ export interface WebCodecsPipelineOptions {
 }
 
 export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements RenderPipeline {
-  readonly backend = 'webcodecs-hw' as const;
+  readonly backend: 'webcodecs-hw' | 'webcodecs-sw';
 
   private target: RenderTarget | null = null;
   private readonly assets: DecoderAssetOptions;
@@ -111,6 +112,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
   constructor(opts: WebCodecsPipelineOptions) {
     super();
     this.assets = opts.assets ?? {};
+    this.backend = opts.backend ?? 'webcodecs-hw';
     this.decoderMode = opts.decoderMode ?? 'auto';
     this.useVideoRender = opts.useVideoRender ?? false;
     this.audio = opts.audio ?? new AudioEngine();
@@ -124,7 +126,7 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
     );
     this.decoderController = new DecoderPipelineController({
       playerId: opts.playerId,
-      mode: this.decoderMode,
+      mode: this.backend === 'webcodecs-sw' ? this.backend : this.decoderMode,
       assets: this.assets,
       audio: this.audio,
       initialBackend: this.backend,
@@ -309,6 +311,11 @@ export class WebCodecsRendererPipeline extends RenderPipelineEmitter implements 
 
   setFitMode(mode: 'contain' | 'stretch'): void {
     this.videoView.setFitMode(mode);
+    if (this.target?.kind === 'canvas') this.target.canvas.style.objectFit = mode === 'stretch' ? 'fill' : 'contain';
+  }
+
+  redrawForCapture(): void {
+    this.gl?.drawArrays(this.gl.TRIANGLES, 0, 6);
   }
 
   renderPlaceholder(status: RenderStatus): void {

@@ -80,6 +80,7 @@ export class Player {
   readonly playerId: string;
   readonly container: PlayerContainer;
   private engine: PlaybackEngine;
+  private recordStopping: Promise<PlayerRecordResult | null> | null = null;
   private readonly listeners = new Map<PlayerEventName, Set<AnyListener>>();
   private readonly state: PlayerInternalsState;
   private readonly options: ResolvedPlayerCoreOptions;
@@ -266,6 +267,8 @@ export class Player {
     }
     this.state.source = source;
     this.playbackClock = new PlaybackClock(source.playback);
+    this.state.lastStats.webRtcAudio = undefined;
+    this.state.lastStats.media = undefined;
     this.rawFlvPtsMs = null;
     this.playStarted = true;
     // 新一次 play 代表恢复播放：清掉 pauseMedia() 的本地暂停态并重启心跳。
@@ -403,6 +406,8 @@ export class Player {
       this.state.lastStats = {
         ...this.state.lastStats,
         transport: undefined,
+        webRtcAudio: stats.webRtcAudio,
+        media: stats.media,
         decoder: { backend: 'webrtc', hwAccelerated: false, fps: stats.fps, dropped: stats.dropped },
       };
       this.emit('stats', { ...snapshotPlayerStats(this.state.lastStats), currentSource: candidate.source });
@@ -486,6 +491,10 @@ export class Player {
     if (this.fullscreenUnsub) this.fullscreenUnsub();
     if (this.stopHeartbeat) this.stopHeartbeat();
     this.cancelCandidateInternal('stopped');
+    if (this.state.record.active) {
+      void PlayerRecorder.stop(this.state.record);
+      recordReset(this.state);
+    }
     this.emit('webrtcControlChange', { control: null });
     try {
       this.engine.destroy();
@@ -519,6 +528,7 @@ export class Player {
   async screenshot(name?: string): Promise<PlayerScreenshotResult | null> {
     const target = this.container.getVideoElement() ?? this.container.getCanvasElement();
     if (!target) return null;
+    if (target instanceof HTMLCanvasElement) this.engine.getPipeline().redrawForCapture?.();
     const result = await PlayerScreenshot.capture(target);
     if (result) {
       const filename = PlayerScreenshot.suggestFilename(name, 'png');
@@ -558,37 +568,37 @@ export class Player {
       return null;
     }
     this.state.record.active = true;
-    this.state.record.suggestedFilename = PlayerRecorder.suggestFilename(name, 'webm');
+    const ext = this.state.record.mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
+    this.state.record.suggestedFilename = PlayerRecorder.suggestFilename(name, ext);
     const handle = this.handleRecordHandle();
     this.emit('recordStart', handle);
     return handle;
   }
 
   stopRecord(): Promise<PlayerRecordResult | null> {
-    return new Promise((resolve) => {
-      if (!this.state.record.active) {
-        resolve(null);
-        return;
-      }
-      // recorder.stop 是异步,但 chunks 在 dataavailable 事件中已累积;这里直接同步打包。
-      PlayerRecorder.stop(this.state.record);
-      const filename = this.state.record.suggestedFilename;
-      const bytesRecorded = this.state.record.bytesRecorded;
+    if (this.recordStopping) return this.recordStopping;
+    const { record } = this.state;
+    if (!record.active || !record.recorder) return Promise.resolve(null);
+    this.recordStopping = PlayerRecorder.stop(record).then(() => {
+      if (this.destroyed || record !== this.state.record) return null;
       const finalized = recordFinalize(this.state);
-      if (!finalized) { resolve(null); return; }
       recordReset(this.state);
+      if (!finalized) return null;
+      if (!finalized.blob.size) {
+        URL.revokeObjectURL(finalized.url);
+        return null;
+      }
       const result: PlayerRecordResult = {
-        blob: finalized.blob,
-        url: finalized.url,
-        durationMs: finalized.durationMs,
-        active: false,
-        suggestedFilename: filename,
-        bytesRecorded,
+        ...finalized, active: false, suggestedFilename: record.suggestedFilename,
+        bytesRecorded: finalized.blob.size,
       };
-      PlayerRecorder.download({ blob: result.blob, url: result.url }, filename);
+      PlayerRecorder.download(result, result.suggestedFilename);
       this.emit('recordStop', result);
-      resolve(result);
+      return result;
+    }).finally(() => {
+      this.recordStopping = null;
     });
+    return this.recordStopping;
   }
 
   // ---- 音量 ----
@@ -620,6 +630,13 @@ export class Player {
 
   toggleMute(): void {
     if (this.state.muted) this.unmute(); else this.mute();
+  }
+
+  setFitMode(mode: ResolvedPlayerCoreOptions['fitMode']): void {
+    if (this.destroyed) return;
+    this.options.fitMode = mode;
+    this.engine.getPipeline().setFitMode(mode);
+    this.candidate?.setFitMode(mode);
   }
 
   // ---- 旋转 / 缩放 ----
@@ -660,6 +677,8 @@ export class Player {
     if (this.activeSurface !== 'candidate' || !this.candidate) return stats;
     const candidateStats = this.candidate.getStats();
     stats.transport = undefined;
+    stats.webRtcAudio = candidateStats.webRtcAudio;
+    stats.media = candidateStats.media;
     stats.decoder = {
       backend: 'webrtc',
       hwAccelerated: false,
@@ -779,6 +798,8 @@ export class Player {
     const primary = this.container.getPrimaryVideoElement();
     if (primary) this.container.setActiveVideoElement(primary);
     this.state.source = this.engine.getSource();
+    this.state.lastStats.webRtcAudio = undefined;
+    this.state.lastStats.media = undefined;
     this.playbackClock = new PlaybackClock(this.state.source.playback);
     this.candidate?.setAudioState(true, this.state.volume);
     this.engine.setMuted(this.state.muted);

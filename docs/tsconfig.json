@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.app.json",
+  "compilerOptions": {
+    "composite": false,
+    "types": ["node", "vite/client", "dom-webcodecs"],
+    "paths": { "hq-video-player": ["../src/index.ts"] }
+  },
+  "include": [".vitepress/config.mts", ".vitepress/**/*.ts", ".vitepress/**/*.vue", "examples/**/*.vue", "examples/**/*.ts", "../src/env.d.ts", "../src/renderer/jmuxer.d.ts"],
+  "exclude": [".vitepress/cache", ".vitepress/dist"]
+}

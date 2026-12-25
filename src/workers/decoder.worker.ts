@@ -6,7 +6,7 @@ import { WebCodecsDecoder } from '../decoder/WebCodecsDecoder';
 import { WasmDecoder } from '../decoder/WasmDecoder';
 import { WasmAudioDecoder } from '../decoder/WasmAudioDecoder';
 import { WasmDecoder as WasmVideoDecoder } from '../decoder/WasmDecoder';
-import type { IDecoder, DecoderMode } from '../decoder/IDecoder';
+import type { IDecoder, WorkerDecoderMode } from '../decoder/IDecoder';
 import type { DecoderWorkerInbound, DecoderWorkerOutbound } from '../shared/messages';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import type { DecoderAssetOptions } from '../shared/protocol';
@@ -98,7 +98,7 @@ self.onmessage = async (e: MessageEvent<DecoderWorkerInbound>) => {
   }
 };
 
-async function configure(playerId: string, config: VideoConfig, mode: DecoderMode, assets?: DecoderAssetOptions): Promise<void> {
+async function configure(playerId: string, config: VideoConfig, mode: WorkerDecoderMode, assets?: DecoderAssetOptions): Promise<void> {
   // 配置是异步的（WASM 下载/实例化或 WebCodecs configure），期间先缓存收到的包。
   configuring.add(playerId);
   let dec = decoders.get(playerId);
@@ -240,7 +240,7 @@ function disposeAudio(playerId: string): void {
   decoder?.close();
 }
 
-async function createDecoder(config: VideoConfig, mode: DecoderMode, assets?: DecoderAssetOptions): Promise<IDecoder> {
+async function createDecoder(config: VideoConfig, mode: WorkerDecoderMode, assets?: DecoderAssetOptions): Promise<IDecoder> {
   // software 是显式强制软解；auto/hardware 先探测并创建 WebCodecs。
   if (mode === 'software') {
     const decoder = new WasmDecoder(assets);
@@ -248,9 +248,13 @@ async function createDecoder(config: VideoConfig, mode: DecoderMode, assets?: De
     return decoder;
   }
 
-  const decoder = new WebCodecsDecoder();
+  const decoder = new WebCodecsDecoder(mode === 'webcodecs-sw' ? 'webcodecs-sw' : 'webcodecs-hw');
   try {
     await decoder.configure(config);
+    if (mode === 'webcodecs-sw') {
+      if (decoder.backend !== mode) throw new Error(`Software WebCodecs is not supported for ${config.codec}`);
+      return decoder;
+    }
     if (decoder.backend !== 'webcodecs-hw') {
       decoder.close();
       if (mode === 'hardware') {
@@ -264,7 +268,7 @@ async function createDecoder(config: VideoConfig, mode: DecoderMode, assets?: De
   } catch (error) {
     // auto 模式下 WebCodecs 不支持、初始化失败或硬件后端不可用时自动降级 WASM。
     decoder.close();
-    if (mode === 'hardware') throw error;
+    if (mode !== 'auto') throw error;
     console.warn(
       `[decoder] WebCodecs rejected ${config.codec} ${config.codedWidth}x${config.codedHeight}; falling back to FFmpeg-WASM`,
       error,

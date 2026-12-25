@@ -16,6 +16,7 @@ export interface PlayerCandidateOptions {
   /** 分屏移除/换设备时可用同一个 AbortController 撤销整次候选尝试。 */
   signal?: AbortSignal;
   receiveAudio?: boolean;
+  preferredAudioCodec?: SourceOptions['preferredAudioCodec'];
   /** 设备侧 H.265 协商要求；只有浏览器声明支持时才可使用。 */
   preferredCodec?: 'h264' | 'h265';
   /** 仅用于统计标识，不会发起对该地址的请求。 */
@@ -103,6 +104,7 @@ export class PlayerCandidate extends TypedEventEmitter<CandidateEvents> {
       playback: options.playback,
       iceServers: options.iceServers,
       receiveAudio: options.receiveAudio ?? false,
+      preferredAudioCodec: options.preferredAudioCodec,
       preferredCodec: options.preferredCodec,
       signalingTimeoutMs: options.signalingTimeoutMs,
       firstFrameTimeoutMs: options.firstFrameTimeoutMs,
@@ -181,6 +183,7 @@ export class PlayerCandidate extends TypedEventEmitter<CandidateEvents> {
   }
 
   getStats(): RenderPipelineStats { return this.pipeline.getStats(); }
+  setFitMode(mode: 'contain' | 'stretch'): void { this.pipeline.setFitMode(mode); }
 
   /** 返回候选 WebRTC 的通用控制句柄。 */
   getControl(): WebRtcControl | null { return this.pipeline.getControl?.() ?? null; }

@@ -6,6 +6,8 @@ export default tseslint.config(
   {
     ignores: [
       'dist/**',
+      'docs/.vitepress/dist/**',
+      'docs/.vitepress/cache/**',
       'node_modules/**',
       'packages/fmp4-remuxer/dist/**',
       'packages/mse-player/dist/**',

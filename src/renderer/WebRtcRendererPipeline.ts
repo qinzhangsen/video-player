@@ -17,6 +17,7 @@
 
 import { MseRendererPipeline } from './MseRendererPipeline';
 import { AudioEngine } from '../audio/AudioEngine';
+import { inboundAudioStats, negotiatedAudioCodecs, preferAudioCodec } from './WebRtcAudio';
 import { isMseFlvProtocol, type DecoderAssetOptions, type SourceOptions } from '../shared/protocol';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import {
@@ -259,7 +260,8 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
 
   getStats(): RenderPipelineStats {
     if (this.active === 'mse' && this.mse) return this.mse.getStats();
-    return { ...this.stats };
+    const { webRtcAudio } = this.stats;
+    return { ...this.stats, media: { ...this.stats.media }, webRtcAudio: webRtcAudio && { ...webRtcAudio } };
   }
 
   // ---------- 状态机 ----------
@@ -315,7 +317,10 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
       pc = new RTCPeerConnection({ iceServers: source.iceServers ?? [] });
       this.pc = pc;
       const videoTransceiver = pc.addTransceiver('video', { direction: 'recvonly' });
-      if (source.receiveAudio) pc.addTransceiver('audio', { direction: 'recvonly' });
+      if (source.receiveAudio) {
+        const audio = pc.addTransceiver('audio', { direction: 'recvonly' });
+        preferAudioCodec(audio, source.preferredAudioCodec);
+      }
       this.prioritizeHevc(videoTransceiver, source.preferredCodec);
       // DataChannel 必须在 createOffer() 之前创建，确保首次 P2pStart 的 Offer 包含 SCTP 协商信息。
       // 控制层只提供通用 request()，不在组件库内固定 switchStream 等业务命令。
@@ -642,15 +647,38 @@ export class WebRtcRendererPipeline extends RenderPipelineEmitter implements Ren
   private async collectStats(id: number): Promise<void> {
     const pc = this.pc;
     if (!pc || !this.isCurrent(id) || this.active !== 'webrtc') return;
-    const reports = await pc.getStats();
+    const reports = await pc.getStats().catch(() => null);
+    if (!reports || pc !== this.pc || !this.isCurrent(id) || this.active !== 'webrtc') return;
+    if (this.source?.receiveAudio) {
+      const inbound = inboundAudioStats(reports);
+      let negotiatedCodecs: readonly string[] | undefined;
+      try {
+        negotiatedCodecs = negotiatedAudioCodecs(pc);
+      } catch { /* Older browsers may expose only RTP statistics. */ }
+      this.stats.webRtcAudio = { negotiatedCodecs, ...inbound };
+    }
     reports.forEach((report) => {
-      if (report.type !== 'inbound-rtp' || report.kind !== 'video') return;
+      if (report.type !== 'inbound-rtp' || (report.kind ?? report.mediaType) !== 'video') return;
+      const codec = reports.get(report.codecId)?.mimeType;
+      if (codec && /^video\/(rtx|red|ulpfec|flexfec-03)$/i.test(codec)) return;
+      this.stats.media = {
+        videoCodec: codec?.replace(/^video\//i, ''),
+        width: report.frameWidth, height: report.frameHeight,
+        videoDecoder: report.decoderImplementation, framesDecoded: report.framesDecoded,
+        videoPacketsLost: report.packetsLost,
+        videoJitterMs: typeof report.jitter === 'number' ? report.jitter * 1000 : undefined,
+        audioCodec: this.stats.webRtcAudio?.codec,
+        audioChannels: this.stats.webRtcAudio?.channels,
+        audioPath: this.audio.currentPath,
+      };
       if (typeof report.framesPerSecond === 'number') this.stats.fps = report.framesPerSecond;
       if (typeof report.framesDropped === 'number') this.stats.dropped = report.framesDropped;
     });
   }
 
   private closePeerConnection(): void {
+    this.stats.webRtcAudio = undefined;
+    this.stats.media = undefined;
     // 所有故障、回退和销毁路径统一失效旧控制句柄，不能把旧请求带到新 PeerConnection。
     const control = this.control;
     const pc = this.pc;

@@ -1,7 +1,7 @@
 import type { AudioEngine } from '../../audio/AudioEngine';
 import { DecoderWorkerClient, type DecoderWorkerHandlers } from '../../core/DecoderWorkerClient';
 import { DecoderWorkerHub } from '../../core/DecoderWorkerHub';
-import type { DecoderBackend, DecoderMode } from '../../decoder/IDecoder';
+import type { DecoderBackend, WorkerDecoderMode } from '../../decoder/IDecoder';
 import { ErrorCode, classifyError, type PipelineError } from '../../shared/error-code';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../../shared/media';
 import type { DecoderAssetOptions } from '../../shared/protocol';
@@ -11,7 +11,7 @@ import { DecoderAudioBridge } from './DecoderAudioBridge';
 
 export interface DecoderPipelineControllerOptions {
   playerId: string;
-  mode: DecoderMode;
+  mode: WorkerDecoderMode;
   assets: DecoderAssetOptions;
   audio: AudioEngine;
   initialBackend: RenderBackend;
@@ -27,6 +27,7 @@ export class DecoderPipelineController {
   private readonly audioBridge: DecoderAudioBridge;
   private backend: RenderBackend;
   private fps = 0;
+  private framesDecoded = 0;
   private dropped = 0;
   private disposed = false;
 
@@ -63,6 +64,7 @@ export class DecoderPipelineController {
   }
 
   configureVideo(config: VideoConfig): void {
+    this.framesDecoded = 0;
     this.decoder?.configure(config, this.options.mode, this.options.assets);
   }
 
@@ -105,7 +107,10 @@ export class DecoderPipelineController {
   }
 
   getStats(): RenderPipelineStats {
-    return { backend: this.backend, fps: this.fps, dropped: this.dropped };
+    return {
+      backend: this.backend, fps: this.fps, dropped: this.dropped,
+      media: { framesDecoded: this.framesDecoded },
+    };
   }
 
   private buildHandlers(): DecoderWorkerHandlers {
@@ -115,6 +120,7 @@ export class DecoderPipelineController {
         this.options.onConfigured(backend);
       },
       onFrame: (frame) => {
+        this.framesDecoded++;
         this.options.audio.setVideoClock(frame.timestamp / 1000);
         this.options.onFrame(frame);
       },

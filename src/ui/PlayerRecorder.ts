@@ -51,6 +51,13 @@ export class PlayerRecorder {
       if (!captureFn) throw new Error('PlayerRecorder: canvas.captureStream() unsupported');
       stream = captureFn.call(target, 60);
     }
+    const releaseCapture = () => {
+      const source = target instanceof HTMLVideoElement ? target.srcObject : null;
+      const original = source instanceof MediaStream ? source.getTracks() : [];
+      for (const track of stream.getTracks()) {
+        if (!original.includes(track)) track.stop();
+      }
+    };
     const mimeType = PlayerRecorder.pickMimeType() ?? state.mimeType ?? 'video/webm';
     let recorder: MediaRecorder;
     try {
@@ -60,6 +67,7 @@ export class PlayerRecorder {
       try {
         recorder = new MediaRecorder(stream);
       } catch {
+        releaseCapture();
         return null;
       }
     }
@@ -75,16 +83,24 @@ export class PlayerRecorder {
         state.bytesRecorded += e.data.size;
       }
     });
-    recorder.start(1000);
+    recorder.addEventListener('stop', releaseCapture, { once: true });
+    try {
+      recorder.start(1000);
+    } catch (error) {
+      releaseCapture();
+      throw error;
+    }
     return recorder;
   }
 
-  static stop(state: { recorder: MediaRecorder | null }): void {
+  static async stop(state: { recorder: MediaRecorder | null }): Promise<void> {
     const rec = state.recorder;
-    if (rec && rec.state !== 'inactive') {
-      rec.stop();
-    }
     state.recorder = null;
+    if (!rec || rec.state === 'inactive') return;
+    // stop() 后还有最后一批 dataavailable，收到 stop 事件才能合并 Blob。
+    const stopped = new Promise<void>(resolve => rec.addEventListener('stop', () => resolve(), { once: true }));
+    rec.stop();
+    await stopped;
   }
 
   static suggestFilename(name: string | undefined, ext: string): string {

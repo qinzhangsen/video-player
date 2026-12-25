@@ -3,6 +3,7 @@ dist
 *.log
 .DS_Store
 .vite
+docs/.vitepress/cache/
 .npm-cache
 .pnpm-store
 *.tsbuildinfo

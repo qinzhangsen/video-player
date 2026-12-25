@@ -9,6 +9,8 @@
 
 [English version](./README.md)
 
+**中文使用文档** · 在仓库根目录运行 `pnpm install` 和 `pnpm docs:dev`，即可查看 VitePress 指南和交互示例。运行 `pnpm docs:build` 生成 `docs/.vitepress/dist`，再用 `pnpm docs:preview` 预览。
+
 ## 主要特性
 
 - **单路实例化 Player** —— `new Player({ container })` 即可获得独立生命周期和状态的
@@ -118,8 +120,7 @@ import { Player } from 'hq-video-player';
 const player = new Player({
   container: '#app',
   isLive: true,
-  : true,           // jessibuca 兼容字段
-  useWCS: true,
+  decoderBackend: 'auto',
   decoderMode: 'auto',
   heartbeat: 2000,
   timeout: 5000,
@@ -236,7 +237,7 @@ player.isFullscreen();        // 当前是否全屏
 ```ts
 const player = new Player({
   container: '#webrtc-cam',
-  useMSE: true, useWCS: true,           // 启用 MSE + WebCodecs 双栈
+  decoderBackend: 'auto',
   decoderMode: 'auto',
 });
 
@@ -401,18 +402,11 @@ next();
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `useMSE` | `boolean` | `true` | jessibuca 兼容字段。开启则允许 MSE 后端。 |
-| `useWCS` | `boolean` | `true` | jessibuca 兼容字段。开启则允许 WebCodecs 后端。 |
-| `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | 见下 | 显式覆盖；优先级最高。 |
+| `decoderBackend` | `'mse' \| 'webrtc' \| 'webcodecs-hw' \| 'webcodecs-sw' \| 'wasm-ffmpeg' \| 'auto'` | `auto` | 显式覆盖；优先级最高。 |
 | `decoderMode` | `'auto' \| 'hardware' \| 'software'` | `'auto'` | WebCodecs 专用。 |
 | `wcsUseVideoRender` | `boolean` | `false` | WebCodecs 模式下输出 `<video>`（jessibuca wcsUseVideoRender）。 |
 
-后端解析优先级：`decoderBackend` 显式值 > `(useMSE, useWCS)` > `'auto'`。
-
-- 两者都为 `true` → `'auto'`，按 MSE → WebCodecs HW → WebCodecs SW → WASM 顺序探测；
-- 仅 `useMSE` → `'mse'`；
-- 仅 `useWCS` → `'webcodecs-hw'`；
-- 都为 `false` → `'wasm-ffmpeg'`（兜底）。
+默认使用 `auto`，根据输入协议和浏览器能力选择后端。MP4 仅支持 `auto`。
 
 ### 媒体行为
 

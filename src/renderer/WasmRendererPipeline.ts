@@ -230,9 +230,12 @@ export class WasmRendererPipeline extends RenderPipelineEmitter implements Rende
     this.renderPlaceholder('buffering');
   }
 
-  setFitMode(_mode: 'contain' | 'stretch'): void {
-    // canvas 模式下画面由 canvas 尺寸 + 浏览器 CSS 决定,fitMode 只对 video 元素生效。
-    // 保留实现以满足 RenderPipeline 接口,但当前后端无操作。
+  setFitMode(mode: 'contain' | 'stretch'): void {
+    if (this.target?.kind === 'canvas') this.target.canvas.style.objectFit = mode === 'stretch' ? 'fill' : 'contain';
+  }
+
+  redrawForCapture(): void {
+    this.gl?.drawArrays(this.gl.TRIANGLES, 0, 6);
   }
 
   renderPlaceholder(status: RenderStatus): void {
