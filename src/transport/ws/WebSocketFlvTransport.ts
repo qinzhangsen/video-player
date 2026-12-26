@@ -81,7 +81,6 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
         if (typeof e.data === 'string') return;
         const buf = new Uint8Array(e.data as ArrayBuffer);
         this.onBytes(buf);
-        this.emit('data', buf);
       };
 
       ws.onerror = () => {
@@ -134,6 +133,8 @@ export class WebSocketFlvTransport extends TypedEmitter<ITransportEvents> implem
   private onBytes(bytes: Uint8Array): void {
     this.stats.bytesReceived += bytes.length;
     this.stats.packetsReceived += 1;
+    // 让协议解析器先统计当前帧，保证收包总数与分类计数使用同一采样点。
+    this.emit('data', bytes);
 
     const now = performance.now();
     const dt = now - this.lastBytesSampleAt;

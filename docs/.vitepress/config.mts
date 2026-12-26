@@ -4,6 +4,7 @@ import app from '../../vite.config'
 import { protocols } from './protocols'
 
 const protocolLinks = protocols.map(({ text, link }) => ({ text, link }))
+const protocolGuides = [...protocolLinks, { text: 'WS 私有头音视频', link: '/protocols/ws-media-frame' }]
 
 const guide = [
   { text: '快速上手', link: '/guide/start' },
@@ -72,13 +73,13 @@ export default defineConfig({
     nav: [
       { text: '指南', link: '/guide/start', activeMatch: '^/guide/' },
       { text: '在线 Demo', link: '/demo' },
-      { text: '播放协议', items: protocolLinks, activeMatch: '^/protocols/' },
+      { text: '播放协议', items: protocolGuides, activeMatch: '^/protocols/' },
       { text: 'API', link: '/api/options', activeMatch: '^/api/' },
       { text: '进阶', link: '/webrtc-candidate', activeMatch: '^/webrtc-' },
     ],
     sidebar: [
       { text: '使用指南', items: guide },
-      { text: '播放协议', items: protocolLinks },
+      { text: '播放协议', items: protocolGuides },
       { text: 'WebRTC 进阶', items: [
         { text: '从 MSE 切换到 WebRTC', link: '/webrtc-candidate' },
         { text: 'DataChannel 控制', link: '/webrtc-control' },

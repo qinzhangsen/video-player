@@ -3,7 +3,7 @@ const { WebSocketServer } = WebSocket
 
 // ===== 配置 =====
 const PORT = 8086
-const DEVICE_WS_URL = 'ws://hq1033533.frp.iotisyun.com:18083'
+const DEVICE_WS_URL = 'ws://172.168.3.25'
 
 // ===== 重连配置 =====
 const RECONNECT_INTERVAL = 3000 // 重连间隔(ms)
@@ -122,10 +122,10 @@ function connectDevice(): void {
       sendToDevice({
         cmd: 1002,
         data: {
-          user: 'admin',
-          passwd: '5144cbb657c7a6c942edf0d0e51df78b',
-          key: 'device_sim',
-          client_type: 1
+          "user": "admin",
+          "passwd": "2f0c39a9922b67e809811b88d81728c2",
+          "key": "AGKnAG",
+          "client_type": 1
         }
       })
 
@@ -139,6 +139,14 @@ function connectDevice(): void {
         cmd: 4018,
         data: { chn: 0, st_type: 1 }
       })
+
+      sendToDevice({
+        "cmd": 4042,
+        "data": {
+          "chn": 0,
+          "oper": 0
+        }
+      })
     })
   })
 
@@ -149,7 +157,7 @@ function connectDevice(): void {
     //   clearTimeout(heartbeatTimeoutTimer)
     //   heartbeatTimeoutTimer = null
     // }
-
+   // console.log('message')
     // 转发到所有前端客户端
     broadcast(data as Buffer)
   })

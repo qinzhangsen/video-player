@@ -41,6 +41,14 @@ let currentLayout: LayoutSpec = LAYOUTS[1]!;
 
 // ---------- HTML 骨架 ----------
 
+const packetModes = `
+  <option value="">跳过固定字节</option>
+  <option value="media-frame">MEDIA_FRAME_S · 自动识别</option>
+  <option value="pcma">MEDIA_FRAME_S · G.711A</option>
+  <option value="pcmu">MEDIA_FRAME_S · G.711U</option>
+  <option value="aac">MEDIA_FRAME_S · AAC</option>
+`;
+
 app.innerHTML = `
   <header class="topbar">
     <span class="brand">▶ HQ Monitor Wall</span>
@@ -95,8 +103,9 @@ app.innerHTML = `
           </select>
         </div>
         <div class="row" id="raw-header-options">
-          <label for="raw-header-bytes">私有头长度</label>
-          <input id="raw-header-bytes" type="number" min="0" step="1" value="28" />
+          <label for="raw-mode">私有头</label>
+          <select id="raw-mode">${packetModes}</select>
+          <input aria-label="跳过字节数" id="raw-header-bytes" type="number" min="0" step="1" value="28" />
         </div>
       </div>
 
@@ -123,12 +132,12 @@ app.innerHTML = `
       </div>
 
       <div id="flv-audio-options">
-        <div class="panel-title">FLV 音频</div>
+        <div class="panel-title">音频</div>
         <div class="row">
           <label for="audio-mode">音频模式</label>
           <select id="audio-mode">
             <option value="disabled" selected>关闭音频</option>
-            <option value="auto">自动识别（AAC / PCMA / PCMU）</option>
+            <option value="auto">启用音频（AAC / PCMA / PCMU）</option>
           </select>
         </div>
         <div class="btn-row" style="margin-top: 8px;">
@@ -504,6 +513,7 @@ style.textContent = `
   }
 
   /* Form Controls */
+  #raw-header-options[hidden] { display: none; }
   .row {
     display: flex;
     flex-direction: column;
@@ -517,6 +527,7 @@ style.textContent = `
     letter-spacing: 0.5px;
   }
   .row input[type="text"],
+  .row input[type="number"],
   .row select {
     padding: 10px 12px;
     background: var(--bg-tertiary);
@@ -948,6 +959,11 @@ const urlInput = document.getElementById('url') as HTMLInputElement;
 const subUrlInput = document.getElementById('sub-url') as HTMLInputElement;
 const protocolSelect = document.getElementById('protocol') as HTMLSelectElement;
 const rawHeaderBytesInput = document.getElementById('raw-header-bytes') as HTMLInputElement;
+const rawMode = document.getElementById('raw-mode') as HTMLSelectElement;
+rawMode.addEventListener('change', () => {
+  rawHeaderBytesInput.hidden = !!rawMode.value;
+  rebuildPlayersForUiChange('私有头解析方式已切换');
+});
 const rawHeaderOptions = document.getElementById('raw-header-options') as HTMLDivElement;
 const webRtcOptions = document.getElementById('webrtc-options') as HTMLDivElement;
 const webRtcUrlInput = document.getElementById('webrtc-url') as HTMLInputElement;
@@ -1178,7 +1194,7 @@ function buildSource(): SourceOptions {
   return {
     protocol: protocolSelect.value as SourceProtocol,
     url: urlInput.value.trim() || DEFAULT_URL,
-    rawPacketHeaderBytes: parseHeaderBytes(rawHeaderBytesInput.value),
+    ...rawPacketOptions(protocolSelect.value, rawMode.value, rawHeaderBytesInput.value),
     receiveAudio,
     autoReconnect: true,
     maxReconnectAttempts: 5,
@@ -1521,7 +1537,7 @@ protocolSelect.addEventListener('change', () => {
 audioModeSelect.addEventListener('change', () => {
   updateAudioButton();
   const label = audioModeSelect.selectedOptions[0]?.textContent ?? audioModeSelect.value;
-  rebuildPlayersForUiChange(`FLV 音频切换为 ${label}`);
+  rebuildPlayersForUiChange(`音频切换为 ${label}`);
 });
 
 urlInput.addEventListener('change', () => {
@@ -1601,14 +1617,15 @@ function buildSinglePanel() {
         <input id="s-url" type="text" placeholder="wss://..." />
       </div>
       <div class="single-row" id="s-row-raw-header">
-        <label>私有头长度</label>
-        <input id="s-raw-header-bytes" type="number" min="0" step="1" value="28" />
+        <label for="s-raw-mode">私有头</label>
+        <select id="s-raw-mode">${packetModes}</select>
+        <input aria-label="跳过字节数" id="s-raw-header-bytes" type="number" min="0" step="1" value="28" />
       </div>
       <div class="single-row" id="s-row-audio">
         <label>音频</label>
         <select id="s-audio">
           <option value="disabled" selected>关闭音频</option>
-          <option value="auto">自动识别（AAC / PCMA / PCMU）</option>
+          <option value="auto">启用音频（AAC / PCMA / PCMU）</option>
         </select>
       </div>
       <div class="single-row" id="s-row-webrtc" style="display:none">
@@ -1751,6 +1768,8 @@ function wireSinglePlayer() {
   const sProtocol = document.getElementById('s-protocol') as HTMLSelectElement;
   const sUrl = document.getElementById('s-url') as HTMLInputElement;
   const sRawHeaderBytes = document.getElementById('s-raw-header-bytes') as HTMLInputElement;
+  const sRawMode = document.getElementById('s-raw-mode') as HTMLSelectElement;
+  sRawMode.addEventListener('change', () => { sRawHeaderBytes.hidden = !!sRawMode.value; });
   const sRowRawHeader = document.getElementById('s-row-raw-header') as HTMLElement;
   const sAudio = document.getElementById('s-audio') as HTMLSelectElement;
   const sRowWebrtc = document.getElementById('s-row-webrtc') as HTMLElement;
@@ -1826,7 +1845,7 @@ function wireSinglePlayer() {
     return {
       protocol: sProtocol.value as SourceProtocol,
       url: sUrl.value.trim() || DEFAULT_SINGLE_WS,
-      rawPacketHeaderBytes: parseHeaderBytes(sRawHeaderBytes.value),
+      ...rawPacketOptions(sProtocol.value, sRawMode.value, sRawHeaderBytes.value),
       receiveAudio: sAudio.value === 'auto',
       autoReconnect: true,
       maxReconnectAttempts: 5,
@@ -2050,6 +2069,15 @@ function wireSinglePlayer() {
     else if (e.code === 'ArrowLeft') { e.preventDefault(); void singlePlayer.setVolume(Math.max(0, singlePlayer.getVolume() - 0.05)); }
     else if (e.code === 'ArrowRight') { e.preventDefault(); void singlePlayer.setVolume(Math.min(1, singlePlayer.getVolume() + 0.05)); }
   });
+}
+
+function rawPacketOptions(protocol: string, mode: string, bytes: string): Partial<SourceOptions> {
+  if (protocol !== 'ws-h264' && protocol !== 'ws-h265') return {};
+  if (mode === 'media-frame') return { rawPacketParser: { type: 'media-frame' } };
+  if (mode === 'pcma' || mode === 'pcmu' || mode === 'aac') {
+    return { rawPacketParser: { type: 'media-frame', audioCodec: mode } };
+  }
+  return { rawPacketHeaderBytes: parseHeaderBytes(bytes) };
 }
 
 function parseHeaderBytes(value: string): number {

@@ -169,8 +169,16 @@ export class PlaybackEngine {
     const selfManaged = this.pipeline.ownsTransport === true;
     if (!selfManaged) {
       const transport = new TransportWorkerClient(this.playerId, {
-        onOpen: () => this.setStatus('connecting'),
+        onOpen: () => {
+          this.pipeline.resetRawAudio?.();
+          if (this.source.rawPacketParser) {
+            this.stats.transport = undefined;
+            this.stats.media = undefined;
+          }
+          this.setStatus('connecting');
+        },
         onClose: (event) => {
+          this.pipeline.resetRawAudio?.();
           if (this.started) {
             this.emit('streamEnd', {
               reason: 'remote-close',
@@ -275,6 +283,7 @@ export class PlaybackEngine {
   }
 
   pause(): void {
+    this.pipeline.resetRawAudio?.();
     const resumable = this.session.pause();
     if (!resumable) {
       this.started = false;
@@ -287,6 +296,7 @@ export class PlaybackEngine {
    * 后续 resume() 会用原播放源重新启动，因此只影响浏览器本地连接，不会通知平台停止共享设备流。
    */
   suspend(): void {
+    this.pipeline.resetRawAudio?.();
     this.session.stop();
     this.started = false;
     this.setStatus('paused');
@@ -336,7 +346,7 @@ export class PlaybackEngine {
     if (this.source.protocol === 'ws-h264') media.videoCodec = 'H.264';
     if (this.source.protocol === 'ws-h265') media.videoCodec = 'H.265';
     if (this.source.protocol === 'mp4') media.audioPath = 'native';
-    else if (this.source.protocol !== 'ws-h264' && this.source.protocol !== 'ws-h265') media.audioPath = this.audio.currentPath;
+    else media.audioPath = this.audio.currentPath;
     this.stats.media = media;
     this.stats.webRtcAudio = ps.webRtcAudio;
     if (this.stats.decoder) {

@@ -10,6 +10,7 @@
 
 import { TransportFactory } from '../transport/TransportFactory';
 import { createDemuxer } from '../demuxer/DemuxerFactory';
+import { RawPacketDemuxer } from '../demuxer/RawPacketDemuxer';
 import type { TransportMediaEvent, TransportWorkerInbound, TransportWorkerOutbound } from '../shared/messages';
 import type { ITransport } from '../transport/ITransport';
 import type { IDemuxer } from '../demuxer/IDemuxer';
@@ -96,14 +97,15 @@ async function init(playerId: string, opts: SourceOptions): Promise<void> {
     post({ type: 'open', playerId });
   });
 
+  let rawDemuxer: RawPacketDemuxer | undefined;
   if (rawAnnexB) {
-    bindRawAnnexBTransport(transport, playerId, opts.rawPacketHeaderBytes);
+    rawDemuxer = bindRawAnnexBTransport(transport, playerId, opts);
   } else if (demuxer) {
     bindDemuxedTransport(transport, demuxer, playerId);
   }
 
   transport.on('stats', (stats) => {
-    post({ type: 'stats', playerId, stats });
+    post({ type: 'stats', playerId, stats: rawDemuxer ? { ...stats, ...rawDemuxer.getHeaderStats() } : stats });
   });
 
   transport.on('error', (err) => {
@@ -130,9 +132,22 @@ async function init(playerId: string, opts: SourceOptions): Promise<void> {
 function bindRawAnnexBTransport(
   transport: ITransport,
   playerId: string,
-  configuredHeaderBytes: number | undefined,
-): void {
-  const headerBytes = normalizeRawPacketHeaderBytes(configuredHeaderBytes);
+  opts: SourceOptions,
+): RawPacketDemuxer | undefined {
+  if (opts.rawPacketParser) {
+    const demuxer = new RawPacketDemuxer(opts.rawPacketParser, !!opts.receiveAudio, {
+      onRawVideoData: (data) => queueMedia(playerId, {
+        type: 'rawVideoData', data: data.buffer as ArrayBuffer,
+        byteOffset: data.byteOffset, byteLength: data.byteLength,
+      }),
+      onAudioConfig: (config) => queueMedia(playerId, { type: 'audioConfig', config }),
+      onAudioPacket: (packet) => queueMedia(playerId, { type: 'audioPacket', packet }),
+    }, (message) => post({ type: 'error', playerId, code: 'DEMUXER_ERROR', message }), opts.protocol);
+    transport.on('open', () => demuxer.reset());
+    transport.on('data', (bytes) => demuxer.feed(bytes));
+    return demuxer;
+  }
+  const headerBytes = normalizeRawPacketHeaderBytes(opts.rawPacketHeaderBytes);
   transport.on('data', (bytes) => {
     if (bytes.byteLength <= headerBytes) return;
     queueMedia(playerId, {
@@ -142,6 +157,7 @@ function bindRawAnnexBTransport(
       byteLength: bytes.byteLength - headerBytes,
     });
   });
+  return undefined;
 }
 
 /** 将 FLV 字节送入解复用器，并转发结构化音视频数据。 */

@@ -43,12 +43,14 @@ const player = new Player(options)
 
 建议先用 `auto`，通过 `getActiveBackend()` 检查运行结果。MP4 只接受 `auto`。WebRTC 可以指定 `webrtc`，FLV 和裸流可以指定 `mse`。只有 WS-FLV 可显式使用 `webcodecs-hw`、`webcodecs-sw` 或 `wasm-ffmpeg`。
 
-使用 WASM 时，将仓库 `public` 中配套的 `decoder.js` 和 `decoder.wasm` 部署到静态服务器。如果资源放在子目录，在构造时传入路径。
+`ws-h264` 和 `ws-h265` 的视频后端使用 `auto` 或 `mse`。播放私有头音频时，将 `audioMode` 设为 `auto`（默认）或 `wasm`。此时 `getActiveBackend()` 仍返回 `mse`，可通过 `getStats().media?.audioPath` 查看音频路径。
+
+使用 WASM 解码音频或视频时，将仓库 `public` 中配套的 `decoder.js` 和 `decoder.wasm` 部署到静态服务器。如果资源放在子目录，在构造时传入路径。
 
 ```ts
 const player = new Player({
   container: '#preview',
-  decoderBackend: 'wasm-ffmpeg',
+  decoderBackend: 'auto',
   decoder: {
     decoderUrl: '/media/decoder.js',
     wasmUrl: '/media/decoder.wasm',
@@ -79,11 +81,13 @@ const player = new Player({
 | autoReconnect | true | 允许断线重连 |
 | maxReconnectAttempts | 5 | 最大重连次数，0 表示无限 |
 | reconnectDelayMs | 2000 | 初始重连延迟，毫秒 |
-| frameRate / rawPacketHeaderBytes | 25 / 28 | 裸流名义帧率与每条消息的头长度 |
+| frameRate | 25 | WS-H264 / WS-H265 名义视频帧率，单位 fps |
+| rawPacketHeaderBytes | 28 | 纯视频模式下每条 WS 消息跳过的字节数，直接发送 Annex-B 时填 0 |
+| rawPacketParser | 未设置 | [私有头音视频](../protocols/ws-media-frame)支持内置配置或同步回调，优先于 `rawPacketHeaderBytes` |
 | playback | 未设置 | 录像 startTime 和 endTime |
 | signaling | zlm-sdk | WebRTC 信令，也支持 whep 或自定义适配器 |
 | preferredCodec | 未设置 | h264 或 h265 |
-| receiveAudio | false | WebRTC 请求音轨，WS-FLV / HTTP-FLV 启用音频 |
+| receiveAudio | false | WebRTC 请求音轨，FLV 启用音频，WS-H264 / WS-H265 需同时配置 `rawPacketParser` |
 | preferredAudioCodec | 未设置 | 开启接收后优先协商 opus、pcma 或 pcmu，保留其他编码 |
 | fallback | 未设置 | WS-FLV 备用源 |
 | iceServers | 未设置 | STUN / TURN 服务器列表 |
@@ -92,3 +96,19 @@ const player = new Player({
 | signalingTimeoutMs / firstFrameTimeoutMs | 8000 / 8000 | 信令与首帧超时，毫秒 |
 | headers | 未设置 | 请求头键值对 |
 | dataChannelControl | 未设置 | [控制通道配置](../webrtc-control) |
+
+### WS 私有头解析配置
+
+`rawPacketParser` 接受 `MediaFrameOptions` 或 `RawPacketParser`。前者在传输 Worker 内解析，后者在主线程执行。使用设备的 28 字节头时，传入 `{ type: 'media-frame' }` 即可启用下列默认值。
+
+| MediaFrameOptions 字段 | 默认值 | 用途 |
+| --- | --- | --- |
+| type | 必填 | 固定为 `'media-frame'` |
+| littleEndian | 自动识别 | 根据消息长度及可选的魔术字判断字节序。填 `true` 强制小端，填 `false` 强制大端 |
+| magic | 未设置 | 设置后校验 16 位 `wMagic` |
+| extensionPosition | `'before'` | 扩展区在载荷前，后置时填 `'after'` |
+| lengthIncludesExtension | false | `dwDataLen` 包含扩展区时填 `true` |
+| audioCodec | 203 → pcma、207 → pcmu、208 → aac | 可固定为 `'pcma'`、`'pcmu'`、`'aac'`，或传完整编号映射表替换默认表 |
+| aacConfig | 自动生成 | 传入包含 AudioSpecificConfig 的 `ArrayBuffer` |
+
+其他头格式可使用[自定义解析函数](../protocols/ws-media-frame#自定义解析函数)。回调接收一条完整消息，返回 `RawFrame` 或 `null`。时间戳 `pts` 的单位为毫秒。

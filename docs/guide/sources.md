@@ -11,9 +11,25 @@
 | HTTP(S) FLV | [`http-flv`](../protocols/http-flv) | MSE |
 | WebSocket H.264 Annex-B | [`ws-h264`](../protocols/ws-h264) | JMuxer + MSE |
 | WebSocket H.265 Annex-B | [`ws-h265`](../protocols/ws-h265) | JMuxer + MSE |
+| 同一 WebSocket 交替发送带私有头的视频包和音频包 | 按视频编码选择 `ws-h264` 或 `ws-h265`，配置[私有头解析](../protocols/ws-media-frame) | 视频 JMuxer + MSE，音频 WASM + Web Audio |
 | ZLMediaKit 或 WHEP 信令 | [`webrtc`](../protocols/webrtc) | RTCPeerConnection |
 
 传入字符串时优先识别路径末尾的 `.mp4`（可带查询参数或片段），然后按 `ws(s)://`、`http(s)://`、`webrtc://` 分别推断 WS-FLV、HTTP-FLV 和 WebRTC。其他字符串默认按 WS-FLV 处理。
+
+## 同一连接播放视频和音频
+
+设备使用 `MEDIA_FRAME_S` 时，请显式声明协议。即使只看画面，也要保留 `rawPacketParser`，这样播放器才能过滤音频和图片。只跳过 28 字节会把每个包的剩余内容都送给视频解码链路。
+
+```ts
+player.play({
+  protocol: 'ws-h265',
+  url: 'wss://media.example.com/cam01',
+  rawPacketParser: { type: 'media-frame' },
+  receiveAudio: true,
+})
+```
+
+音频需要部署[解码器资源](../api/options#解码后端)。默认静音，请在用户点击事件中调用 `player.unmute()`。
 
 ## 录像回放时间
 

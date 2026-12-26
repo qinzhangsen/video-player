@@ -3,7 +3,7 @@ import { Play, Radio, SlidersHorizontal, Link2, FileVideo } from '@lucide/vue'
 import type { DemoRequest } from './demoSession'
 import { computed, reactive, shallowRef } from 'vue'
 import { withBase } from 'vitepress'
-import type { PlayerOptions, SourceOptions, SourceProtocol, WebRtcAudioCodec } from 'hq-video-player'
+import type { PlayerOptions, RawAudioCodec, SourceOptions, SourceProtocol, WebRtcAudioCodec } from 'hq-video-player'
 import { protocols } from '../.vitepress/protocols'
 
 type Backend = NonNullable<PlayerOptions['decoderBackend']>
@@ -48,6 +48,8 @@ const audioOptions = {
   off: '不接收音频',
 }
 const header = shallowRef(28)
+const packetMode = shallowRef<'fixed' | 'media-frame'>('fixed')
+const rawAudio = shallowRef<'auto' | 'off' | RawAudioCodec>('auto')
 const fps = shallowRef(25)
 const raw = computed(() => protocol.value === 'ws-h264' || protocol.value === 'ws-h265')
 const hint = computed(() => protocol.value === 'webrtc' && signaling.value === 'whep'
@@ -93,7 +95,16 @@ function submit() {
   const source: SourceOptions = { protocol: protocol.value, url: url.value.trim() }
   if (raw.value) {
     source.frameRate = fps.value
-    source.rawPacketHeaderBytes = header.value
+    if (packetMode.value === 'media-frame') {
+      const codec = rawAudio.value
+      source.receiveAudio = codec !== 'off'
+      source.rawPacketParser = {
+        type: 'media-frame',
+        audioCodec: codec === 'auto' || codec === 'off' ? undefined : codec,
+      }
+    } else {
+      source.rawPacketHeaderBytes = header.value
+    }
   } else if (protocol.value === 'webrtc') {
     source.preferredCodec = config.preferred
     source.dataChannelControl = { enabled: config.control || local.value }
@@ -155,8 +166,23 @@ function submit() {
       </label>
     </div>
     <div v-if="raw" class="row">
-      <label>每包跳过字节数<input v-model.number="header" type="number" required min="0"></label>
-      <label>帧率 (fps)<input v-model.number="fps" type="number" required min="1"></label>
+      <label>私有头
+        <select v-model="packetMode">
+          <option value="fixed">跳过固定字节 · 仅视频</option>
+          <option value="media-frame">MEDIA_FRAME_S</option>
+        </select>
+      </label>
+      <label v-if="packetMode === 'fixed'">每包跳过字节数<input v-model.number="header" type="number" required min="0"></label>
+      <label v-else>音频
+        <select v-model="rawAudio">
+          <option value="auto">自动识别</option>
+          <option value="pcma">PCMA · G.711 A-law</option>
+          <option value="pcmu">PCMU · G.711 μ-law</option>
+          <option value="aac">AAC-LC</option>
+          <option value="off">不接收音频</option>
+        </select>
+      </label>
+      <label>帧率 (fps)<input v-model.number="fps" type="number" required min="1" max="240" step="any"></label>
     </div>
     <div class="address">
       <div class="url-box"><Link2/>

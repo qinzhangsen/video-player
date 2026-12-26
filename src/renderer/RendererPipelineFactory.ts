@@ -75,7 +75,7 @@ function createByBackend(backend: RenderBackend, opts: Omit<CreatePipelineOption
       return new NativeMp4RendererPipeline();
     case 'mse':
       if (opts.source && isRawAnnexBProtocol(opts.source.protocol)) {
-        return new JMuxerRawMseRendererPipeline(opts.source);
+        return new JMuxerRawMseRendererPipeline(opts.source, playerId, audio, assets);
       }
       return new MseRendererPipeline({
         playerId,

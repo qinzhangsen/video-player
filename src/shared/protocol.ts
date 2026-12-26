@@ -3,6 +3,7 @@
  */
 import type { WebRtcDataChannelControlOptions } from './webrtc-control';
 import type { WebRtcSignalingOption } from './webrtc-signaling';
+import type { RawPacketParser, MediaFrameOptions } from '../demuxer/RawPacketDemuxer';
 
 // 协议类型是播放入口的唯一输入。
 // WebRTC 由渲染管线自管连接；FLV 和裸 Annex-B 使用共享 Transport Worker。
@@ -79,6 +80,8 @@ export interface SourceOptions {
    * 默认 28；设置为 0 表示消息从 Annex-B 起始码开始，不剥离协议头。
    */
   rawPacketHeaderBytes?: number;
+  /** 每条 WS 消息解析一次，启用时优先于 rawPacketHeaderBytes。 */
+  rawPacketParser?: MediaFrameOptions | RawPacketParser;
   /** 临时 WebRTC 断开后开始恢复前的宽限期，默认为 5000 毫秒。 */
   iceDisconnectGraceMs?: number;
   /** 回退或重建 PeerConnection 前的 SDP ICE 重启尝试次数，默认为 2。 */

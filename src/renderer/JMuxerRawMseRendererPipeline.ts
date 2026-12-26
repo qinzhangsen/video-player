@@ -7,7 +7,10 @@
 import JMuxer from 'jmuxer';
 import type { AudioConfig, AudioPacket, VideoConfig, VideoPacket } from '../shared/media';
 import { ErrorCode, classifyError } from '../shared/error-code';
-import type { SourceOptions } from '../shared/protocol';
+import type { DecoderAssetOptions, SourceOptions } from '../shared/protocol';
+import type { AudioEngine } from '../audio/AudioEngine';
+import { DecoderWorkerClient } from '../core/DecoderWorkerClient';
+import { DecoderAudioBridge } from './utils/DecoderAudioBridge';
 import {
   type RenderPipeline,
   type RenderPipelineStats,
@@ -51,8 +54,22 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     });
   };
 
-  constructor(private readonly source: SourceOptions) {
+  private decoder: DecoderWorkerClient | null = null;
+  private readonly audioBridge: DecoderAudioBridge;
+  private videoOriginMs = 0;
+  private lastAudioPts = 0;
+  private readonly suspendAudio = (): void => {
+    if (this.decoder) this.audio.suspendMediaClock();
+  };
+
+  constructor(
+    private readonly source: SourceOptions,
+    private readonly playerId: string,
+    private readonly audio: AudioEngine,
+    assets: DecoderAssetOptions,
+  ) {
     super();
+    this.audioBridge = new DecoderAudioBridge(audio, () => this.decoder, assets);
   }
 
   attach(target: RenderTarget): void {
@@ -72,6 +89,9 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     this.video.playsInline = true;
     this.video.controls = false;
     this.video.disablePictureInPicture = true;
+    this.video.addEventListener('waiting', this.suspendAudio);
+    this.video.addEventListener('pause', this.suspendAudio);
+    this.video.addEventListener('seeking', this.suspendAudio);
     this.video.addEventListener('error', this.onVideoError);
     this.setState('buffering');
 
@@ -94,6 +114,8 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     this.video.removeAttribute('src');
     try { this.video.load(); } catch { /* ignore teardown races */ }
     this.failed = false;
+    // 重建后的 MSE 时间从零开始，传输侧音频时间仍在继续。
+    this.videoOriginMs = -this.lastAudioPts;
     this.video.addEventListener('error', this.onVideoError);
     this.setState('buffering');
     this.createMuxer();
@@ -102,6 +124,10 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
 
   detach(): void {
     if (!this.attached) return;
+    this.resetRawAudio();
+    this.video?.removeEventListener('waiting', this.suspendAudio);
+    this.video?.removeEventListener('pause', this.suspendAudio);
+    this.video?.removeEventListener('seeking', this.suspendAudio);
     this.stopFrameObserver();
     if (this.video) this.video.removeEventListener('error', this.onVideoError);
     try { this.jmuxer?.destroy(); } catch { /* MSE may already be closed */ }
@@ -124,6 +150,7 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
   dispose(): void {
     if (this.disposed) return;
     this.detach();
+    this.audioBridge.dispose();
     this.disposed = true;
     this.removeAllListeners();
   }
@@ -144,11 +171,36 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     this.feedJmuxer(data);
   }
 
-  // 裸流由 feedRawVideoData 统一输入；以下方法仅用于满足通用管线接口。
+  // 裸视频由 feedRawVideoData 统一输入。
   feedVideoConfig(_config: VideoConfig): void {}
   feedVideoPacket(_packet: VideoPacket): void {}
-  feedAudioConfig(_config: AudioConfig): void {}
-  feedAudioPacket(_packet: AudioPacket): void {}
+
+  resetRawAudio(): void {
+    this.audioBridge.reset();
+    this.decoder?.terminate();
+    this.decoder = null;
+    this.audio.suspendMediaClock();
+    this.audio.setPath('disabled');
+    this.videoOriginMs = (this.video?.currentTime ?? 0) * 1000;
+    this.lastAudioPts = 0;
+  }
+
+  feedAudioConfig(config: AudioConfig): void {
+    if (this.disposed || !this.attached || this.failed) return;
+    this.decoder ??= new DecoderWorkerClient(this.playerId, {
+      onAudio: (frame) => this.audio.enqueue(frame),
+      onError: (error) => this.emitPipelineError(error.message, false, error),
+    });
+    void this.audioBridge.configure(config).catch((error) => {
+      if (!this.disposed) this.emitPipelineError(String(error), false, error);
+    });
+  }
+
+  feedAudioPacket(packet: AudioPacket): void {
+    if (!this.decoder || this.failed) return;
+    this.lastAudioPts = packet.pts;
+    this.audioBridge.enqueue(packet);
+  }
 
   resize(size: { w: number; h: number }): void {
     if (!this.video) return;
@@ -240,6 +292,9 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
   }
 
   private observeFrame(pts: number, now: number): void {
+    if (this.decoder && this.video && !this.video.paused && !this.video.seeking) {
+      this.audio.setVideoClock(Math.max(0, pts - this.videoOriginMs), this.video.playbackRate);
+    }
     this.frameCount += 1;
     const elapsed = now - this.fpsWindowStart;
     if (elapsed >= 1000) {
@@ -262,6 +317,7 @@ export class JMuxerRawMseRendererPipeline extends RenderPipelineEmitter implemen
     const code = ErrorCode.WS_FLV_DECODE_ERROR;
     const severity = classifyError(code);
     if (fatal) {
+      this.suspendAudio();
       this.failed = true;
       this.state = 'error';
       this.queued = [];

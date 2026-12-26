@@ -5,7 +5,9 @@
  * 只向共享的 TransportWorkerHub 注册/注销自身 playerId，实际的 Worker 由 Hub 统一持有。
  */
 
-import type { SourceOptions } from '../shared/protocol';
+import { isRawAnnexBProtocol, type SourceOptions } from '../shared/protocol';
+import { RawPacketDemuxer } from '../demuxer/RawPacketDemuxer';
+import { classifyError, ErrorCode } from '../shared/error-code';
 import type {
   AudioConfig,
   AudioPacket,
@@ -39,14 +41,36 @@ export interface TransportWorkerHandlers {
 export class TransportWorkerClient {
   private playerId: string;
   private hub: TransportWorkerHub;
+  private customDemuxer?: RawPacketDemuxer;
 
-  constructor(playerId: string, handlers: TransportWorkerHandlers, hub = TransportWorkerHub.instance()) {
+  constructor(playerId: string, private readonly handlers: TransportWorkerHandlers, hub = TransportWorkerHub.instance()) {
     this.playerId = playerId;
     this.hub = hub;
-    this.hub.register(playerId, handlers);
+    this.hub.register(playerId, {
+      ...handlers,
+      onOpen: () => {
+        this.customDemuxer?.reset();
+        handlers.onOpen?.();
+      },
+      onRawVideoData: (data) => {
+        if (this.customDemuxer) this.customDemuxer.feed(data);
+        else handlers.onRawVideoData?.(data);
+      },
+    });
   }
 
   start(opts: SourceOptions): void {
+    this.customDemuxer = undefined;
+    // 函数无法 structured clone，保留在主线程，Worker 转交未剥头的完整消息。
+    if (typeof opts.rawPacketParser === 'function') {
+      if (isRawAnnexBProtocol(opts.protocol)) {
+        this.customDemuxer = new RawPacketDemuxer(opts.rawPacketParser, !!opts.receiveAudio, this.handlers,
+          (message) => this.handlers.onError?.({
+            code: ErrorCode.DEMUXER_ERROR, severity: classifyError(ErrorCode.DEMUXER_ERROR), fatal: false, message,
+          }));
+      }
+      opts = { ...opts, rawPacketParser: undefined, rawPacketHeaderBytes: 0 };
+    }
     this.hub.send({ type: 'init', playerId: this.playerId, opts });
   }
 

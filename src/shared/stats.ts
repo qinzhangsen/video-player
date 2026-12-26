@@ -34,6 +34,11 @@ export interface TransportStats {
   bytesReceived: number;
   packetsReceived: number;
   reconnectCount: number;
+  /** MEDIA_FRAME_S 按帧头计数，包含解码前被过滤或解析失败的包，重连后清零。 */
+  rawVideoPackets?: number;
+  rawAudioPackets?: number;
+  /** 最近一次收到的音频 byEncodeType，保留设备原始编号。 */
+  rawAudioEncodeType?: number;
   /** 实际传输层比特率（bps，经过指数平滑）。 */
   bitrateBps: number;
 }

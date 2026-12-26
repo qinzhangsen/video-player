@@ -119,6 +119,8 @@ export interface RenderPipeline {
   feedVideoPacket(packet: VideoPacket): void;
   /** WebSocket 裸 H.264/H.265 Annex-B 字节；由支持裸流的管线直接消费。 */
   feedRawVideoData?(data: Uint8Array): void;
+  /** 私有协议重连、暂停时清理独立的音频时钟和解码队列。 */
+  resetRawAudio?(): void;
   feedAudioConfig(config: AudioConfig): void;
   feedAudioPacket(packet: AudioPacket): void;
 

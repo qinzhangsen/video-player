@@ -25,16 +25,24 @@ const unknown = computed(() => {
 const audio = computed(() => props.stats?.webRtcAudio)
 const rtc = computed(() => props.source?.protocol === 'webrtc' && props.backend !== 'mse')
 const raw = computed(() => ['ws-h264', 'ws-h265'].includes(props.source?.protocol ?? ''))
+const rawPackets = computed(() => raw.value && props.stats?.transport?.rawAudioPackets != null
+  ? props.stats.transport : undefined)
+const videoOnly = computed(() => (raw.value && !props.source?.rawPacketParser) || media.value.hasAudio === false)
 const audioPath = computed(() => {
-  if (raw.value || media.value.hasAudio === false || (rtc.value && !props.source?.receiveAudio)) return '未启用'
+  if (videoOnly.value || ((raw.value || rtc.value) && !props.source?.receiveAudio)) return '未启用'
   if (media.value?.audioPath === 'wasm') return 'WASM + Web Audio'
   if (media.value?.audioPath === 'native') return '浏览器原生'
   return '—'
 })
 const audioCodec = computed(() => {
-  if (raw.value || media.value.hasAudio === false) return '无音轨'
+  if (videoOnly.value) return '无音轨'
   if (audioPath.value === '未启用') return '未请求'
   const codec = audio.value?.codec ?? media.value?.audioCodec
+  if (!codec && rawPackets.value) {
+    return rawPackets.value.rawAudioPackets === 0
+      ? '尚未收到音频包'
+      : '未解析 · 编码 ' + rawPackets.value.rawAudioEncodeType
+  }
   if (!codec) return rtc.value ? '等待 RTP 统计' : unknown.value
   if (/^mp4a\.40\.(2|5|29)$/i.test(codec)) return 'AAC · ' + codec
   if (/^pcma$/i.test(codec)) return 'PCMA · G.711 A-law'
@@ -93,6 +101,9 @@ const videoCodec = computed(() => {
     </dl>
     <dl>
       <dt>音频路径</dt><dd>{{ audioPath }}</dd>
+      <template v-if="rawPackets">
+        <dt>视频包 / 音频包</dt><dd>{{ rawPackets.rawVideoPackets }} / {{ rawPackets.rawAudioPackets }}</dd>
+      </template>
       <template v-if="rtc">
         <dt>请求偏好</dt><dd>{{ source?.receiveAudio ? source.preferredAudioCodec || '自动' : '关闭' }}</dd>
         <dt>协商可用</dt><dd>{{ audio?.negotiatedCodecs?.join(' / ') || '—' }}</dd>

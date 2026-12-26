@@ -35,7 +35,7 @@ import PlaybackDemo from './examples/PlaybackDemo.vue'
 | WebCodecs · 软解优先 | 请求浏览器通过 WebCodecs 使用软件解码偏好。浏览器不支持当前编码的该配置时会报告错误 |
 | FFmpeg WASM · 软解 | Worker 中运行软件解码，使用 WebGL 绘制；需要可访问的 decoder.js 和 decoder.wasm |
 
-HTTP-FLV、WS-H264、WS-H265 使用 MSE。WebRTC 和 MP4 使用浏览器原生媒体能力。当前项目没有为这些协议提供强制 WASM 切换。
+HTTP-FLV、WS-H264、WS-H265 的视频使用 MSE。WebRTC 和 MP4 使用浏览器原生媒体能力。WS-H264 和 WS-H265 的私有头音频使用 WASM 解码，视频后端仍显示 `mse`。
 
 ::: details 在业务代码中启用 WS-FLV 软解
 ```ts
@@ -63,7 +63,7 @@ player.play({
 
 - 等比会保留原始比例，拉伸会填满播放区域。复位同时恢复等比、0° 和 1 倍缩放。
 - 截图会下载 PNG，截取媒体画面，不包含控件和 CSS 旋转、缩放效果。跨域视频需允许像素读取。
-- 「视频编码」和「音频编码」显示实际媒体格式。WebRTC 根据收到的 RTP 包识别编码，协商可用列表仅用于对照。裸流只有视频。
+- 「视频编码」和「音频编码」显示媒体格式。WebRTC 根据收到的 RTP 包识别编码，协商可用列表仅用于对照。WS-H264 和 WS-H265 根据私有头或指定的音频编码显示结果。
 - MP4 通过独立 Worker 读取文件中第一条视频和音频轨道的元数据。本地文件留在浏览器内。远程文件会额外请求部分文件数据，若跨域限制、服务器不支持分段读取或索引过大，可能显示「无法读取轨道」，不影响原生播放。
 - 「—」表示当前后端或浏览器没有上报该项。明确没有音频轨道时显示「无音轨」。
 
@@ -74,8 +74,27 @@ player.play({
 | [WebRTC](./protocols/webrtc) | Opus、PCMA、PCMU 等浏览器支持的编码 | 在音频偏好中选择编码，比较实际接收结果 |
 | [WS-FLV](./protocols/ws-flv)、[HTTP-FLV](./protocols/http-flv) | AAC 与 G.711 A-law / μ-law | 默认 MSE 路径下 AAC 随视频播放，G.711 使用 WASM 解码 |
 | [MP4](./protocols/mp4) | 浏览器支持的文件音轨 | 选择含音轨的文件，点击「开启声音」 |
-| [WS-H264](./protocols/ws-h264)、[WS-H265](./protocols/ws-h265) | 仅视频 | 确认每条消息的包头长度与名义帧率 |
+| [WS-H264](./protocols/ws-h264)、[WS-H265](./protocols/ws-h265) | 私有头模式支持 G.711A、G.711U、AAC-LC | 选择 MEDIA_FRAME_S，查看音频编码与 WASM 输出路径 |
 
 默认静音起播。HTTPS 页面请使用 HTTPS 或 WSS，跨域请求需要服务端允许当前来源。出现错误时请对照[错误码说明](./api/errors)。
+
+## 试播 WS 私有头音视频
+
+1. 根据设备的视频编码选择 **WS-H264** 或 **WS-H265**。将「私有头」设为 **MEDIA_FRAME_S**，按设备填写视频帧率。
+2. 「音频」默认自动识别 203、207、208。也可以指定编码，或选择「不接收音频」只看画面。
+3. 输入设备地址，点击「播放」，再点击「开启声音」。在「实时解码信息」中查看音频编码、采样率、声道和音频路径。
+
+播放器默认自动识别大小端。需要强制按大端解析时，可在「配置」的「附加配置 JSON」中填入以下内容，然后重新播放。`source.rawPacketParser` 会整体替换表单生成的解析配置。
+
+```json
+{
+  "source": {
+    "rawPacketParser": { "type": "media-frame", "littleEndian": false },
+    "receiveAudio": true
+  }
+}
+```
+
+纯视频请选择「跳过固定字节 · 仅视频」。直接发送 Annex-B 时填 0，带固定头时填实际字节数。其他私有协议可在业务代码中使用[自定义解析函数](./protocols/ws-media-frame#自定义解析函数)。
 
 </div>

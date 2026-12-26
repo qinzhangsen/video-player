@@ -77,7 +77,7 @@ export function resolvePlaybackPlan(input: PlaybackPlanInput): PlaybackPlan {
     throw new Error('HTTP-FLV requires a supported MSE playback implementation');
   }
   if (isRawAnnexBProtocol(source.protocol)) {
-    if (input.supportsMse) return { backend: 'mse', targetKind: 'video', ownsTransport: true };
+    if (input.supportsMse) return { backend: 'mse', targetKind: 'video', ownsTransport: false };
     throw new Error(`No supported backend for raw protocol "${source.protocol}" without MediaSource`);
   }
   if (isMseFlvProtocol(source.protocol) && input.supportsMse) {
