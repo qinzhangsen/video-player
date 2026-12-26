@@ -29,13 +29,13 @@
   "author": {
     "name": "hq-video-player contributors"
   },
-  "homepage": "https://github.com/your-org/hq-video-player#readme",
+  "homepage": "https://github.com/qinzhangsen/video-player#readme",
   "bugs": {
-    "url": "https://github.com/your-org/hq-video-player/issues"
+    "url": "https://github.com/qinzhangsen/video-player/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/your-org/hq-video-player.git"
+    "url": "git+https://github.com/qinzhangsen/video-player.git"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -1,0 +1,74 @@
+name: Publish hq-video-player to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version in package.json to publish (without v)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish-hq-video-player
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'qinzhangsen/video-player' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Check the requested package and version
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          node <<'NODE'
+          const pkg = require('./package.json')
+          const assert = require('node:assert/strict')
+          assert.equal(pkg.name, 'hq-video-player')
+          assert.equal(pkg.repository.url, 'git+https://github.com/qinzhangsen/video-player.git')
+          assert.equal(pkg.version, process.env.EXPECTED_VERSION)
+          assert.match(pkg.version, /^\d+\.\d+\.\d+$/)
+          NODE
+      - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+      - name: Run tests
+        run: |
+          if [ -d tests ]; then node --test tests/*.test.mjs; fi
+      - run: pnpm run prepublishOnly
+      - name: Pack the verified library
+        run: |
+          pnpm pack --out "${RUNNER_TEMP}/package.tgz"
+          for file in index.js index.cjs types/index.d.ts decoder.js decoder.wasm; do
+            tar -tzf "${RUNNER_TEMP}/package.tgz" "package/dist/$file"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+      - run: npm publish ./package.tgz --access public --registry=https://registry.npmjs.org/ --ignore-scripts
